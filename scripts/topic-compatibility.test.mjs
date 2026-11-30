@@ -18,7 +18,8 @@ assert.equal(access.exports.firstAccessiblePath(key=>key==='special-analysis'),'
 const storage=new Map([['auth_mode','real'],['current_user',JSON.stringify({id:'staff',role:'STAFF'})],['active_dept_id','1']])
 globalThis.localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)}
 let menus=[{code:'DATA_MANAGE',name:'数据管理'}]
-const deps={vue,pinia,'@/mocks/portal':{getOrganization:()=>({id:'agriculture-rural'}),getRole:()=>({permissions:[]}),portalData:{organizations:[]}},'@/api/permission-management':{getUserDepartmentPermissions:async()=>[{deptId:'1',menus}]},'@/utils/access-control':access.exports,'@/utils/user-role':{isDepartmentAdmin:()=>false}}
+const preference={exports:{}};new Function('module','exports',compile('src/utils/department-preference.ts'))(preference,preference.exports)
+const deps={'@/utils/department-preference':preference.exports,vue,pinia,'@/mocks/portal':{getOrganization:()=>({id:'agriculture-rural'}),getRole:()=>({permissions:[]}),portalData:{organizations:[]}},'@/api/permission-management':{getUserDepartmentPermissions:async()=>[{deptId:'1',menus}]},'@/utils/access-control':access.exports,'@/utils/user-role':{isDepartmentAdmin:()=>false}}
 const userModule={exports:{}};new Function('module','exports','require',compile('src/stores/user.ts'))(userModule,userModule.exports,id=>{assert(id in deps,`Unexpected ${id}`);return deps[id]})
 pinia.setActivePinia(pinia.createPinia());const user=userModule.exports.useUserStore()
 await user.ensureMenuPermissions();assert(user.hasPermission('data-management'));assert(!user.hasPermission('special-analysis'),'Data management never grants backend topic permissions')

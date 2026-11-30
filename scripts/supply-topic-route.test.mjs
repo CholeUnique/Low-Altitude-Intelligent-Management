@@ -19,6 +19,7 @@ load(readFileSync('src/router/index.ts', 'utf8'), {
   '@/utils/topic-access': access,
   '@/workspace/config/registry': { resolveWorkspaceSceneId: () => '' },
   '@/utils/access-control': permissions,
+  '@/utils/workspace-navigation': load(readFileSync('src/utils/workspace-navigation.ts', 'utf8')),
 })
 const topic = { name: 'recognition', params: { tab: 'topics' }, query: { topic: 'LAND_SUPPLY_POST_SUPERVISE' }, meta: {}, fullPath: '/recognition/topics?topic=LAND_SUPPLY_POST_SUPERVISE' }
 assert.equal(await guard(topic), undefined, '自规局拥有专题分析权限时可进入供后专题')
@@ -26,6 +27,13 @@ assert.equal(await guard({ ...topic, query: { topic: 'FOREST_LAW_ENFORCE' } }), 
 user.hasPermission = () => false
 assert.equal((await guard(topic)).name, 'forbidden', '专题权限仍然生效')
 user.hasPermission = () => true
+const workspace = { name: 'workspace', params: { sceneId: 'ILLEGAL_LAND_EARLY_WARN', taskId: '1' }, query: {}, meta: {}, fullPath: '/workspace/ILLEGAL_LAND_EARLY_WARN/1' }
+const todoOrigin = { name: 'task-todo', fullPath: '/tasks/todo?status=pending', query: {} }
+const entry = await guard(workspace, todoOrigin)
+assert.equal(entry.query.returnTo, todoOrigin.fullPath, '工作台记录实际待办入口')
+assert.equal(await guard({ ...workspace, query: entry.query }, todoOrigin), undefined, '入口记录不会造成重复导航')
+const nested = await guard(workspace, { name: 'workspace', fullPath: workspace.fullPath, query: entry.query })
+assert.equal(nested.query.returnTo, todoOrigin.fullPath, '关联工作台保留原始入口')
 user.organizationId = 'agriculture-rural'; user.activeDeptId = '1'; user.currentUser.deptList = [{ deptId: '1', deptName: '农业农村局' }]
 const denied = await guard(topic)
 assert.equal(denied.name, 'forbidden'); assert.equal(denied.query.reason, 'topic-department')

@@ -663,7 +663,7 @@ async function prepare(item: TopicLayer) {
       item.categories = [...groups.values()].sort((a,b) => a.value.localeCompare(b.value, 'zh-CN'))
       item.ready = true
     }
-    const handle = item.role === 'boundary' ? await createAdministrativeBoundaryLayer(item.service, undefined, { showNames: true }) : await createMapServiceLayer(item.service)
+    const handle = item.role === 'boundary' ? await createAdministrativeBoundaryLayer(item.service, undefined, { showNames: false }) : await createMapServiceLayer(item.service)
     if (!current(item, request)) return
     item.handle = markRaw(handle)
     if(item.role==='boundary'&&handle.categoryFilter){

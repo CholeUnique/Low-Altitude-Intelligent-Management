@@ -5,7 +5,8 @@ import { useUserStore } from '@/stores/user'
 import { getCurrentUser, getDepartmentOptions, getMyDepartments, loginWithPassword, switchDepartment } from '@/api/auth'
 import { ApiBusinessError } from '@/api/client'
 import { firstAccessiblePath } from '@/utils/access-control'
-import { departmentAdminFlag, preferredDepartmentAdminId } from '@/utils/user-role'
+import { departmentAdminFlag } from '@/utils/user-role'
+import { departmentPreferenceKey, resolveLoginDepartment } from '@/utils/department-preference'
 
 const router = useRouter()
 const route = useRoute()
@@ -24,6 +25,7 @@ async function submitReal() {
   loginError.value = ''
   try {
     const result = await loginWithPassword(username.value.trim(), password.value)
+    const rememberedDeptId = localStorage.getItem(departmentPreferenceKey(String(result.userInfo.id)))
     // 部分后端部署会在登录响应中给出部门 ID，但只有 /user/dept/switch 换签后的
     // token 才真正携带当前部门的数据权限。手动切换单位本来就走此流程，因此首次
     // 登录也在进入首页前完成同样的部门确认，避免首页首批统计请求处于无部门上下文。
@@ -60,32 +62,13 @@ async function submitReal() {
       // 部门列表暂不可用时，继续使用登录响应中的 deptList。
     }
 
-    const matcher = user.organizationId === 'agriculture-rural' ? /农业农村/ : /自然资源.*规划|自然资源/
-    const adminDeptId = preferredDepartmentAdminId(memberships, initialDeptId)
-    let scopedDeptId = (adminDeptId
-      || (resolvedUser.role === 'DEPT_ADMIN' ? initialDeptId : memberships.find((department) => matcher.test(department.deptName))?.deptId))
-      || initialDeptId
-      || memberships.find((department) => department.isDefault)?.deptId
-      || (memberships.length === 1 ? memberships[0]?.deptId : undefined)
-
-    // 管理员优先采用后端的默认部门；没有默认部门时才按当前单位兜底。
-    let adminOrganization: 'agriculture-rural' | 'natural-resources' | undefined
+    // 只恢复仍有权进入的部门；不再按固定单位或管理员身份覆盖上次选择。
+    let allowedDepartments = memberships
     if (resolvedUser.role === 'ADMIN') {
-      const defaultDeptId = resolvedUser.defaultDeptId
-        || memberships.find((department) => department.isDefault)?.deptId
-        || resolvedUser.deptList.find((department) => department.isDefault)?.deptId
-        || initialDeptId
-      try {
-        const departments = await getDepartmentOptions()
-        scopedDeptId = defaultDeptId || departments.find((department) => matcher.test(department.deptName))?.deptId || scopedDeptId
-        const department = departments.find(item => String(item.deptId) === String(scopedDeptId))
-        if (department?.deptName.includes('农业农村')) adminOrganization = 'agriculture-rural'
-        else if (department?.deptName.includes('自然资源')) adminOrganization = 'natural-resources'
-      } catch (error) {
-        scopedDeptId = defaultDeptId || scopedDeptId
-        if (!scopedDeptId) throw error
-      }
+      const departments = await getDepartmentOptions()
+      allowedDepartments = departments
     }
+    const scopedDeptId = resolveLoginDepartment(allowedDepartments, rememberedDeptId, resolvedUser.defaultDeptId || initialDeptId || resolvedUser.deptId)
     if (!scopedDeptId) throw new Error(`当前账号未配置“${user.organization.name}”部门身份。`)
 
     try {
@@ -94,8 +77,8 @@ async function submitReal() {
         scopedSession.accessToken,
         scopedSession.expiresIn,
         scopedSession.activeDeptId || scopedDeptId,
+        allowedDepartments.find(department => String(department.deptId) === String(scopedSession.activeDeptId || scopedDeptId))?.deptName,
       )
-      if (adminOrganization) user.switchOrganization(adminOrganization)
     } catch (error) {
       const message = error instanceof Error ? error.message : '部门切换接口请求失败'
       throw new Error(`部门身份初始化失败：${message}`)
@@ -106,7 +89,7 @@ async function submitReal() {
       : firstAccessiblePath(user.hasPermission)
     await router.replace(target)
   } catch (error) {
-    user.logout()
+    user.logout(false)
     loginError.value = error instanceof ApiBusinessError || error instanceof Error
       ? error.message
       : '登录失败，请稍后重试'

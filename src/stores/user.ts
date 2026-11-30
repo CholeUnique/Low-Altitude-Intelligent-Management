@@ -4,6 +4,7 @@ import { getOrganization, getRole, portalData } from '@/mocks/portal'
 import type { CurrentUser, OrganizationId, RoleId } from '@/types'
 import { getUserDepartmentPermissions, type PermissionMenuItem } from '@/api/permission-management'
 import { normalizePermissionToken, permissionAliases, type AppPermissionKey } from '@/utils/access-control'
+import { departmentPreferenceKey } from '@/utils/department-preference'
 import { isDepartmentAdmin } from '@/utils/user-role'
 
 export const useUserStore = defineStore('user', () => {
@@ -68,7 +69,7 @@ export const useUserStore = defineStore('user', () => {
     clearMenuPermissions()
     roleId.value = userInfo.role === 'ADMIN' || isDepartmentAdmin(userInfo, deptId) ? 'admin' : 'staff'
     const initialOrganization = organizationFromDepartmentName(
-      userInfo.deptName || userInfo.deptList?.find((department) => department.deptId === deptId)?.deptName,
+      userInfo.deptList?.find((department) => String(department.deptId) === String(deptId))?.deptName || userInfo.deptName,
     )
     if (initialOrganization) organizationId.value = initialOrganization
     localStorage.setItem('access_token', accessToken)
@@ -82,7 +83,7 @@ export const useUserStore = defineStore('user', () => {
   }
 
   /** 部门切换接口会重新签发 token，但不会重复返回用户资料。 */
-  function setDepartmentSession(accessToken: string, expiresIn: number, deptId?: string) {
+  function setDepartmentSession(accessToken: string, expiresIn: number, deptId?: string, deptName?: string) {
     token.value = accessToken
     activeDeptId.value = deptId
     expiresAt.value = Date.now() + expiresIn * 1000
@@ -90,15 +91,17 @@ export const useUserStore = defineStore('user', () => {
     clearMenuPermissions()
     roleId.value = currentUser.value?.role === 'ADMIN' || isDepartmentAdmin(currentUser.value, deptId) ? 'admin' : 'staff'
     const nextDepartment = currentUser.value?.deptList?.find((department) => String(department.deptId) === String(deptId))
-    const nextOrganization = organizationFromDepartmentName(nextDepartment?.deptName)
+    const nextOrganization = organizationFromDepartmentName(deptName || nextDepartment?.deptName)
     if (nextOrganization) organizationId.value = nextOrganization
     localStorage.setItem('access_token', accessToken)
     localStorage.setItem('token_expires_at', String(expiresAt.value))
     localStorage.setItem('auth_mode', 'real')
     localStorage.setItem('role_id', roleId.value)
     if (nextOrganization) localStorage.setItem('organization_id', nextOrganization)
-    if (deptId) localStorage.setItem('active_dept_id', deptId)
-    else localStorage.removeItem('active_dept_id')
+    if (deptId) {
+      localStorage.setItem('active_dept_id', deptId)
+      if (currentUser.value?.id) localStorage.setItem(departmentPreferenceKey(String(currentUser.value.id)), deptId)
+    } else localStorage.removeItem('active_dept_id')
   }
 
   function setCurrentUser(userInfo: CurrentUser) {
@@ -115,7 +118,8 @@ export const useUserStore = defineStore('user', () => {
     localStorage.setItem('organization_id', nextOrganizationId)
   }
 
-  function logout() {
+  function logout(rememberDepartment = true) {
+    if (rememberDepartment && currentUser.value?.id && activeDeptId.value) localStorage.setItem(departmentPreferenceKey(String(currentUser.value.id)), activeDeptId.value)
     token.value = ''
     currentUser.value = null
     activeDeptId.value = undefined
