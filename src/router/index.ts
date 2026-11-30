@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { isAgricultureTopicDepartment, isNaturalResourcesTopicDepartment, isLandSupervisionTopic, resolveLandSceneCode } from '@/utils/topic-access'
+import { isAgricultureTopicDepartment, isNaturalResourcesTopicDepartment, isNaturalResourcesTopic, resolveLandSceneCode } from '@/utils/topic-access'
 import { resolveWorkspaceSceneId } from '@/workspace/config/registry'
 import {
   recognitionPermissionOrder,
@@ -76,8 +76,8 @@ router.beforeEach(async (to) => {
     const topicRequest=to.params.tab==='topics'||(to.params.tab==='data'&&(to.query.dataTab==='topics'||to.query.analysis==='topics'))
     if(topicRequest){
       const natural=isNaturalResourcesTopicDepartment(user), agriculture=isAgricultureTopicDepartment(user)
-      if(!natural&&!agriculture)return {name:'forbidden',query:{from:to.fullPath}}
-      if(to.query.topic&&(isLandSupervisionTopic(to.query.topic)?!natural:!agriculture))return {name:'forbidden',query:{from:to.fullPath}}
+      if(!natural&&!agriculture)return {name:'forbidden',query:{from:to.fullPath,reason:'topic-department'}}
+      if(to.query.topic&&(isNaturalResourcesTopic(to.query.topic)?!natural:!agriculture))return {name:'forbidden',query:{from:to.fullPath,reason:'topic-department'}}
       const canonical=resolveLandSceneCode(to.query.topic)
       if(canonical&&canonical!==to.query.topic)return {name:'recognition',params:{tab:'topics'},query:{...to.query,topic:canonical}}
     }

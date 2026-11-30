@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
-const props = defineProps<{ itemCount: number }>()
+const props = defineProps<{ itemCount: number; fill?: boolean }>()
 const viewport = ref<HTMLElement>()
 const content = ref<HTMLElement>()
 const contentHeight = ref(0)
+const viewportHeight = ref(0)
 const reducedMotion = ref(false)
-const looping = computed(() => props.itemCount > 1 && contentHeight.value > 0 && !reducedMotion.value)
+const looping = computed(() => props.itemCount > 1 && contentHeight.value > 0 && !reducedMotion.value && (!props.fill || contentHeight.value > viewportHeight.value + 1))
 const hovered = ref(false)
 const focused = ref(false)
 let frame = 0
@@ -17,6 +18,10 @@ let motion: MediaQueryList | undefined
 
 function measure() {
   contentHeight.value = content.value?.offsetHeight || 0
+  if (props.fill && viewport.value) {
+    const style = getComputedStyle(viewport.value)
+    viewportHeight.value = viewport.value.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+  }
   if (viewport.value && contentHeight.value) {
     position = viewport.value.scrollTop % contentHeight.value
     viewport.value.scrollTop = position
@@ -67,7 +72,8 @@ onBeforeUnmount(() => {
   <div
     ref="viewport"
     class="dashboard-loop-list"
-    :style="contentHeight ? { maxHeight: `${contentHeight}px` } : undefined"
+    :class="{ 'dashboard-loop-list--fill': fill }"
+    :style="!fill && contentHeight ? { maxHeight: `${contentHeight}px` } : undefined"
     tabindex="0"
     @mouseenter="hovered = true"
     @mouseleave="hovered = false"
@@ -84,4 +90,5 @@ onBeforeUnmount(() => {
 .dashboard-loop-list { min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;overflow-anchor:none;scroll-behavior:auto; }
 .dashboard-loop-list::-webkit-scrollbar { display:none; }
 .dashboard-loop-list__content { display:flow-root; }
+.dashboard-loop-list--fill .dashboard-loop-list__content { display:grid;grid-auto-rows:minmax(38px,1fr);min-height:100%; }
 </style>

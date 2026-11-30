@@ -71,7 +71,8 @@
     &.overview-float-panel :is(.recognition-summary, .task-state-legend) dd {
       font-size: 20px; line-height: 26px; white-space: nowrap;
     }
-    .scene-task-ring__center span { white-space: nowrap; }
+    .scene-task-ring__center { gap: 2px; }
+    .scene-task-ring__center span { font-size: 10px; line-height: 13px; white-space: nowrap; }
     .task-state-legend {
       display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px;
       > div:first-child { grid-column: 1 / -1; }
