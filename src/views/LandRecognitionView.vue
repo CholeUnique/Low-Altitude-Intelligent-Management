@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { getTaskWorkflow, type TaskWorkflow } from '@/api/task-workflow'
+import { myTaskWorkState } from '@/utils/task-workflow-state'
 import { Refresh, CircleCheck, Plus, Upload } from '@element-plus/icons-vue'
 import LandSceneMap from '@/components/land-supervision/LandSceneMap.vue'
 import LandShpUploadDialog from '@/components/land-supervision/LandShpUploadDialog.vue'
@@ -28,6 +30,15 @@ const services=ref<MapServiceItem[]>([]),types=ref<RecognitionAbnormalTypeOption
 const records=ref<LandRecognitionItem[]>([]),active=ref<LandRecognitionItem>(),keyword=ref(''),status=ref<number|''>(''),pageNum=ref(1),total=ref(0)
 const loading=ref(false),busy=ref(false),error=ref(''),message=ref(''),contextError=ref(''),owner=ref('')
 const beforeId=ref(''),afterId=ref(''),title=ref(''),description=ref(''),abnormalType=ref(''),foundTime=ref(''),priority=ref(1)
+const taskFlow=ref<TaskWorkflow>()
+const canOpenTask=computed(()=>!!active.value?.taskId&&!!myTaskWorkState(taskFlow.value,String(user.currentUser?.id||'')))
+let flowVersion=0
+watch(()=>[active.value?.taskId,user.currentUser?.id,user.activeDeptId],async()=>{
+  const request=++flowVersion;taskFlow.value=undefined
+  const id=active.value?.taskId
+  if(!id)return
+  try{const flow=await getTaskWorkflow(id);if(request===flowVersion&&alive)taskFlow.value=flow}catch{/* 无法验证参与身份时不显示工作台入口。 */}
+})
 const taskName=ref('')
 const taskNameSource=ref('')
 const sceneName=computed(()=>warning.value?'新增违法违规用地智能预警':'全称监测违法违规用地整改')
@@ -99,7 +110,7 @@ async function createTask(){
   try{const task=await createLandRecognitionTask(user.activeDeptId||'',props.sceneCode,active.value.id,priority.value,taskName.value.trim(),{beforeImageId:beforeId.value||undefined,afterImageId:afterId.value||undefined});dispatchOpen.value=false;active.value={...active.value,taskId:task.id,handleStatus:1};message.value='任务已创建';await loadPage()}
   catch(reason){error.value=reason instanceof Error?reason.message:'任务创建失败';dispatchOpen.value=false;try{active.value=await getLandRecognitionDetail({deptId:user.activeDeptId,id:active.value.id})}catch{/* Keep the known source ID for an explicit refresh. */}}finally{busy.value=false}
 }
-function openTask(){if(active.value?.taskId)void router.push({name:'workspace',params:{sceneId:props.sceneCode,taskId:active.value.taskId}})}
+function openTask(){if(canOpenTask.value&&active.value?.taskId)void router.push({name:'workspace',params:{sceneId:props.sceneCode,taskId:active.value.taskId}})}
 async function afterImport(){await loadPage()}
 async function deleteObject(){
   if(!active.value||busy.value||!canWrite.value)return
@@ -133,7 +144,7 @@ onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
       </main>
       <aside class="land-panel land-recognition-details"><header><h2>{{ draft?'新建识别图斑':'图斑详情' }}</h2><button v-if="draft||uncertain" :disabled="busy" @click="discard">{{ uncertain?'结束本次保存':'取消新增' }}</button></header><p v-if="error" class="land-error" role="alert">{{ error }}</p><p v-if="message" class="land-recognition-success" role="status">{{ message }}</p>
         <form v-if="draft" class="land-recognition-form" @submit.prevent="save"><label>图斑名称 <em>*</em><input v-model="title" maxlength="200" required :disabled="busy||uncertain"/></label><label>违法类型 <em>*</em><ElSelect v-model="abnormalType" class="system-select" popper-class="system-select-options" placeholder="请选择违法类型" :disabled="busy||uncertain" aria-label="违法类型"><ElOption v-for="item in types" :key="item.code" :value="item.code" :label="item.name"/></ElSelect></label><label>发现时间<SpotDateTimePicker v-if="!busy&&!uncertain" v-model="foundTime"/><input v-else :value="foundTime" disabled/></label><label>{{ warning?'疑似问题描述':'确认违法情况及依据' }} <em>*</em><textarea v-model="description" rows="4" maxlength="1000" required :disabled="busy||uncertain"/></label><p>{{ warning?'预警专题对象保存后待人工审核；审核不替代工作台中的现场核查结论确认。':'此处录入已确认的违规用地对象，保存后生成整改任务。' }}</p><button class="primary" :disabled="!canSave"><Plus/>{{ busy?'正在保存…':'保存识别图斑' }}</button></form>
-        <template v-else-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area==null?'—':(active.area/(2000/3)).toFixed(2)+' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatLandTime(active.foundTime) }}</dd></div></dl><p>{{ active.description||'暂无描述' }}</p><p v-if="active.geometryIssue" class="land-error" role="alert">{{ active.geometryIssue }}</p><div class="land-recognition-buttons"><button v-if="active.sourceType==='UPLOAD'&&!active.taskId" :disabled="busy||!canWrite" @click="deleteOpen=true">删除该上传图斑</button><button v-if="active.taskId" class="primary" @click="openTask">进入工作台 →</button><button v-else-if="active.handleStatus===-1" class="primary" :disabled="busy||!canWrite||!!active.geometryIssue" @click="review"><CircleCheck/>人工审核通过</button><button v-else-if="active.handleStatus===0&&canCreateActive" class="primary" :disabled="busy||!canWrite||!!active.geometryIssue" @click="dispatchOpen=true">生成{{ warning?'核查':'整改' }}任务</button></div></template><TaskLocationPreview v-if="featureCollection" :geo-json="featureCollection" title="图斑位置"/>
+        <template v-else-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area==null?'—':(active.area/(2000/3)).toFixed(2)+' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatLandTime(active.foundTime) }}</dd></div></dl><p>{{ active.description||'暂无描述' }}</p><p v-if="active.geometryIssue" class="land-error" role="alert">{{ active.geometryIssue }}</p><div class="land-recognition-buttons"><button v-if="active.sourceType==='UPLOAD'&&!active.taskId" :disabled="busy||!canWrite" @click="deleteOpen=true">删除该上传图斑</button><button v-if="canOpenTask" class="primary" @click="openTask">进入工作台 →</button><button v-else-if="!active.taskId&&active.handleStatus===-1" class="primary" :disabled="busy||!canWrite||!!active.geometryIssue" @click="review"><CircleCheck/>人工审核通过</button><button v-else-if="!active.taskId&&active.handleStatus===0&&canCreateActive" class="primary" :disabled="busy||!canWrite||!!active.geometryIssue" @click="dispatchOpen=true">生成{{ warning?'核查':'整改' }}任务</button></div></template><TaskLocationPreview v-if="featureCollection" :geo-json="featureCollection" title="图斑位置"/>
       </aside>
     </div>
     <LandShpUploadDialog :open="uploadOpen" :scene-code="sceneCode" @close="uploadOpen=false" @imported="afterImport" />

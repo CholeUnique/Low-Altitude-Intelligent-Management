@@ -260,17 +260,13 @@ assert.equal(selectorPage.pageNum, 2)
 console.log('PASS: dept selection endpoint, page size limit and slim user ID normalization')
 const queriedDepartments = []
 const workbenchUsers = load('src/api/workbench-users.ts', {
-  './account-management': {
-    getDepartmentList: async () => { throw new Error('不应读取不相关部门目录') },
-    getDeptUserPage: async query => { queriedDepartments.push(query.deptId); return { records: [{ id: '744', username: 'ntjsg' }] } },
-  },
+  './client': {apiClient:{post:async(path,query)=>{assert.equal(path,'/v1/workflow/assignee/options');queriedDepartments.push(query.deptId);return {records:[{id:'744',username:'ntjsg',deptId:'1',role:'USER',isDeptAdmin:false},{id:'773',username:'nyncKZ',deptId:'1',role:'USER',isDeptAdmin:true}],total:2}}}},
   './pagination': pagination,
 })
-const allowedUsers = await workbenchUsers.getWorkbenchUsers('other-dept', { id: '773', username: 'nyncKZ', deptList: [{ deptId: '1', deptName: '农业农村局' }] }, '1')
-assert.deepEqual(queriedDepartments, ['1'], '只请求本人有权限的部门，不读取任务所属的无权部门')
-assert.deepEqual(allowedUsers.users.map(person => person.id), ['744', '773'], '仍可选择真实部门用户和本人')
-assert.deepEqual(allowedUsers.warnings, [])
-console.log('PASS: workbench picker authorized departments and self assignment')
+const allowedUsers = await workbenchUsers.getWorkbenchUsers('other-dept', { id: '773', username: 'nyncKZ',role:'USER', deptList: [{ deptId: '1', deptName: '农业农村局',isDeptAdmin:true }] }, '1')
+assert.deepEqual(queriedDepartments, ['1'], '只请求当前进入部门的工作流候选')
+assert.deepEqual(allowedUsers.users.map(person => person.id), ['744', '773'])
+console.log('PASS: scoped workbench candidates and self assignment')
 const inspectionFiles = load('src/utils/inspection-files.ts')
 for (const name of ['现场.PNG', 'boundary.svg', 'photo.jpeg', 'photo.webp', 'photo.HEIC']) {
   assert.equal(inspectionFiles.inspectionFileError([{ name, size: 1024 }], true), '')

@@ -5,7 +5,8 @@ import { useUserStore } from '@/stores/user'
 import { getCurrentUser, getDepartmentOptions, getMyDepartments, loginWithPassword, switchDepartment } from '@/api/auth'
 import { ApiBusinessError } from '@/api/client'
 import { firstAccessiblePath } from '@/utils/access-control'
-import { departmentAdminFlag, preferredDepartmentAdminId } from '@/utils/user-role'
+import { departmentAdminFlag } from '@/utils/user-role'
+import { departmentPreferenceKey, resolveLoginDepartment } from '@/utils/department-preference'
 
 const router = useRouter()
 const route = useRoute()
@@ -24,6 +25,7 @@ async function submitReal() {
   loginError.value = ''
   try {
     const result = await loginWithPassword(username.value.trim(), password.value)
+    const rememberedDeptId = localStorage.getItem(departmentPreferenceKey(String(result.userInfo.id)))
     // 部分后端部署会在登录响应中给出部门 ID，但只有 /user/dept/switch 换签后的
     // token 才真正携带当前部门的数据权限。手动切换单位本来就走此流程，因此首次
     // 登录也在进入首页前完成同样的部门确认，避免首页首批统计请求处于无部门上下文。
@@ -59,23 +61,13 @@ async function submitReal() {
       // 部门列表暂不可用时，继续使用登录响应中的 deptList。
     }
 
-    const matcher = user.organizationId === 'agriculture-rural' ? /农业农村/ : /自然资源.*规划|自然资源/
-    const adminDeptId = preferredDepartmentAdminId(memberships, initialDeptId)
-    let scopedDeptId = (adminDeptId
-      || (resolvedUser.role === 'DEPT_ADMIN' ? initialDeptId : memberships.find((department) => matcher.test(department.deptName))?.deptId))
-      || initialDeptId
-      || memberships.find((department) => department.isDefault)?.deptId
-      || (memberships.length === 1 ? memberships[0]?.deptId : undefined)
-
-    // 管理员无所属部门时，从全部启用部门中解析当前单位对应的真实部门 ID。
+    // 只恢复仍有权进入的部门；不再按固定单位或管理员身份覆盖上次选择。
+    let allowedDepartments = memberships
     if (resolvedUser.role === 'ADMIN') {
-      try {
-        const departments = await getDepartmentOptions()
-        scopedDeptId = departments.find((department) => matcher.test(department.deptName))?.deptId || scopedDeptId
-      } catch (error) {
-        if (!scopedDeptId) throw error
-      }
+      const departments = await getDepartmentOptions()
+      allowedDepartments = departments
     }
+    const scopedDeptId = resolveLoginDepartment(allowedDepartments, rememberedDeptId, initialDeptId || resolvedUser.deptId || resolvedUser.defaultDeptId)
     if (!scopedDeptId) throw new Error(`当前账号未配置“${user.organization.name}”部门身份。`)
 
     try {
@@ -84,6 +76,7 @@ async function submitReal() {
         scopedSession.accessToken,
         scopedSession.expiresIn,
         scopedSession.activeDeptId || scopedDeptId,
+        allowedDepartments.find(department => String(department.deptId) === String(scopedSession.activeDeptId || scopedDeptId))?.deptName,
       )
     } catch (error) {
       const message = error instanceof Error ? error.message : '部门切换接口请求失败'
@@ -95,7 +88,7 @@ async function submitReal() {
       : firstAccessiblePath(user.hasPermission)
     await router.replace(target)
   } catch (error) {
-    user.logout()
+    user.logout(false)
     loginError.value = error instanceof ApiBusinessError || error instanceof Error
       ? error.message
       : '登录失败，请稍后重试'

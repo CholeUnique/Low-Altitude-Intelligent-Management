@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { myTaskWorkState } from '@/utils/task-workflow-state'
 import { Picture } from '@element-plus/icons-vue'
 import LandSceneMap from '@/components/land-supervision/LandSceneMap.vue'
 import LandImageComparison from '@/components/land-supervision/LandImageComparison.vue'
@@ -34,6 +35,7 @@ const stageOptions=computed(()=>!store.demo?Object.keys(landTaskStatusLabels):wa
 const stageLabel=(value:string)=>store.demo?landStageLabels[value as keyof typeof landStageLabels]:landTaskStatusLabels[value]
 const taskGeometry=computed(()=>selected.value?.geometry)
 const mapTasks=computed(()=>allTasks.value)
+const canOpenSelectedTask=computed(()=>!!selected.value&&!taskContextLoading.value&&!taskContextError.value&&(store.demo||!!myTaskWorkState(selected.value.workflow,String(user.currentUser?.id||''))))
 
 async function loadMapTasks(){
   const version=++rangesRequest;rangesLoading.value=true;rangesError.value='';allTasks.value=[]
@@ -107,9 +109,9 @@ async function chooseMapTask(id:string){
   await nextTick();revealSelectedTask()
 }
 function compareChosen(before:string,after:string){beforeId.value=before;afterId.value=after;comparison.value=false}
-function openTask(task:LandTask){void router.push({name:'workspace',params:{sceneId:task.sceneCode,taskId:task.id},query:store.demo?{demo:'1'}:{}})}
+function openTask(task:LandTask){if(!canOpenSelectedTask.value||selected.value?.id!==task.id)return;void router.push({name:'workspace',params:{sceneId:task.sceneCode,taskId:task.id},query:store.demo?{demo:'1'}:{}})}
 watch([keyword,stage],()=>{if(!syncingTaskSelection)filterChanged()})
-watch(()=>props.sceneCode,()=>{selected.value=undefined;void loadRegions()},{immediate:true})
+watch(()=>[props.sceneCode,user.activeDeptId,user.currentUser?.id],()=>{selectionRequest++;taskContexts.clear();taskContextLoading.value=false;taskContextError.value='';selected.value=undefined;void loadRegions()},{immediate:true})
 void loadImages()
 onBeforeUnmount(()=>{request++;rangesRequest++;selectionRequest++;mapSelectionRequest++;if(queryTimer)clearTimeout(queryTimer)})
 </script>
@@ -122,7 +124,7 @@ onBeforeUnmount(()=>{request++;rangesRequest++;selectionRequest++;mapSelectionRe
         <nav class="land-map-toolbar" aria-label="场景地图操作"><label><Picture />背景影像<ElSelect v-model="imageryId" :empty-values="[null,undefined]" class="system-select land-imagery-select" popper-class="system-select-options" aria-label="背景影像"><ElOption value="" label="天地图底图" /><ElOption v-for="service in services" :key="String(service.id)" :value="String(service.id)" :label="service.name" /></ElSelect></label></nav>
         <div v-if="error||rangesError" class="land-map-notice" role="alert">{{ error||rangesError }}<button v-if="!store.demo&&!landSupervisionEnabled" @click="demo">查看交互演示</button></div>
         <div v-if="imageError" class="land-image-error">影像目录：{{ imageError }}</div>
-        <article v-if="selected" class="land-selected-card"><header><h2>{{ selected.name }}</h2><button aria-label="关闭选中图斑" @click="selected=undefined;selectionRequest++">×</button></header><p>{{ selected.taskNo }} · {{ selected.statusLabel||landStageLabels[selected.stage] }} · {{ Number.isFinite(selected.areaSqm)?(selected.areaSqm/666.6666667).toFixed(2):'—' }} 亩</p><p v-if="selected.description">{{ selected.description }}</p><p v-if="taskContextError" class="land-error" role="alert">{{ taskContextError }}</p><p v-if="!selected.geometry">{{ selected.geometryIssue||'后端尚未返回任务面范围，当前无法地图定位。' }}</p><footer><button :disabled="!selected.geometry||taskContextLoading" @click="comparison=true"><Picture />历史影像对比</button><button class="primary" @click="openTask(selected)">进入工作台 →</button></footer></article>
+        <article v-if="selected" class="land-selected-card"><header><h2>{{ selected.name }}</h2><button aria-label="关闭选中图斑" @click="selected=undefined;selectionRequest++">×</button></header><p>{{ selected.taskNo }} · {{ selected.statusLabel||landStageLabels[selected.stage] }} · {{ Number.isFinite(selected.areaSqm)?(selected.areaSqm/666.6666667).toFixed(2):'—' }} 亩</p><p v-if="selected.description">{{ selected.description }}</p><p v-if="taskContextError" class="land-error" role="alert">{{ taskContextError }}</p><p v-if="!selected.geometry">{{ selected.geometryIssue||'后端尚未返回任务面范围，当前无法地图定位。' }}</p><footer><button :disabled="!selected.geometry||taskContextLoading" @click="comparison=true"><Picture />历史影像对比</button><button v-if="canOpenSelectedTask" class="primary" @click="openTask(selected)">进入工作台 →</button></footer></article>
       </main>
       <aside class="land-right-panel" :class="{'statistics-collapsed':statisticsCollapsed,'tasks-collapsed':tasksCollapsed}">
         <section class="land-statistics land-panel" :class="{'panel-collapsed':statisticsCollapsed}"><header><button class="land-panel-toggle" :aria-expanded="!statisticsCollapsed" @click="statisticsCollapsed=!statisticsCollapsed"><h2>场景统计</h2><span>{{ statisticsCollapsed?'＋':'−' }}</span></button></header><div class="land-stat-grid"><div v-for="metric in sceneConfig.metrics" :key="metric.key"><span>{{ metric.name }}</span><div class="land-stat-value"><b>{{ formatLandMetric(stats?.[metric.key],metric.unit) }}</b><small>{{ metric.unit }}</small></div></div></div></section>

@@ -1,0 +1,187 @@
+[
+  {
+    "figure": "1-1",
+    "caption": "登录入口",
+    "source": "01-login"
+  },
+  {
+    "figure": "2-1",
+    "caption": "农业农村局首页与海陵区行政边界",
+    "source": "02-dashboard"
+  },
+  {
+    "figure": "3-1",
+    "caption": "机队总览与设备分布",
+    "source": "03-fleet"
+  },
+  {
+    "figure": "3-2",
+    "caption": "需求工单列表",
+    "source": "04-tickets"
+  },
+  {
+    "figure": "3-3",
+    "caption": "航线规划地图与参数区域",
+    "source": "05-routes"
+  },
+  {
+    "figure": "3-4",
+    "caption": "飞行计划日历和状态统计",
+    "source": "06-flight-calendar"
+  },
+  {
+    "figure": "3-5",
+    "caption": "监控回放的设备与历史任务选择",
+    "source": "07-monitor"
+  },
+  {
+    "figure": "3-6",
+    "caption": "采集数据与媒体缩略图列表",
+    "source": "14-media-results"
+  },
+  {
+    "figure": "4-1",
+    "caption": "AI线索发现与飞行任务成果",
+    "source": "08-recognition"
+  },
+  {
+    "figure": "4-2",
+    "caption": "图斑列表 地图与历史影像对比",
+    "source": "10-scene-identification"
+  },
+  {
+    "figure": "4-3",
+    "caption": "线下识别图斑上传窗口",
+    "source": "09-offline-upload"
+  },
+  {
+    "figure": "4-4",
+    "caption": "待创建任务图斑与多期影像",
+    "source": "11-task-assessment"
+  },
+  {
+    "figure": "4-5",
+    "caption": "创建核查任务与自定义任务名称",
+    "source": "12-create-task-dialog"
+  },
+  {
+    "figure": "4-6",
+    "caption": "算法能力展示与分类",
+    "source": "13-algorithms"
+  },
+  {
+    "figure": "5-1",
+    "caption": "高标准农田专题默认视图",
+    "source": "16-topic-farmland"
+  },
+  {
+    "figure": "5-2",
+    "caption": "行政区划层级与裁切入口",
+    "source": "17-administration"
+  },
+  {
+    "figure": "5-3",
+    "caption": "对比分析的行政区范围与参数",
+    "source": "18-spatial-dialog"
+  },
+  {
+    "figure": "5-4",
+    "caption": "孙金村对比分析的1亩过滤结果",
+    "source": "32-analysis-result"
+  },
+  {
+    "figure": "5-5",
+    "caption": "孙金村未过滤完整统计窗口",
+    "source": "33-complete-statistics"
+  },
+  {
+    "figure": "6-1",
+    "caption": "工程设施总览与分类统计",
+    "source": "19-facility-overview"
+  },
+  {
+    "figure": "6-2",
+    "caption": "设施台账与记录操作",
+    "source": "20-facility-ledger"
+  },
+  {
+    "figure": "6-3",
+    "caption": "设施基础信息与空间位置",
+    "source": "21-facility-detail"
+  },
+  {
+    "figure": "7-1",
+    "caption": "预警专题的任务分布和核查任务列表",
+    "source": "34-land-warning"
+  },
+  {
+    "figure": "7-2",
+    "caption": "违法用地识别的来源列表与影像选择",
+    "source": "35-land-identification"
+  },
+  {
+    "figure": "7-3",
+    "caption": "专题业务SHP上传与已保存数据集入口",
+    "source": "36-land-upload"
+  },
+  {
+    "figure": "7-4",
+    "caption": "整改专题的现有任务分布",
+    "source": "37-land-rectification"
+  },
+  {
+    "figure": "8-1",
+    "caption": "任务中心统计总览",
+    "source": "22-task-overview"
+  },
+  {
+    "figure": "8-2",
+    "caption": "任务列表 创建时间与任务范围",
+    "source": "23-task-list"
+  },
+  {
+    "figure": "8-3",
+    "caption": "任务详情与历史处理过程",
+    "source": "24-task-detail"
+  },
+  {
+    "figure": "8-4",
+    "caption": "我的待办与任务筛选",
+    "source": "25-todo"
+  },
+  {
+    "figure": "9-1",
+    "caption": "已完成任务工作台与节点状态",
+    "source": "26-nongrain-workbench"
+  },
+  {
+    "figure": "9-2",
+    "caption": "历史现场核查表单与必填标记",
+    "source": "30-field-verification"
+  },
+  {
+    "figure": "9-3",
+    "caption": "任务定位地图与CGCS2000坐标",
+    "source": "39-location-tool"
+  },
+  {
+    "figure": "9-4",
+    "caption": "三地图切换与扫码导航窗口",
+    "source": "40-navigation-qr"
+  },
+  {
+    "figure": "9-5",
+    "caption": "整改工作台任务概况与历史当前影像",
+    "source": "38-land-workbench"
+  },
+  {
+    "figure": "10-1",
+    "caption": "场景列表与负责人配置入口",
+    "source": "27-admin-scenes"
+  },
+  {
+    "figure": "10-2",
+    "caption": "场景基础信息与配置编辑窗口",
+    "source": "28-scene-editor"
+  }
+]

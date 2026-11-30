@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vu
 import { useUserStore } from '@/stores/user'
 import { isAgricultureTopicDepartment, isNaturalResourcesTopicDepartment, isLandSupervisionTopic, resolveLandSceneCode } from '@/utils/topic-access'
 import { resolveWorkspaceSceneId } from '@/workspace/config/registry'
+import { workspaceEntryOrigin } from '@/utils/workspace-navigation'
 import {
   recognitionPermissionOrder,
   recognitionTabPermission,
@@ -60,7 +61,7 @@ function firstAllowedPath(items: Array<{ key: AppPermissionKey; path: string }>,
   return items.find((item) => hasPermission(item.key))?.path
 }
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
   // 旧版本可通过 Mock 身份进入。升级后禁止继续复用此类本地 token。
   if (localStorage.getItem('auth_mode') === 'mock') {
     ;['access_token', 'current_user', 'active_dept_id', 'token_expires_at'].forEach((key) => localStorage.removeItem(key))
@@ -109,6 +110,10 @@ router.beforeEach(async (to) => {
   const permission = requiredPermission(to)
   if (permission && !user.hasPermission(permission)) {
     return { name: 'forbidden', query: { from: to.fullPath } }
+  }
+  if (to.name === 'workspace') {
+    const origin = workspaceEntryOrigin(from)
+    if (origin && to.query.returnTo !== origin) return { name: 'workspace', params: to.params, query: { ...to.query, returnTo: origin }, hash: to.hash }
   }
 })
 

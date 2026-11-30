@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { workspaceReturnPath } from '@/utils/workspace-navigation'
 import LandWorkflowNodePanel from './LandWorkflowNodePanel.vue'
 import WorkbenchHeader from '@/workspace-components/shared/WorkbenchHeader.vue'
 import TaskAcceptancePanel from '@/workspace-components/shared/TaskAcceptancePanel.vue'
@@ -28,6 +29,7 @@ import '@/workspace-components/non-grain/workspace.scss'
 const props=defineProps<{sceneCode:LandSceneCode;taskId:string}>()
 const emit=defineEmits<{location:[value:{taskId:string;taskName:string;geometry?:TaskGeometryFeatureCollection}]}>()
 const store=useLandSupervisionStore(),user=useUserStore(),router=useRouter()
+const route=useRoute()
 const task=ref<LandTask>(),loading=ref(false),busy=ref(false),error=ref(''),submitError=ref(''),selectedKey=ref('ACCEPTANCE')
 const description=ref(''),conclusion=ref<'YES'|'NO'|''>(''),deadline=ref(''),recipient=ref<WorkbenchUser>(),demoRecipient=ref('')
 const evidence=ref<LandEvidence[]>([]),picker=ref(false),photo=ref<LandEvidence>(),services=ref<MapServiceItem[]>([]),imageError=ref('')
@@ -89,7 +91,7 @@ async function load(){
 async function afterSubmitted(){await load();if(task.value)selectedKey.value=closed.value?'CLOSED':task.value.backendNodeKey||'ACCEPTANCE'}
 function viewable(key:string){return key==='ACCEPTANCE'||currentKey.value===key||(key==='CLOSED'&&closed.value)||task.value?.history.some(h=>h.nodeKey===key)}
 function visit(key:string){if(viewable(key)&&!busy.value){selectedKey.value=key;submitError.value=''}}
-function returnToTopic(){void router.push({name:'recognition',params:{tab:'topics'},query:{topic:props.sceneCode}})}
+function returnToPrevious(){void router.push(workspaceReturnPath(route.query.returnTo,user.hasPermission('task-todo')?'/tasks/todo':`/recognition/topics?topic=${props.sceneCode}`))}
 function linked(id:string,scene:LandSceneCode){void router.push({name:'workspace',params:{sceneId:scene,taskId:id},query:store.demo?{demo:'1'}:{}})}
 async function upload(files:File[],kind:LandEvidence['kind'],mediaId?:string){
   if(!task.value||!canOperate.value||busy.value)return
@@ -113,9 +115,9 @@ onBeforeUnmount(()=>{version++})
 </script>
 <template>
   <div class="land-workspace">
-    <WorkbenchHeader :title="title" :task-name="task?.name" :steps="steps" :selected-key="selectedKey" :user-id="String(user.currentUser?.id||'')" :busy="busy" back-label="返回专题" :show-notice="!store.demo&&user.hasPermission('task-todo')" :tasks="todos" :notice-error="noticeError" @back="returnToTopic" @select="visit" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})"><template v-if="store.demo" #status><span class="land-workspace-demo">演示</span></template></WorkbenchHeader>
+    <WorkbenchHeader :title="title" :task-name="task?.name" :steps="steps" :selected-key="selectedKey" :user-id="String(user.currentUser?.id||'')" :busy="busy" back-label="返回" :show-notice="!store.demo&&user.hasPermission('task-todo')" :tasks="todos" :notice-error="noticeError" @back="returnToPrevious" @select="visit" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})"><template v-if="store.demo" #status><span class="land-workspace-demo">演示</span></template></WorkbenchHeader>
     <div v-if="task?.workflowIssue&&!store.demo" class="land-workspace-demo-strip" role="status">{{ task.workflowIssue }}</div><div v-if="store.demo" class="land-workspace-demo-strip">演示模式：可模拟各节点流转，不写入真实任务；正式处理人由后端场景配置与节点权限决定。</div>
-    <main v-if="loading" class="land-workspace-empty" role="status">正在读取任务…</main><main v-else-if="error" class="land-workspace-empty"><p role="alert">{{ error }}</p><button @click="load">重新读取</button><button @click="returnToTopic">返回专题</button></main>
+    <main v-if="loading" class="land-workspace-empty" role="status">正在读取任务…</main><main v-else-if="error" class="land-workspace-empty"><p role="alert">{{ error }}</p><button @click="load">重新读取</button><button @click="returnToPrevious">返回</button></main>
     <main v-else-if="task" class="land-workspace-body">
       <section class="ng-summary ng-summary--compact land-task-summary" aria-label="任务摘要">
         <article v-for="item in summaries" :key="item.label" class="ng-summary-card"><i>{{ item.icon }}</i><span><small>{{ item.label }}</small><b :title="item.value">{{ item.value }}</b></span></article>

@@ -89,7 +89,7 @@ async function selectOrganization(organizationId: OrganizationId) {
 
       // 后端以 targetDeptId 确认当前部门数据视角，并返回必须替换的新 token。
       const result = await switchDepartment(department.deptId)
-      user.setDepartmentSession(result.accessToken, result.expiresIn, result.activeDeptId || department.deptId)
+      user.setDepartmentSession(result.accessToken, result.expiresIn, result.activeDeptId || department.deptId, department.deptName)
       await user.ensureMenuPermissions()
     }
 

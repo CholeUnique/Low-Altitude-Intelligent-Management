@@ -9,14 +9,15 @@ const selected = defineModel<WorkbenchUser>()
 const users = ref<WorkbenchUser[]>([]), loading = ref(false), error = ref('')
 const options = computed(() => prioritizeWorkbenchUsers(users.value, { ids: props.preferredIds, usernames: props.preferredUsernames }))
 let version = 0, loadedContext = '', activeContext = ''
+const contextKey = () => `${props.nodeId || ''}:${props.deptId || ''}:${user.activeDeptId || ''}:${user.currentUser?.id || ''}`
 onBeforeUnmount(() => { version++ })
-watch(() => `${props.nodeId || ''}:${props.deptId || ''}`, context => {
+watch(contextKey, context => {
   if (!props.nodeId) { version++; loading.value = false; return }
   if (context === activeContext) return
   activeContext = context; version++; loadedContext = ''; users.value = []; selected.value = undefined; error.value = ''; loading.value = false
 })
 async function loadUsers() {
-  const context = `${props.nodeId || ''}:${props.deptId || ''}`
+  const context = contextKey()
   if (props.readonly || !props.nodeId || loadedContext === context) return
   activeContext = context
   const request = ++version; loading.value = true; error.value = ''
@@ -26,11 +27,11 @@ async function loadUsers() {
     users.value = result.users; loadedContext = context
     error.value = result.warnings.length ? `部分部门用户未加载：${result.warnings.join('；')}` : ''
     const recommended = prioritizeWorkbenchUsers(result.users, { ids: props.preferredIds, usernames: props.preferredUsernames }).find(person => props.preferredIds?.includes(person.id) || props.preferredUsernames?.includes(person.username))
-    if (!selected.value) selected.value = recommended
+    selected.value = result.users.find(person => person.id === selected.value?.id) || recommended
   } catch (reason) { if (request === version) error.value = reason instanceof Error ? reason.message : '选人列表读取失败' }
   finally { if (request === version) loading.value = false }
 }
-watch([() => props.nodeId, () => props.deptId, () => props.readonly], loadUsers, { immediate: true })
+watch([contextKey, () => props.readonly], () => { if(props.readonly){version++;loading.value=false;return} void loadUsers() }, { immediate: true })
 function choose(event: Event) { selected.value = users.value.find(person => person.id === (event.target as HTMLSelectElement).value) }
 function recommended(person: WorkbenchUser) { return props.preferredIds?.includes(person.id) || props.preferredUsernames?.includes(person.username) }
 </script>
@@ -38,7 +39,7 @@ function recommended(person: WorkbenchUser) { return props.preferredIds?.include
   <section class="assignee-picker">
     <label class="assignee-label"><WorkbenchRequiredMark />{{ label || '下一节点办理人' }}</label>
     <select v-if="readonly" disabled aria-label="下一节点办理人"><option>{{ savedName || selected?.realName || selected?.nickname || selected?.username || '未记录办理人' }}</option></select>
-    <template v-else><select :value="selected?.id || ''" required :aria-label="label || '下一节点办理人'" :disabled="loading" @change="choose"><option value="">{{ loading ? '正在读取用户…' : '请选择办理人' }}</option><option v-if="selected && !options.some(person => person.id === selected?.id)" :value="selected.id">{{ selected.realName || selected.nickname || selected.username }}（{{ selected.username }}）</option><option v-for="person in options" :key="person.id" :value="person.id">{{ recommended(person) ? '★ ' : '' }}{{ person.realName || person.nickname || person.username }}（{{ person.username }}）{{ person.id === String(user.currentUser?.id) ? ' · 我' : '' }}</option></select><small v-if="!hideHint">原指定办理人优先显示，也可选择其他用户或自己。</small><p v-if="error" class="assignee-error" role="alert">{{ error }}</p><button v-if="error && !users.length" type="button" @click="loadUsers">重新读取用户</button></template>
+    <template v-else><select :value="selected?.id || ''" required :aria-label="label || '下一节点办理人'" :disabled="loading" @change="choose"><option value="">{{ loading ? '正在读取用户…' : '请选择办理人' }}</option><option v-for="person in options" :key="person.id" :value="person.id">{{ recommended(person) ? '★ ' : '' }}{{ person.realName || person.nickname || person.username }}（{{ person.username }}）{{ person.id === String(user.currentUser?.id) ? ' · 我' : '' }}</option></select><small v-if="!hideHint">仅可选择当前部门人员，不包含超级管理员。</small><p v-if="error" class="assignee-error" role="alert">{{ error }}</p><button v-if="error && !users.length" type="button" @click="loadUsers">重新读取用户</button></template>
   </section>
 </template>
 <style scoped>
