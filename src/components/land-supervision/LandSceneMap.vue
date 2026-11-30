@@ -6,7 +6,7 @@ import type { LandGeometry, LandTask, SupervisionRegion, LandTopicObject } from 
 import type { MapServiceItem } from '@/api/map-service'
 import { createMapServiceLayer, MAP_SERVICE_IMAGERY_PANE, MAP_SERVICE_VECTOR_PANE } from '@/utils/map-service-layer'
 import { createDrawingFeature } from '@/utils/map-drawing'
-const props = defineProps<{ regions: SupervisionRegion[]; objects?:LandTopicObject[]; tasks: LandTask[]; selectedId?: string; focus?: LandGeometry; imagery?: MapServiceItem; draft?: LandGeometry; fitImagery?:boolean; allTasks?:boolean; view?: {center:[number,number];zoom:number;source:symbol} }>()
+const props = defineProps<{ regions: SupervisionRegion[]; objects?:LandTopicObject[]; tasks: Array<Pick<LandTask, 'id' | 'name' | 'geometry' | 'stage'>>; selectedId?: string; focus?: LandGeometry; imagery?: MapServiceItem; draft?: LandGeometry; fitImagery?:boolean; allTasks?:boolean; view?: {center:[number,number];zoom:number;source:symbol} }>()
 const emit = defineEmits<{ select: [id: string]; 'select-object':[id:string]; drawn: [kind: 'region'|'plot', geometry: GeoJSON.Polygon]; drawing: [active: boolean]; 'view-change':[view:{center:[number,number];zoom:number;source:symbol}] }>()
 const canvas = ref<HTMLElement>(), drawing = ref<'region'|'plot'>(), message = ref(''), mapError = ref('')
 let map: L.Map | undefined, observer: ResizeObserver | undefined, geometryLayer: L.LayerGroup, sketch: L.LayerGroup, imageryLayer: L.Layer | undefined, imageVersion = 0

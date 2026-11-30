@@ -9,6 +9,7 @@ import SpotDateTimePicker from './SpotDateTimePicker.vue'
 
 const props = withDefaults(defineProps<{
   sceneCode?: string
+  fixedScene?: boolean
   scenes?: SceneDictionaryItem[]
   deptId?: string
   mapServices?: MapServiceItem[]
@@ -82,6 +83,7 @@ function geometryGeojson() {
 
 function validate() {
   if (!selectedSceneCode.value) return '请选择所属场景。'
+  if (props.fixedScene && selectedSceneCode.value !== props.sceneCode) return '图斑所属场景与当前专题不一致。'
   if (abnormalTypesLoading.value) return '正在读取当前场景的异常类型。'
   if (abnormalTypesError.value) return abnormalTypesError.value
   if (!abnormalType.value) return '请选择异常类型。'
@@ -167,7 +169,7 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
         <button type="button" :disabled="!coordinates.length" @click="emit('clear-drawing')">清空</button>
         <button class="finish" type="button" :disabled="!boundaryReady" @click="emit('finish-drawing')">完成绘制</button>
       </div>
-      <label class="field field--wide"><span>所属场景 <WorkbenchRequiredMark /></span><ElSelect class="system-select" popper-class="system-select-options" :empty-values="[null, undefined]" v-model="selectedSceneCode"><ElOption value="" disabled label="请选择所属场景" /><ElOption v-for="scene in scenes" :key="scene.id" :value="scene.code" :label="scene.name" /></ElSelect></label>
+      <label class="field field--wide"><span>所属场景 <WorkbenchRequiredMark /></span><ElSelect class="system-select" popper-class="system-select-options" :empty-values="[null, undefined]" v-model="selectedSceneCode" :disabled="fixedScene"><ElOption value="" disabled label="请选择所属场景" /><ElOption v-for="scene in scenes" :key="scene.id" :value="scene.code" :label="scene.name" /></ElSelect></label>
       <label class="field"><span>异常类型 <WorkbenchRequiredMark /></span><ElSelect class="system-select" popper-class="system-select-options" :empty-values="[null, undefined]" v-model="abnormalType" :disabled="!selectedSceneCode || abnormalTypesLoading"><ElOption value="" disabled :label="abnormalTypesLoading ? '正在读取异常类型…' : '请选择异常类型'" /><ElOption v-for="item in abnormalTypes" :key="item.value" :value="item.value" :label="item.label" /></ElSelect><small v-if="abnormalTypesError" class="field-error">{{ abnormalTypesError }}</small></label>
       <label class="field"><span>发现时间</span><SpotDateTimePicker v-model="foundTime" placeholder="选择时间" compact /></label>
       <label class="field field--wide"><span>图斑标题 <WorkbenchRequiredMark /></span><input v-model="title" maxlength="100" placeholder="请输入图斑标题" /></label>

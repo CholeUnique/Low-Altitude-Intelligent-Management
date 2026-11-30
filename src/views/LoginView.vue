@@ -27,7 +27,8 @@ async function submitReal() {
     // 部分后端部署会在登录响应中给出部门 ID，但只有 /user/dept/switch 换签后的
     // token 才真正携带当前部门的数据权限。手动切换单位本来就走此流程，因此首次
     // 登录也在进入首页前完成同样的部门确认，避免首页首批统计请求处于无部门上下文。
-    const initialDeptId = result.activeDeptId
+    const initialDeptId = result.userInfo.defaultDeptId
+      || result.activeDeptId
       || result.userInfo.deptId
       || result.userInfo.deptList.find((department) => department.isDefault)?.deptId
     user.setRealSession(result.accessToken, result.userInfo, result.expiresIn, initialDeptId)
@@ -67,12 +68,21 @@ async function submitReal() {
       || memberships.find((department) => department.isDefault)?.deptId
       || (memberships.length === 1 ? memberships[0]?.deptId : undefined)
 
-    // 管理员无所属部门时，从全部启用部门中解析当前单位对应的真实部门 ID。
+    // 管理员优先采用后端的默认部门；没有默认部门时才按当前单位兜底。
+    let adminOrganization: 'agriculture-rural' | 'natural-resources' | undefined
     if (resolvedUser.role === 'ADMIN') {
+      const defaultDeptId = resolvedUser.defaultDeptId
+        || memberships.find((department) => department.isDefault)?.deptId
+        || resolvedUser.deptList.find((department) => department.isDefault)?.deptId
+        || initialDeptId
       try {
         const departments = await getDepartmentOptions()
-        scopedDeptId = departments.find((department) => matcher.test(department.deptName))?.deptId || scopedDeptId
+        scopedDeptId = defaultDeptId || departments.find((department) => matcher.test(department.deptName))?.deptId || scopedDeptId
+        const department = departments.find(item => String(item.deptId) === String(scopedDeptId))
+        if (department?.deptName.includes('农业农村')) adminOrganization = 'agriculture-rural'
+        else if (department?.deptName.includes('自然资源')) adminOrganization = 'natural-resources'
       } catch (error) {
+        scopedDeptId = defaultDeptId || scopedDeptId
         if (!scopedDeptId) throw error
       }
     }
@@ -85,6 +95,7 @@ async function submitReal() {
         scopedSession.expiresIn,
         scopedSession.activeDeptId || scopedDeptId,
       )
+      if (adminOrganization) user.switchOrganization(adminOrganization)
     } catch (error) {
       const message = error instanceof Error ? error.message : '部门切换接口请求失败'
       throw new Error(`部门身份初始化失败：${message}`)

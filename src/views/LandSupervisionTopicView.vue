@@ -15,7 +15,7 @@ import '@/styles/land-supervision.scss'
 const props=defineProps<{sceneCode:LandSceneCode}>()
 const store=useLandSupervisionStore(),user=useUserStore(),router=useRouter()
 const warning=computed(()=>props.sceneCode===LAND_WARNING_SCENE)
-const name=computed(()=>warning.value?'新增违法违规用地智能预警':'全称监测违法违规用地整改')
+const name=computed(()=>warning.value?'新增违法违规用地智能预警':'全程监测违法违规用地整改')
 const sceneConfig=computed(()=>LAND_SCENE_CONFIG[props.sceneCode])
 const checked=ref<string[]>([]),keyword=ref(''),stage=ref(''),pageNum=ref(1)
 const statisticsCollapsed=ref(false),tasksCollapsed=ref(false)

@@ -14,7 +14,9 @@ const defaultTopics: GeographicTopic[] = [
 ]
 const landTopics: GeographicTopic[] = [
   {id:'ILLEGAL_LAND_EARLY_WARN',name:'新增违法违规用地智能预警',description:'人工判读地表异动，现场核查后确认问题。'},
-  {id:'STOCK_ILLEGAL_LAND_RECTIFY',name:'全称监测违法违规用地整改',description:'跟踪整改过程、审核整改材料并销号结案。'},
+  {id:'STOCK_ILLEGAL_LAND_RECTIFY',name:'全程监测违法违规用地整改',description:'跟踪整改过程、审核整改材料并销号结案。'},
+  {id:'LAND_SUPPLY_POST_SUPERVISE',name:'土地供后巡查与履约分析',description:'按范围和时间节点开展供后监测。'},
+  {id:'FOREST_LAW_ENFORCE',name:'林业执法监管',description:'查看林业执法监管相关地图图层。'},
 ]
 const emptyProfile = (topics = defaultTopics): TopicProfile => ({topics:topics.map(topic=>({...topic})),preferences:{}})
 

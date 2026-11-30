@@ -90,16 +90,17 @@ watch(() => selectedNode.value?.id, () => {
   gridSearch.value = ''
   selectedPlotIds.value = []; previewPlot.value = undefined
 })
-watch([canEdit, departmentMode, () => props.taskId], async ([editable]) => {
+watch([canEdit, departmentMode, () => props.taskId, () => task.value?.deptId, () => selectedNode.value?.deptId, () => user.activeDeptId, () => user.currentUser?.id], async ([editable]) => {
   if (!editable) { optionsVersion++; optionsLoading.value = false; return }
   gridUsers.value = []
+  draft.value.targetAssigneeId = ''; draft.value.targetDeptId = ''
   optionsLoading.value = true; optionsError.value = ''
   const version = ++optionsVersion
   try {
     const result = await getWorkbenchUsers(task.value?.deptId || selectedNode.value?.deptId, user.currentUser, user.activeDeptId)
     if (version !== optionsVersion) return
     gridUsers.value = prioritizeWorkbenchUsers(result.users, departmentMode.value ? { gridUsers: true } : { usernames: ['hlqNYNCJ'] })
-    optionsError.value = result.warnings.length ? `部分部门用户未加载：${result.warnings.join('；')}` : ''
+    optionsError.value = result.warnings.join('；')
 
   }
   catch (error) { if (version === optionsVersion) optionsError.value = error instanceof Error ? error.message : '下发对象读取失败' }

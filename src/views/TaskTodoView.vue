@@ -8,7 +8,7 @@ import 'element-plus/es/components/option/style/css'
 import TaskCenterLayout from '@/layouts/TaskCenterLayout.vue'
 import TaskWorkflowProgress from '@/components/task-center/TaskWorkflowProgress.vue'
 import { getMyWorkflowTasks, type MyWorkflowTask } from '@/api/my-workflow-tasks'
-import { compareTodoTasks, todoTaskStatus, todoTaskStatusLabel, type TodoTaskStatus, type TodoDeadlineSort } from '@/utils/task-todo-state'
+import { compareTodoTasks, matchesTodoFilter, todoTaskStatus, todoTaskStatusLabel, type TodoTaskStatus, type TodoDeadlineSort } from '@/utils/task-todo-state'
 import { useUserStore } from '@/stores/user'
 import { workflowNodeDisplayName } from '@/utils/task-workflow-state'
 
@@ -59,7 +59,7 @@ const visibleTasks = computed(() => {
   const normalizedKeyword = keyword.value.trim().toLocaleLowerCase()
   return myWorkTasks.value
     .filter((task) => {
-      if (processType.value !== '' && todoTaskStatus(task) !== processType.value) return false
+      if (!matchesTodoFilter(task, processType.value, currentUserId.value)) return false
       return !normalizedKeyword
         || `${task.name} ${task.taskNo} ${task.sceneName} ${task.deptName}`.toLocaleLowerCase().includes(normalizedKeyword)
     })
@@ -132,41 +132,42 @@ onBeforeUnmount(() => {
         <section class="todo-filters">
           <label class="search-control">搜索任务<div><span>⌕</span><input class="ui-filter-search" v-model="draftFilters.keyword" placeholder="任务名称、编号、场景或部门" @keyup.enter="applyFilters" /></div></label>
           <label>业务场景<ElSelect v-model="draftFilters.selectedScene" aria-label="按待办场景筛选" popper-class="todo-filter-options"><ElOption label="全部场景" value="" /><ElOption v-for="scene in sceneOptions" :key="scene.code" :value="scene.code" :label="scene.name" /></ElSelect></label>
-          <label>处理类型<ElSelect v-model="draftFilters.processType" aria-label="处理类型" popper-class="todo-filter-options"><ElOption label="全部类型" value="" /><ElOption label="已处理" value="handled" /><ElOption label="待处理" value="pending" /><ElOption label="已结案" value="archived" /></ElSelect></label>
+          <label>处理类型<ElSelect v-model="draftFilters.processType" aria-label="处理类型" popper-class="todo-filter-options"><ElOption label="全部类型" value="" /><ElOption label="已处理" value="handled" /><ElOption label="待处理" value="pending" /><ElOption label="场景任务" value="scene" /><ElOption label="已结案" value="archived" /></ElSelect></label>
           <label>排序方式<ElSelect v-model="draftFilters.deadlineSort" aria-label="待办排序方式" popper-class="todo-filter-options"><ElOption label="默认排序" value="default" /><ElOption label="截止时间由近到远" value="asc" /><ElOption label="截止时间由远到近" value="desc" /></ElSelect></label>
                   <FilterActions @query="applyFilters" @reset="resetFilters" />
         </section>
 
         <section class="todo-list" aria-label="我的任务列表" tabindex="0">
           <p v-if="error" class="todo-warning">真实待办加载失败：{{ error }}。请重试。</p>
-          <p v-for="warning in warnings" :key="warning" class="todo-warning">部分记录未加载：{{ warning }}</p>
-          <article v-for="task in visibleTasks" :key="task.id" class="todo-item">
+          <details v-if="warnings.length" class="todo-warning"><summary>有 {{ warnings.length }} 条记录未能加载，点击查看详情</summary><p v-for="warning in warnings" :key="warning">{{ warning }}</p></details>
+          <article v-for="task in visibleTasks" :key="task.id" class="todo-item" :class="{ 'is-legacy': task.myWorkState === 'legacy' }">
             <div class="task-meta">
               <div class="task-title">
                 <span class="priority" :class="`priority-${task.priority}`">{{ priorityLabel(task.priority) }}</span>
                 <div><h2>{{ task.name }} <em class="work-state" :class="todoTaskStatus(task)">{{ todoTaskStatusLabel(task) }}</em></h2><p>{{ task.taskNo }} · {{ task.sceneName }}</p></div>
               </div>
-              <div class="deadline" :class="{ overdue: isOverdue(task), soon: isDueSoon(task) }">
-                <span>截止时间</span>
+              <div class="deadline" :class="{ overdue: task.myWorkState !== 'legacy' && isOverdue(task), soon: task.myWorkState !== 'legacy' && isDueSoon(task) }">
+                <span>{{ task.myWorkState === 'legacy' ? '原流程期限' : '截止时间' }}</span>
                 <strong>{{ formatTime(task.myDeadline) }}</strong>
               </div>
             </div>
             <div class="task-body">
-              <dl><div><dt>所属部门</dt><dd>{{ task.deptName || '-' }}</dd></div><div><dt>{{ task.myWorkState === 'scene' ? '当前办理人' : '我的办理节点' }}</dt><dd>{{ task.myWorkState === 'scene' ? task.flow?.currentNode?.assigneeName || '—' : myNodeName(task) }}</dd></div><div><dt>创建时间</dt><dd>{{ formatTime(task.createTime) }}</dd></div></dl>
-              <TaskWorkflowProgress :task="task" />
-              <button class="workspace-button" @click="openWorkspace(task)">{{ myWorkState(task) === 'pending' ? '进入工作台' : '查看工作台' }}</button>
+              <dl><div><dt>所属部门</dt><dd>{{ task.deptName || '-' }}</dd></div><div><dt>{{ task.myWorkState === 'legacy' ? '原流程节点' : task.myWorkState === 'scene' ? '当前办理人' : '我的办理节点' }}</dt><dd>{{ task.myWorkState === 'legacy' ? task.flow?.currentNode?.nodeName || '—' : task.myWorkState === 'scene' ? task.flow?.currentNode?.assigneeName || '—' : myNodeName(task) }}</dd></div><div><dt>创建时间</dt><dd>{{ formatTime(task.createTime) }}</dd></div></dl>
+              <div v-if="task.myWorkState === 'legacy'" class="legacy-description">供后监测无需人工流程，此关联流程待核查，不计入人工待办。</div>
+              <TaskWorkflowProgress v-else :task="task" />
+              <button class="workspace-button" @click="openWorkspace(task)">{{ myWorkState(task) === 'pending' || myWorkState(task) === 'legacy' ? '进入工作台' : '查看工作台' }}</button>
             </div>
           </article>
 
           <div v-if="loading && !visibleTasks.length" class="todo-empty">正在加载真实待办任务…</div>
-          <div v-else-if="!tasks.length" class="todo-empty"><b>暂无与我相关的任务</b><p>暂无派发到本人处理中节点的任务，也暂无本人已完成节点记录。</p></div>
+          <div v-else-if="!tasks.length && !error" class="todo-empty"><b>暂无与我相关的任务</b><p>暂无派发到本人处理中节点的任务，也暂无本人已完成节点记录。</p></div>
           <div v-else-if="!visibleTasks.length" class="todo-empty"><b>当前分类暂无任务</b><p>可调整场景、分类、关键词或处理类型后查看。</p></div>
         </section>
       </main>
 
       <aside class="workload-panel">
         <header><h2>我的工作负载</h2><p>当前用户 #{{ currentUserId || '-' }}</p></header>
-        <div class="workload-total"><strong>{{ myWorkTasks.length }}</strong><span>与我相关的任务</span></div>
+        <div class="workload-total"><strong>{{ myWorkTasks.filter(task => task.myWorkState !== 'legacy').length }}</strong><span>与我相关的任务</span></div>
         <ul>
           <li><span><i class="blue"></i>待我处理</span><b>{{ workload.pending }}</b></li>
 
@@ -199,6 +200,7 @@ onBeforeUnmount(() => {
 .todo-list { flex: 1; min-height: 0; margin-top: 12px; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .todo-list::-webkit-scrollbar { display: none; }
 .todo-warning { margin: 12px 0 0; padding: 9px 12px; color: #9a681d; background: #fff8e8; border: 1px solid #efd9a9; border-radius: 5px; font-size: 12px; }
+.legacy-description { color:#8095a7; font-size:12px; line-height:1.6; }
 .todo-item { margin-bottom: 10px; overflow: hidden; background: #fff; border: 1px solid #e0e7ed; border-radius: 6px; box-shadow: 0 2px 10px #24496909; }
 .task-meta { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 10px 16px; border-bottom: 1px solid #edf1f4; }
 .task-title { min-width: 0; display: flex; align-items: center; gap: 11px; }
@@ -206,6 +208,7 @@ onBeforeUnmount(() => {
 .task-title h2 { overflow: hidden; color: #30465c; font-size: 16px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .work-state { margin-left: 6px; padding: 2px 6px; color: #277fbf; background: #eaf5fd; border-radius: 9px; font-size: 12px; font-style: normal; font-weight: 500; vertical-align: 2px; }
 .work-state.handled, .work-state.archived { color: #248263; background: #e7f7f0; }
+.work-state.legacy { color:#74818c; background:#e6e9ec; }
 .task-title p { margin-top: 5px; color: #97a4b1; font-size: 12px; }
 .priority { width: 26px; height: 26px; flex: 0 0 26px; display: grid; place-items: center; color: #738396; background: #edf1f4; border-radius: 50%; font-size: 12px; }
 .priority-2 { color: #c95353; background: #fff0ef; }.priority-1 { color: #bd7a2b; background: #fff5e7; }

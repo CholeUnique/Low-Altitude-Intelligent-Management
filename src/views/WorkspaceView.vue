@@ -274,12 +274,14 @@ function selectNode(node: WorkspaceNodeConfig) {
 }
 
 watch(
-  [() => workspaceConfig.value?.sceneId, defaultNodeKey, () => route.query.node, () => task.value?.id],
+  [() => workspaceConfig.value?.sceneId, defaultNodeKey, () => route.query.node, () => task.value?.id, taskLoading],
   () => {
     // 非粮化工作台由其自身七节点路由守卫维护，不能复用共享工作台的节点改写逻辑。
     // 非粮化与工程设施工作台都由内部流程维护节点路由；外层通用守卫不能
     // 把其历史节点 query 改写成共享工作台节点，否则已完成页面无法回看。
     if (isLandWorkspace.value || isNonGrainWorkspace.value || isFacilityWorkspace.value || (useDefaultTemplate.value && !sceneWorkflow.value)) return
+    // 等待真实流程加载完成，避免先把默认首节点写入 URL 并覆盖后端当前节点。
+    if (route.params.taskId && (taskLoading.value || !backendTask.value || String(backendTask.value.id) !== String(route.params.taskId))) return
     if (!workspaceConfig.value) return
     const queryKey = typeof route.query.node === 'string' ? route.query.node : ''
     const queryNode = workspaceConfig.value.nodes.find((item) => item.key === queryKey)
@@ -375,7 +377,7 @@ onMounted(() => void loadTaskContext())
       </div>
     </main>
   </div>
-</div><WorkspaceToolBall v-if="route.params.taskId&&!taskError" :key="`${user.activeDeptId}:${route.params.taskId}`" :task-name="task?.name||landLocation?.taskName" :geometry="landLocation?.taskId===String(route.params.taskId)?landLocation.geometry:undefined" :task-id="String(route.params.taskId)" :dept-id="backendTask?.deptId||user.activeDeptId" /></div>
+</div><WorkspaceToolBall v-if="route.params.taskId&&!taskError&&!isSupplyWorkspace" :key="`${user.activeDeptId}:${route.params.taskId}`" :task-name="task?.name||landLocation?.taskName" :geometry="landLocation?.taskId===String(route.params.taskId)?landLocation.geometry:undefined" :task-id="String(route.params.taskId)" :dept-id="backendTask?.deptId||user.activeDeptId" /></div>
 </template>
 
 <style scoped lang="scss">
