@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import type { PortalTask, WorkspaceNodeConfig } from '@/types'
 import { getTaskAbnormalPage } from '@/api/governance-task'
 import type { GovernanceTask, TaskAbnormal } from '@/api/governance-task'
@@ -13,9 +14,14 @@ import { useUserStore } from '@/stores/user'
 import { useSpotAddress } from '@/composables/useSpotAddress'
 import SpotDistributionMap from './SpotDistributionMap.vue'
 import ManualSpotCreatePanel from './ManualSpotCreatePanel.vue'
+import SpotUploadDialog from './SpotUploadDialog.vue'
+import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
+import '@/styles/land-supervision.scss'
+import '@/styles/land-recognition.scss'
 import type { ComparisonPeriod, SpotDrawingMode, SynchronizedMapView } from './SpotDistributionMap.vue'
 
 const user = useUserStore()
+const router = useRouter()
 const props = withDefaults(defineProps<{
   task?: PortalTask
   tasks?: GovernanceTask[]
@@ -23,6 +29,7 @@ const props = withDefaults(defineProps<{
   taskLoading?: boolean
   taskError?: string
   sceneName?: string
+  scopedSceneCode?: string
   node?: WorkspaceNodeConfig
 }>(), { tasks: () => [], selectedTaskId: '', taskLoading: false, taskError: '' })
 type SceneSpot = TaskAbnormal & {
@@ -34,7 +41,7 @@ type SceneSpot = TaskAbnormal & {
 }
 const sceneFilter = ref('')
 const keyword = ref('')
-const handleStatus = ref<number | ''>(-1)
+const handleStatus = ref<number | ''>(props.scopedSceneCode ? '' : -1)
 const activeId = ref('')
 const periods = ref(1)
 const periodsManuallySelected = ref(false)
@@ -42,6 +49,7 @@ const synchronizedMapView = ref<SynchronizedMapView>()
 const mapFullscreen = ref(false)
 const loading = ref(false)
 const loadError = ref('')
+const taskSpotWarning = ref('')
 const detailLoading = ref(false)
 const detailError = ref('')
 const records = ref<SceneSpot[]>([])
@@ -58,6 +66,7 @@ const selectedMapServiceIds = ref<string[]>([])
 const scenes = ref<SceneDictionaryItem[]>([])
 let sceneRequestVersion = 0
 const spotDrawing = ref(false)
+const uploadVisible = ref(false)
 const creatingSpot = ref(false)
 const drawingPeriod = ref<number>()
 const draftCoordinates = ref<Array<[number, number]>>([])
@@ -187,6 +196,26 @@ const comparisonPeriods = computed<ComparisonPeriod[]>(() => {
     return { number: periodNumber, label: image.label, kind: 'image', imageUrl: image.url }
   })
 })
+const scopedPage = ref(1)
+const scopedBeforeId = ref(''), scopedAfterId = ref('')
+const scopedPageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / 10)))
+const scopedPageRecords = computed(() => filtered.value.slice((scopedPage.value - 1) * 10, scopedPage.value * 10))
+const scopedPeriods = computed<ComparisonPeriod[]>(() => [scopedBeforeId.value, scopedAfterId.value].map((id, index) => {
+  const service = formMapServices.value.find(item => String(item.id) === id)
+  return service ? { number: index + 1, label: service.name, kind: 'map-service', mapService: service } : { number: index + 1, label: '请选择影像', kind: 'empty' }
+}))
+watch([keyword, handleStatus], () => { scopedPage.value = 1 })
+watch([() => active.value?.id, formMapServices], () => {
+  if (!props.scopedSceneCode) return
+  const ids = activeMapServiceIds.value.map(String)
+  const available = new Set(formMapServices.value.map(item => String(item.id)))
+  if (!available.has(scopedBeforeId.value)) scopedBeforeId.value = ids.find(id => available.has(id)) || ''
+  if (!available.has(scopedAfterId.value)) scopedAfterId.value = ids.find(id => available.has(id) && id !== scopedBeforeId.value) || scopedBeforeId.value
+}, { immediate: true })
+function scopedSelectSpot(id: string) { scopedBeforeId.value = ''; scopedAfterId.value = ''; selectSpot(id) }
+function openScopedWorkbench() {
+  if (active.value?.bizTaskId && props.scopedSceneCode) void router.push({ name: 'workspace', params: { sceneId: props.scopedSceneCode, taskId: active.value.bizTaskId } })
+}
 function imageryThumbnailPeriod(image: RelatedImagery, index: number): ComparisonPeriod {
   return image.mapService
     ? { number: index + 1, label: image.label, kind: 'map-service', mapService: image.mapService }
@@ -376,11 +405,11 @@ function confirmImageDelete() {
 }
 
 async function loadAllRecognitionSpots(deptId?: string) {
-  const first = await getRecognitionSpotPage({ deptId, pageNum: 1, pageSize: 200 })
+  const first = await getRecognitionSpotPage({ deptId, sceneCode: props.scopedSceneCode || undefined, pageNum: 1, pageSize: 200 })
   const all = [...first.records]
   const pageSize = Math.max(1, first.records.length || first.pageSize || 200)
   for (let pageNum = 2; pageNum <= Math.ceil(first.total / pageSize); pageNum += 1) {
-    const page = await getRecognitionSpotPage({ deptId, pageNum, pageSize: 200 })
+    const page = await getRecognitionSpotPage({ deptId, sceneCode: props.scopedSceneCode || undefined, pageNum, pageSize: 200 })
     all.push(...page.records)
   }
   return all
@@ -398,6 +427,7 @@ async function loadSpotDetail(id: string) {
   try {
     const detail = await getRecognitionSpotDetail({ id, deptId: summary.deptId || user.activeDeptId || undefined })
     if (version !== detailRequestVersion || active.value?.id !== id) return
+    if (props.scopedSceneCode && detail.sceneCode !== props.scopedSceneCode) throw new Error('图斑详情所属场景与当前专题不一致')
     const index = records.value.findIndex((item) => item.id === id)
     if (index < 0) return
     records.value[index] = {
@@ -441,11 +471,14 @@ async function loadSpots(preferredSpotNo?: string) {
   detailError.value = ''
   const deptId = user.activeDeptId
   loadError.value = ''
+  taskSpotWarning.value = ''
   loading.value = true
   try {
     const recognitionSpots = await loadAllRecognitionSpots(deptId)
-    const taskResults = await Promise.allSettled(props.tasks.map(loadAllTaskSpots))
+    const taskResults = await Promise.allSettled(props.tasks.filter(task => !props.scopedSceneCode || task.sceneCode === props.scopedSceneCode).map(loadAllTaskSpots))
     if (version !== requestVersion || deptId !== user.activeDeptId) return
+    const failedTasks = taskResults.filter(result => result.status === 'rejected').length
+    if (failedTasks) taskSpotWarning.value = `${failedTasks} 个任务的图斑读取失败，列表可能不完整。`
     const merged = new Map<string, SceneSpot>()
     const recognitionById = new Map(recognitionSpots.map((item) => [item.id, item]))
     taskResults.forEach((result) => {
@@ -471,7 +504,7 @@ async function loadSpots(preferredSpotNo?: string) {
         mapServices: [...services.values()],
       })
     })
-    records.value = [...merged.values()].sort((left, right) =>
+    records.value = [...merged.values()].filter(item => !props.scopedSceneCode || item.sceneCode === props.scopedSceneCode).sort((left, right) =>
       (right.foundTime || right.createTime || '').localeCompare(left.foundTime || left.createTime || ''))
     const nextActiveId = records.value.find((item) => item.spotNo === preferredSpotNo)?.id
       || (records.value.some((item) => item.id === activeId.value) ? activeId.value : records.value[0]?.id || '')
@@ -599,7 +632,7 @@ async function confirmSpotAction() {
   }
 }
 
-watch([() => props.tasks.map((task) => task.id).join(','), () => user.activeDeptId], () => {
+watch([() => props.tasks.map((task) => task.id).join(','), () => user.activeDeptId, () => props.scopedSceneCode], () => {
   cancelSpotCreation()
   records.value = []
   activeId.value = ''
@@ -666,18 +699,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="governance-page spot-page">
+  <div :class="scopedSceneCode ? 'land-topic land-recognition' : 'governance-page spot-page'">
     <Teleport to="body">
       <div v-if="reviewMessage" class="review-success-toast" role="status">{{ reviewMessage }}</div>
     </Teleport>
+    <div v-if="scopedSceneCode" class="land-recognition-layout scoped-recognition">
+      <aside class="land-panel land-recognition-list">
+        <header><h2>识别图斑</h2><span>{{ filtered.length }} 个</span></header>
+        <form class="land-recognition-search" @submit.prevent="scopedPage = 1"><input v-model="keyword" placeholder="图斑名称、编号" aria-label="搜索识别图斑" /><button>搜索</button></form>
+        <ElSelect v-model="handleStatus" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="图斑状态"><ElOption value="" label="全部状态" /><ElOption v-for="item in statusOptions" :key="item.value" :value="item.value" :label="item.label" /></ElSelect>
+        <p v-if="taskError || taskSpotWarning" class="scene-task-warning" role="alert">{{ taskError ? `关联任务读取失败：${taskError}` : taskSpotWarning }}</p>
+        <div class="land-recognition-records" :aria-busy="loading"><p v-if="loading">正在读取图斑…</p><p v-else-if="loadError" class="land-error">{{ loadError }}</p><p v-else-if="!filtered.length">当前场景暂无符合条件的识别图斑。</p><button v-for="item in scopedPageRecords" :key="item.id" :class="{ selected: active?.id === item.id }" @click="scopedSelectSpot(item.id)"><b>{{ item.title }}</b><small>{{ item.spotNo || item.id }}</small><span>{{ statusLabel(item.handleStatus) }} · {{ item.abnormalTypeDesc }}</span></button></div>
+        <footer class="land-pagination"><button :disabled="scopedPage <= 1" @click="scopedPage--">上一页</button><span>{{ scopedPage }} / {{ scopedPageCount }}</span><button :disabled="scopedPage >= scopedPageCount" @click="scopedPage++">下一页</button></footer>
+      </aside>
+      <main class="land-recognition-main">
+        <nav class="land-recognition-tools" aria-label="违法用地识别操作"><button @click="router.push({ name: 'recognition', params: { tab: 'topics' }, query: { topic: scopedSceneCode } })">返回专题地图</button><button :disabled="creatingSpot" @click="uploadVisible = true">上传图斑 SHP</button><button :disabled="creatingSpot || !scopedAfterId" @click="startSpotDrawing">新增图斑</button><button :disabled="loading" @click="loadSpots()">刷新</button></nav>
+        <div class="land-recognition-maps"><section v-for="(period, index) in scopedPeriods" :key="index" class="land-recognition-map"><header><b>{{ index === 0 ? '前期影像' : '后期影像' }}</b><ElSelect v-if="index === 0" v-model="scopedBeforeId" class="system-select" popper-class="system-select-options" placeholder="请选择前期影像" aria-label="识别前期影像"><ElOption v-for="item in formMapServices" :key="String(item.id)" :value="String(item.id)" :label="item.name" /></ElSelect><ElSelect v-else v-model="scopedAfterId" class="system-select" popper-class="system-select-options" placeholder="请选择后期影像" aria-label="识别后期影像"><ElOption v-for="item in formMapServices" :key="String(item.id)" :value="String(item.id)" :label="item.name" /></ElSelect></header><SpotDistributionMap :key="`${index}-${period.mapService?.id || 'empty'}-${active?.id || 'none'}`" :spot="active" :period="period" :show-location="index === 0" :synchronized-view="synchronizedMapView" :drawing-mode="drawingMode(period)" :draft-coordinates="draftCoordinates" @view-change="synchronizeMapView" @draw-point="addSpotDrawingPoint" @finish-drawing="finishSpotDrawing" /></section></div>
+      </main>
+      <aside class="land-panel land-recognition-details">
+        <ManualSpotCreatePanel v-if="creatingSpot" :scene-code="scopedSceneCode" fixed-scene :scenes="scenes" :dept-id="user.activeDeptId" :map-services="formMapServices" :initial-map-service-ids="[scopedBeforeId, scopedAfterId].filter(Boolean)" :drawing-available="Boolean(scopedAfterId)" :drawing="spotDrawing" :drawing-period="drawingPeriod" :coordinates="draftCoordinates" @start-drawing="startSpotDrawing" @cancel-drawing="cancelSpotCreation" @finish-drawing="finishSpotDrawing" @undo-point="undoSpotDrawingPoint" @clear-drawing="clearSpotDrawing" @map-service-selection-change="synchronizeMapServiceSelection" @created="handleSpotCreated" />
+        <template v-else><header><h2>图斑详情</h2><span v-if="detailLoading">正在读取…</span></header><p v-if="reviewError && !pendingReview" class="land-error" role="alert">{{ reviewError }}</p><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><template v-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo || active.id }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active.handleStatus) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area == null ? '—' : (active.area / (2000 / 3)).toFixed(2) + ' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatTime(active.foundTime) }}</dd></div></dl><p>{{ active.description || '暂无描述' }}</p><div class="land-recognition-buttons"><button v-if="active.bizTaskId" class="primary" @click="openScopedWorkbench">进入工作台 →</button><button v-else-if="active.handleStatus === -1 && active.fromRecognitionApi" class="primary" :disabled="reviewBusy" @click="openReview">人工审核通过</button><button v-if="canOperateSpot(active)" :disabled="spotActionBusy" @click="openSpotAction('ignore')">忽略图斑</button></div><TaskLocationPreview v-if="active.boundaryGeoJson" :geo-json="active.boundaryGeoJson" title="图斑位置" /></template><p v-else>请选择图斑查看详情。</p></template>
+      </aside>
+    </div>
+    <template v-else>
     <aside class="left-column">
       <section class="panel spot-list">
-        <div class="panel-title"><span>问题图斑列表</span><small>{{ filtered.length }} / {{ records.length }} 处</small></div>
-        <div class="filters">
+        <div class="panel-title"><span>问题图斑列表</span><div class="spot-list-actions"><small>{{ filtered.length }} / {{ records.length }} 处</small><button v-if="scopedSceneCode" type="button" @click="uploadVisible = true">上传图斑</button></div></div>
+        <div class="filters" :class="{ 'filters--scoped': scopedSceneCode }">
           <input class="ui-filter-search" v-model="keyword" placeholder="搜索图斑编号、名称或类型" />
-          <ElSelect class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="sceneFilter" aria-label="场景类型"><ElOption value="" label="全部场景类型" /><ElOption v-for="[value, label] in sceneOptions" :key="value" :value="value" :label="label" /></ElSelect>
+          <ElSelect v-if="!scopedSceneCode" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="sceneFilter" aria-label="场景类型"><ElOption value="" label="全部场景类型" /><ElOption v-for="[value, label] in sceneOptions" :key="value" :value="value" :label="label" /></ElSelect>
           <ElSelect class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="handleStatus" aria-label="处置状态"><ElOption value="" label="全部处置状态" /><ElOption v-for="item in statusOptions" :key="item.value" :value="item.value" :label="item.label" /></ElSelect>
         </div>
+        <p v-if="taskError || taskSpotWarning" class="scene-task-warning" role="alert">{{ taskError ? `关联任务读取失败：${taskError}` : taskSpotWarning }}</p>
         <div class="spot-scroll">
           <button
             v-for="(item, index) in filtered"
@@ -749,7 +802,8 @@ onBeforeUnmount(() => {
       <ManualSpotCreatePanel
         v-if="creatingSpot"
         :key="user.activeDeptId || 'no-dept'"
-        :scene-code="active?.sceneCode"
+        :scene-code="scopedSceneCode || active?.sceneCode"
+        :fixed-scene="Boolean(scopedSceneCode)"
         :scenes="scenes"
         :dept-id="active?.deptId || user.activeDeptId"
         :map-services="formMapServices"
@@ -794,6 +848,8 @@ onBeforeUnmount(() => {
         <div v-else class="detail-empty">暂无图斑信息</div>
       </section>
     </aside>
+    </template>
+    <Teleport to="body"><SpotUploadDialog v-if="uploadVisible" :fixed-scene-code="scopedSceneCode" @close="uploadVisible = false; loadSpots()" @uploaded="uploadVisible = false; loadSpots()" /></Teleport>
     <div v-if="pendingReview" class="review-mask" @click.self="!reviewBusy && (pendingReview = undefined)">
       <section class="review-dialog" role="alertdialog" aria-modal="true" aria-labelledby="spot-review-title">
         <h3 id="spot-review-title">确认审核通过</h3>
@@ -845,6 +901,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
+.scoped-recognition .land-recognition-map > :deep(.spot-map) { flex:1; min-height:0; }
+.scoped-recognition .land-recognition-list footer { margin-top:auto; }
+.scoped-recognition .land-recognition-details > :deep(.manual-spot-create) { height:auto; }
 .governance-page { height: 100%; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr) 330px; grid-template-rows:minmax(360px,1fr) 250px; gap: 10px; padding: 10px; background: #e8eef3; color: #29475a; }
 .panel { min-height: 0; overflow: hidden; background: #fff; border: 1px solid #cbdbe5; border-radius: 7px; box-shadow: 0 2px 9px #1c3b5214; }
 .panel-title { height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 13px; border-bottom: 1px solid #e1ebf1; color: #173c54; font-size: 17px; font-weight: 700; }.panel-title small { color: #6c8595; font-size: 12px; font-weight: 500; }
@@ -852,7 +911,10 @@ onBeforeUnmount(() => {
 .left-column { min-height: 0; grid-column:1; grid-row:1 / 3; display: grid; grid-template-rows: 338px minmax(0, 1fr); gap: 10px; }
 .task-selector { display: flex; flex-direction: column; }.task-filters { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 7px; padding: 9px; border-bottom: 1px solid #e8eff3; }.task-filters select { min-width: 0; height: 33px; padding: 0 7px; color: #38586a; background: #fbfdfe; border: 1px solid #c9dce7; border-radius: 4px; font-size: 12px; outline: none; }.task-filters select:hover,.task-filters select:focus { color:#fff; background:#075273; border-color:#1599c1; }.task-filters select option { color:#38586a; background:#fff; }.task-scroll { min-height:0; flex:1; overflow-y:auto; }.recognition-task-item { width:100%; display:block; padding:8px 10px; color:#29475a; border:0; border-bottom:1px solid #e8eef2; background:#fff; text-align:left; cursor:pointer; }.recognition-task-item:hover { background:#f2f9fc; }.recognition-task-item.active { padding-left:6px; border-left:4px solid #129bc3; background:#e5f5fb; }.recognition-task-item span,.recognition-task-item b,.recognition-task-item small { display:block; min-width:0; }.recognition-task-item b,.recognition-task-item small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.recognition-task-item b { color:#1d435b; font-size:14px; }.recognition-task-item small { margin-top:3px; color:#708897; font-size:12px; }.task-empty { display:grid; min-height:70px; place-items:center; padding:12px; color:#6f8796; font-size:12px; text-align:center; }
 .spot-list { display: flex; flex-direction: column; }.filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; }.filters input { grid-column: 1 / -1; }.filters input,.filters select { min-width: 0; height: 34px; padding: 0 9px; color: #38586a; background: #fbfdfe; border: 1px solid #c9dce7; border-radius: 4px; font-size: 12px; outline: none; }.filters input:focus,.filters select:focus { border-color: #1a9ac0; box-shadow: 0 0 0 2px #1a9ac01c; }
+.spot-list-actions{display:flex;align-items:center;gap:8px}.spot-list-actions button{padding:5px 9px;color:var(--ui-link);background:var(--ui-selected);border:1px solid var(--ui-border);border-radius:var(--ui-control-radius);font:inherit;font-size:12px;cursor:pointer}
 .filters select:hover,.filters select:focus { color:#fff; background:#075273; border-color:#1599c1; }.filters select option { color:#38586a; background:#fff; }
+.filters--scoped { grid-template-columns:minmax(0,1fr); }
+.scene-task-warning { margin:0 10px 8px; color:#d59168; font-size:12px; line-height:1.5; }
 .filters input:focus::placeholder { color: transparent; }
 .spot-scroll { min-height: 0; overflow: auto; }.spot-item { width: 100%; display: grid; grid-template-columns: 31px minmax(0,1fr) auto; gap: 9px; align-items: center; padding: 11px 10px; border: 0; border-bottom: 1px solid #e8eef2; background: #fff; color: #29475a; text-align: left; cursor: pointer; transition: background .15s; }.spot-item:hover { background: #f2f9fc; }.spot-item.active { background: #e5f5fb; border-left: 4px solid #129bc3; padding-left: 6px; }.spot-item>i { display: grid; width: 28px; height: 28px; place-items: center; color: #ffffff; background: #3e91b1; border-radius: 50%; font-style: normal; font-size: 13px; font-weight: 700; }.spot-item>i.level-2 { background: #d79228; }.spot-item>i.level-3 { background: #d55762; }.spot-item b,.spot-item small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.spot-item b { color:#1d435b; font-size:14px; }.spot-item small { margin-top:4px;color:#6f8796;font-size:12px; }.spot-item em { padding:4px 6px;border-radius:3px;font-style:normal;font-size:12px;white-space:nowrap; }.status-0 { color:#9a680f;background:#fff3d9; }.status-1 { color:#1b79a2;background:#e2f3fa; }.status-2 { color:#21875e;background:#e3f6ed; }.status-3 { color:#667986;background:#ecf0f2; }.list-empty { display:grid; min-height:150px; place-items:center; padding:16px; color:#6f8796; font-size:13px; text-align:center; }.list-empty--error { color:#c7535e; }
 .center-column { display:contents; }.map-panel { grid-column:2; grid-row:1; display:flex; flex-direction:column; }.map-header-actions{min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:10px}.map-header-actions small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.map-header-actions button{flex:none;height:30px;padding:0 11px;color:#167895;background:#f3fafc;border:1px solid #8fc8d8;border-radius:4px;font-size:12px;font-weight:700;cursor:pointer}.map-header-actions button:hover,.map-header-actions button:focus-visible{color:#fff;background:#137f9e;border-color:#137f9e;outline:none}.map-panel.map-panel--fullscreen{position:fixed;z-index:4000;inset:0;grid-column:auto;grid-row:auto;border:0;border-radius:0;background:#c9d8df;box-shadow:none}.map-panel.map-panel--fullscreen>.panel-title{height:54px;flex:0 0 54px;padding-inline:18px;color:#fff;background:#07344f;border-color:#1e6684;font-size:20px}.map-panel.map-panel--fullscreen .map-header-actions small{color:#b4d7e5;font-size:13px}.map-panel.map-panel--fullscreen .map-header-actions button{color:#fff;background:#126f91;border-color:#6ed8eb}.map-compare { flex:1; min-height:0; display:grid; gap:4px; padding:4px; background:#c9d8df; }.map-compare.compare-2,.map-compare.compare-3 { grid-template-columns:repeat(var(--period-count),minmax(0,1fr)); }.map-compare.compare-2 { --period-count:2; }.map-compare.compare-3 { --period-count:3; }.map-compare.compare-4 { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); }.map-compare :deep(.spot-map) { min-width:0; min-height:0; border:1px solid #adc6d2; }.map-empty { display:grid; flex:1; place-items:center; color:#6b8493; background:#eef3f5; font-size:14px; }

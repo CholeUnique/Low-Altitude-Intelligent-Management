@@ -29,7 +29,8 @@ async function submitReal() {
     // 部分后端部署会在登录响应中给出部门 ID，但只有 /user/dept/switch 换签后的
     // token 才真正携带当前部门的数据权限。手动切换单位本来就走此流程，因此首次
     // 登录也在进入首页前完成同样的部门确认，避免首页首批统计请求处于无部门上下文。
-    const initialDeptId = result.activeDeptId
+    const initialDeptId = result.userInfo.defaultDeptId
+      || result.activeDeptId
       || result.userInfo.deptId
       || result.userInfo.deptList.find((department) => department.isDefault)?.deptId
     user.setRealSession(result.accessToken, result.userInfo, result.expiresIn, initialDeptId)
@@ -67,7 +68,7 @@ async function submitReal() {
       const departments = await getDepartmentOptions()
       allowedDepartments = departments
     }
-    const scopedDeptId = resolveLoginDepartment(allowedDepartments, rememberedDeptId, initialDeptId || resolvedUser.deptId || resolvedUser.defaultDeptId)
+    const scopedDeptId = resolveLoginDepartment(allowedDepartments, rememberedDeptId, resolvedUser.defaultDeptId || initialDeptId || resolvedUser.deptId)
     if (!scopedDeptId) throw new Error(`当前账号未配置“${user.organization.name}”部门身份。`)
 
     try {

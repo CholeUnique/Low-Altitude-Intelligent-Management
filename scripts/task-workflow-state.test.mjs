@@ -13,9 +13,18 @@ const todoState = load('src/utils/task-todo-state.ts')
 assert.equal(todoState.todoTaskStatus({ myWorkState: 'handled', taskStatus: 0, flow: { status: 'FINISHED' } }), 'archived', '真实结案优先于已办和滞后的任务状态')
 assert.equal(todoState.todoTaskStatus({ myWorkState: 'handled', taskStatus: 1, flow: { status: 'RUNNING' } }), 'handled')
 assert.equal(todoState.todoTaskStatus({ myWorkState: 'pending', taskStatus: 5, flow: { status: 'RUNNING' } }), 'pending', '流程仍运行时不采用错误的已完成业务状态')
-assert.equal(todoState.todoTaskStatus({ myWorkState: 'scene', taskStatus: 0 }), 'pending')
+assert.equal(todoState.todoTaskStatus({ myWorkState: 'scene', taskStatus: 0 }), 'scene', '场景负责人可查看的任务不应被归为本人待处理')
 assert.equal(todoState.todoTaskStatus({ myWorkState: 'scene', taskStatus: 5 }), 'archived')
 assert.equal(todoState.todoTaskStatusLabel({ myWorkState: 'scene', taskStatus: 0, flow: { status: 'COMPLETED' } }), '已结案')
+assert.equal(todoState.todoTaskStatus({ myWorkState: 'legacy', taskStatus: 0, flow: { status: 'RUNNING' } }), 'legacy', '供后旧流程不得算作人工待办')
+assert.equal(todoState.todoTaskStatus({ myWorkState: 'legacy', taskStatus: 5, flow: { status: 'FINISHED' } }), 'legacy', '旧流程保留供核查，不能标成监测任务已结案')
+assert.equal(todoState.pendingWorkbenchTasks([{ id: 'supply', myWorkState: 'legacy', taskStatus: 0, flow: { status: 'RUNNING' } }]).length, 0)
+const legacyTodo = { myWorkState: 'legacy', taskStatus: 0, flow: { status: 'RUNNING', currentNode: { status: 'PROCESSING', assigneeId: 'u1' } } }
+assert.equal(todoState.matchesTodoFilter(legacyTodo, 'pending', 'u1'), true, '本人供后关联流程显示在待处理列表')
+assert.equal(todoState.matchesTodoFilter(legacyTodo, 'pending', 'u2'), false, '其他人的流程不能混入本人待处理列表')
+assert.equal(todoState.matchesTodoFilter(legacyTodo, 'handled', 'u1'), false)
+assert.equal(todoState.matchesTodoFilter(legacyTodo, '', 'u1'), true)
+assert.equal(todoState.matchesTodoFilter({ ...legacyTodo, flow: { status: 'FINISHED', currentNode: { status: 'COMPLETED', assigneeId: 'u1' } } }, 'pending', 'u1'), false)
 console.log('PASS: todo handled/pending/archived filters and workflow status priority')
 const config = load('src/workspace/config/non-grain-workflow.ts')
 const state = load('src/utils/task-workflow-state.ts', { '../workspace/config/non-grain-workflow': config })
@@ -114,6 +123,7 @@ assert.equal(state.myTaskWorkState(forwardedFlow, '692'), 'handled')
 assert.equal(state.myTaskWorkState(forwardedFlow, '694'), 'pending')
 const pagination = { collectPages: async fn => (await fn(1, 200)).records }
 const myTasks = load('src/api/my-workflow-tasks.ts', {
+  '@/workspace/config/registry': { resolveWorkspaceSceneId: () => 'non-grain-monitoring' },
   './scene': { getBizSceneAssignees: async () => [] },
   './governance-task': {
     getMyTodoTaskPage: async () => ({ records: [] }),
@@ -133,6 +143,7 @@ assert.equal(recipientTodos.records[0].workflow.at(-1).name, '部门确认')
 assert.equal((await myTasks.getMyWorkflowTasks('692', '1')).records[0].myWorkState, 'handled')
 let namedFlow = forwardedFlow
 const namedTodos = load('src/api/my-workflow-tasks.ts', {
+  '@/workspace/config/registry': { resolveWorkspaceSceneId: () => 'non-grain-monitoring' },
   './scene': { getBizSceneAssignees: async () => [] },
   './governance-task': {
     getMyTodoTaskPage: async () => ({ records: [{ ...waitingTask, name: '旧待办名称' }] }),
@@ -154,6 +165,7 @@ assert.equal((await namedTodos.getMyWorkflowTasks('694', '1')).records[0].myDead
 namedFlow = { ...forwardedFlow, timeline: [{ ...completedCity, deadline: '2026-10-09T18:00:00' }, datedCounty], currentNode: datedCounty }
 assert.equal((await namedTodos.getMyWorkflowTasks('692', '1')).records[0].myDeadline, '2026-10-09T18:00:00', '已处理任务仍显示本人的历史办理截止时间')
 const restoredSceneTasks = load('src/api/my-workflow-tasks.ts', {
+  '@/workspace/config/registry': { resolveWorkspaceSceneId: () => 'non-grain-monitoring' },
   './scene': { getBizSceneAssignees: async () => [{ sceneCode: waitingTask.sceneCode, deptId: 1, assigneeId: 773 }] },
   './governance-task': {
     getMyTodoTaskPage: async () => ({ records: [] }),

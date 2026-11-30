@@ -4,9 +4,10 @@ import { collectPages } from './pagination'
 import { myTaskWorkState } from '@/utils/task-workflow-state'
 import { getBizSceneAssignees } from './scene'
 import { projectTaskListWorkflow } from '@/utils/task-list-workflow'
+import { resolveWorkspaceSceneId } from '@/workspace/config/registry'
 
 export interface MyWorkflowTask extends GovernanceTask {
-  myWorkState: 'pending' | 'handled' | 'scene'
+  myWorkState: 'pending' | 'handled' | 'scene' | 'legacy'
   myDeadline?: string
   myNodes: WorkflowNode[]
   flow?: TaskWorkflow
@@ -21,17 +22,23 @@ export async function getMyWorkflowTasks(userId: string, deptId?: string): Promi
     return []
   })
   const managedScenes = new Set(sceneAssignees.filter(item => String(item.assigneeId) === userId && (!deptId || item.deptId == null || String(item.deptId) === deptId)).map(item => item.sceneCode))
+  const labelFailure = (endpoint: string) => (reason: unknown): never => { throw new Error(`${endpoint}：${reason instanceof Error ? reason.message : '请求失败'}`) }
   const [assigned, visible, todos] = await Promise.all([
-    collectPages((pageNum, pageSize) => getMyTodoTaskPage({ pageNum, pageSize, deptId })),
-    collectPages((pageNum, pageSize) => getGovernanceTaskPage({ pageNum, pageSize, deptId })),
-    getWorkflowTodos(deptId),
+    collectPages((pageNum, pageSize) => getMyTodoTaskPage({ pageNum, pageSize, deptId })).catch(labelFailure('/api/v1/biz/task/my-todo/page')),
+    collectPages((pageNum, pageSize) => getGovernanceTaskPage({ pageNum, pageSize, deptId })).catch(labelFailure('/api/v1/biz/task/page')),
+    getWorkflowTodos(deptId).catch(labelFailure('/api/v1/workflow/todo/page')),
   ])
   // 待办记录可能保留流程启动时的旧名称；任务列表中的业务名称优先。
   const candidates = new Map([...assigned, ...visible].map(task => [task.id, task]))
   for (const id of new Set(todos.map(node => node.bizTaskId))) {
     if (candidates.has(id)) continue
-    const detail = await getGovernanceTaskDetail(id)
-    if (detail) candidates.set(id, detail.task)
+    try {
+      const detail = await getGovernanceTaskDetail(id)
+      if (detail) candidates.set(id, detail.task)
+      else warnings.push(`任务 ${id}：关联任务不存在或无法读取，请核对工作流待办数据。`)
+    } catch (reason) {
+      warnings.push(`任务 ${id}：关联任务读取失败（/api/v1/biz/task/detail），${reason instanceof Error ? reason.message : '请重试'}`)
+    }
   }
   const records: MyWorkflowTask[] = []
   const pendingIds = new Set(todos.filter(node => node.status === 'PROCESSING' && node.assigneeId === userId).map(node => node.bizTaskId))
@@ -45,6 +52,9 @@ export async function getMyWorkflowTasks(userId: string, deptId?: string): Promi
           : flow?.timeline.some(node => node.status === 'COMPLETED' && node.assigneeId === userId) ? 'handled'
           : managedScenes.has(task.sceneCode) ? 'scene' : undefined
         if (!state) return
+        const isSupply = resolveWorkspaceSceneId(task.sceneCode, task.sceneName) === 'land-supply-inspection'
+        // 供后监测不走人工工作流。保留已有流程记录供核查，不把它算作可办理待办。
+        if (isSupply && !flow) return
         // 只对本人相关任务读取详情，使用用户创建/编辑后的任务名称。
         let taskName = task.name
         try {
@@ -59,7 +69,7 @@ export async function getMyWorkflowTasks(userId: string, deptId?: string): Promi
           ? flow.currentNode : [...myNodes].reverse().find(node => node.status === 'PROCESSING')
         const projected = projectTaskListWorkflow(task, flow)
         const completed = [...myNodes].reverse().find(node => node.status === 'COMPLETED')
-        records.push({ ...projected, name: taskName, flow, myNodes, myWorkState: state, myDeadline: current ? current.deadline : completed?.deadline })
+        records.push({ ...projected, name: taskName, flow, myNodes, myWorkState: isSupply ? 'legacy' : state, myDeadline: current ? current.deadline : completed?.deadline })
       } catch (reason) {
         warnings.push(`${task.taskNo}：${reason instanceof Error ? reason.message : '工作流读取失败'}`)
       }

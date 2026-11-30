@@ -38,7 +38,7 @@ const todos=ref<MyWorkflowTask[]>([]),noticeError=ref('')
 const logs=ref<GovernanceTaskOperateLog[]>([]),historyError=ref(''),historyLoading=ref(false)
 if(!store.demo&&!props.taskId.startsWith('demo-')&&user.hasPermission('task-todo'))void getMyWorkflowTasks(String(user.currentUser?.id||''),user.activeDeptId).then(result=>{todos.value=result.records.filter(t=>t.myWorkState==='pending'&&t.id!==props.taskId);noticeError.value=result.warnings.join('；')}).catch(reason=>{noticeError.value=reason instanceof Error?reason.message:'待办读取失败'})
 const nodes=computed(()=>!store.demo?[{key:'ACCEPTANCE',name:'任务受理'},...(task.value?.workflowNodes?.length?task.value.workflowNodes:landFlowDefinition(props.sceneCode).nodes).filter(node=>!['ACCEPTANCE','CLOSED'].includes(node.key)),...(closed.value?[{key:'CLOSED',name:'结束记录'}]:[])]:landWorkflow(props.sceneCode)),warning=computed(()=>props.sceneCode===LAND_WARNING_SCENE)
-const title=computed(()=>warning.value?'新增违法违规用地智能预警':'全称监测违法违规用地整改')
+const title=computed(()=>warning.value?'新增违法违规用地智能预警':'全程监测违法违规用地整改')
 const closed=computed(()=>task.value&&['CLOSED','TRANSFERRED','FAILED','CANCELLED'].includes(task.value.stage))
 const steps=computed(()=>nodes.value.map((node,index)=>{const instance=task.value?.workflowNodes?.find(item=>item.key===node.key)?.instance;return {...node,instance,order:index+1,viewable:Boolean(viewable(node.key)),status:node.key==='ACCEPTANCE'||instance?.status==='COMPLETED'||(node.key==='CLOSED'&&closed.value)?'completed':currentKey.value===node.key&&!closed.value?'active':'pending'}}))
 const currentKey=computed(()=>task.value?.stage==='UNSUPPORTED'?task.value.backendNodeKey:task.value?.stage)
@@ -63,7 +63,7 @@ const comparisonImages=computed<GovernanceTaskComparisonImage[]>(()=>[comparison
 }))
 const summaries=computed(()=>[
   {icon:'单',label:'任务编号',value:task.value?.taskNo||'—'},
-  {icon:'景',label:'所属场景',value:warning.value?'新增违法违规用地智能预警':'全称监测违法违规用地整改'},
+  {icon:'景',label:'所属场景',value:warning.value?'新增违法违规用地智能预警':'全程监测违法违规用地整改'},
   {icon:'斑',label:warning.value?'疑似图斑数量':'整改地块数量',value:task.value?.geometry?'1 个':'范围未返回'},
   {icon:'人',label:'当前办理人',value:closed.value?'已结束':task.value?.currentHandlerName||'待配置'},
 ])

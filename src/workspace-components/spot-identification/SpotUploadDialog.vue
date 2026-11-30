@@ -16,6 +16,7 @@ import {
 import { useUserStore } from '@/stores/user'
 import SpotDateTimePicker from './SpotDateTimePicker.vue'
 
+const props = defineProps<{ fixedSceneCode?: string }>()
 const emit = defineEmits<{ close: []; uploaded: [result: RecognitionSpotCreateResult] }>()
 const user = useUserStore()
 const uploadDialog = ref<HTMLElement>()
@@ -78,7 +79,8 @@ async function loadOptions() {
     ])
     if (requestVersion !== optionsRequestVersion) return
     scenes.value = sceneList.filter((scene) => scene.enabled)
-    form.sceneCode = scenes.value[0]?.code || ''
+    form.sceneCode = props.fixedSceneCode ? (scenes.value.some(scene => scene.code === props.fixedSceneCode) ? props.fixedSceneCode : '') : scenes.value[0]?.code || ''
+    if (props.fixedSceneCode && !form.sceneCode) error.value = '当前专题场景未启用或不可访问，无法上传图斑。'
     const inspections = await Promise.allSettled(services.map((service) => inspectMapService(service)))
     if (requestVersion !== optionsRequestVersion) return
     imageryMapServices.value = services.filter((service, index) => {
@@ -121,7 +123,9 @@ function validatePreview() {
   const suffixes = new Set(files.value.map((file) => file.name.split('.').pop()?.toLowerCase()))
   if (!files.value.length) return '请选择 Shapefile 文件组。'
   if (!suffixes.has('shp') || !suffixes.has('dbf')) return '文件组必须至少包含 .shp 和 .dbf 文件。'
+  if (!suffixes.has('prj')) return '请选择同名的 .prj 坐标系文件。'
   if (!form.sceneCode) return '请选择所属场景。'
+  if (props.fixedSceneCode && form.sceneCode !== props.fixedSceneCode) return '图斑所属场景与当前专题不一致。'
   return ''
 }
 function validateConfirm() {
@@ -202,9 +206,9 @@ function close() { if (!busy.value) emit('close') }
             <i aria-hidden="true">⇧</i><b>选择图斑文件</b><em>{{ files.length ? `已选择 ${files.length} 个文件` : '尚未选择文件' }}</em>
           </label>
           <small v-if="files.length" class="file-names" :title="fileNames">{{ fileNames }}</small>
-          <small class="file-help">请同时选择 .shp、.dbf、.shx、.prj、.cpg 文件，<strong>至少包含 .shp 和 .dbf</strong>。</small>
+          <small class="file-help">请选择同名的 .shp、.dbf、.prj 文件，建议同时选择 .shx 和 .cpg。上传前将按坐标系转换为 CGCS2000 120°投影。</small>
         </div>
-        <label><span>所属场景 <WorkbenchRequiredMark /></span><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options spot-upload-select-options" :append-to="uploadDialog" :popper-options="{ strategy: 'fixed' }" v-model="form.sceneCode" :disabled="loading || busy"><ElOption value="" disabled label="请选择场景" /><ElOption v-for="scene in scenes" :key="scene.id" :value="scene.code" :label="String(scene.name)" /></ElSelect></label>
+        <label><span>所属场景 <WorkbenchRequiredMark /></span><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options spot-upload-select-options" :append-to="uploadDialog" :popper-options="{ strategy: 'fixed' }" v-model="form.sceneCode" :disabled="loading || busy || Boolean(fixedSceneCode)"><ElOption value="" disabled label="请选择场景" /><ElOption v-for="scene in scenes" :key="scene.id" :value="scene.code" :label="String(scene.name)" /></ElSelect></label>
         <label><span>图斑标题</span><input v-model="form.title" class="clear-hint-on-focus" placeholder="不填则使用默认标题" /></label>
         <label><span>发现时间</span><SpotDateTimePicker v-model="form.foundTime" /></label>
         <fieldset class="wide"><legend>参考影像地图服务 <WorkbenchRequiredMark /></legend><label v-for="service in imageryMapServices" :key="service.id"><input v-model="form.mapServiceIds" type="checkbox" :value="service.id" />{{ service.name }}</label><small v-if="!imageryMapServices.length">{{ loading ? '正在读取影像服务…' : '暂无影像地图服务' }}</small></fieldset>

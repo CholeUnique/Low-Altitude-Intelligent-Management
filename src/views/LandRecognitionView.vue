@@ -41,7 +41,7 @@ watch(()=>[active.value?.taskId,user.currentUser?.id,user.activeDeptId],async()=
 })
 const taskName=ref('')
 const taskNameSource=ref('')
-const sceneName=computed(()=>warning.value?'新增违法违规用地智能预警':'全称监测违法违规用地整改')
+const sceneName=computed(()=>warning.value?'新增违法违规用地智能预警':'全程监测违法违规用地整改')
 const executingDeptName=computed(()=>user.currentUser?.deptList?.find(item=>String(item.deptId)===String(user.activeDeptId))?.deptName||user.currentUser?.deptName||user.organization.name)
 const sourceLabel=(item:LandRecognitionItem)=>item.sourceType==='UPLOAD'?'SHP 上传':['DRAW','HAND_DRAW'].includes(item.sourceType||'')?'人工圈定':item.sourceType==='RECOGNITION'?'识别导入':'后台专题对象'
 const draft=ref<GeoJSON.Polygon>(),drawing=ref(false),uncertain=ref(false),dispatchOpen=ref(false)

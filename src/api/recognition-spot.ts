@@ -1,6 +1,10 @@
 import { apiClient, ApiBusinessError } from './client'
 import type { MapServiceItem } from './map-service'
 import type { TaskGeometryFeatureCollection } from './governance-task'
+import { landShpFiles } from './land-shp-upload'
+import { parseTopicShapefile } from '@/utils/topic-upload'
+import { projectedLandShp } from '@/utils/land-shp-coordinate'
+import { geometryLocation } from '@/utils/geometry-location'
 
 /** 保留后端错误内容，补充服务关联失败的排查信息；兼容未更新的后端。 */
 export function recognitionSpotServiceError(reason: unknown, fallback: string) {
@@ -210,11 +214,32 @@ export async function addRecognitionSpot(input: RecognitionSpotAddInput) {
 
 /** 第一步：解析 Shapefile 并返回暂存 30 分钟的预览批次，不写入图斑。 */
 export async function previewRecognitionSpotUpload(input: RecognitionSpotUploadPreviewInput) {
+  const parts = landShpFiles(input.files)
+  const shp = parts.get('shp')!, dbf = parts.get('dbf')!, prj = parts.get('prj')
+  if (!prj) throw new Error('请同时选择同名的 .prj 坐标系文件，无法确定源坐标系时不能导入。')
+  const payload = { shp: await shp.arrayBuffer(), dbf: await dbf.arrayBuffer(), prj: await prj.text(), cpg: await parts.get('cpg')?.text(), crs: 'prj', encoding: 'auto' }
+  const source = parseTopicShapefile(payload)
+  if (!source.analyzable) throw new Error('线下识别图斑仅支持面要素，请检查文件。')
+  const bounds = geometryLocation(source.data)
+  if (!bounds) throw new Error('无法读取图斑位置，请检查源文件。')
+  const converted = projectedLandShp(payload)
+  const base = shp.name.replace(/\.shp$/i, '')
   const form = new FormData()
-  input.files.forEach((file) => form.append('files', file))
+  form.append('files', new File([converted.shp], `${base}.shp`))
+  form.append('files', dbf)
+  form.append('files', new File([converted.shx], `${base}.shx`))
+  form.append('files', new File([converted.prj], `${base}.prj`))
+  const cpg = parts.get('cpg')
+  if (cpg) form.append('files', cpg)
   form.append('sceneCode', input.sceneCode)
   if (input.deptId) form.append('deptId', input.deptId)
-  return apiClient.post<never, RecognitionSpotUploadPreviewResult>('/v1/biz/recognition/spot/upload/preview', form)
+  const result = await apiClient.post<never, RecognitionSpotUploadPreviewResult>('/v1/biz/recognition/spot/upload/preview', form)
+  for (const item of result.preview || []) {
+    if (!Array.isArray(item.center) || item.center.length < 2) continue
+    const [lng, lat] = item.center.map(Number)
+    if (!Number.isFinite(lng) || !Number.isFinite(lat) || lng! < bounds.west - 0.0001 || lng! > bounds.east + 0.0001 || lat! < bounds.south - 0.0001 || lat! > bounds.north + 0.0001) throw new Error('后端预览中心坐标与原始图斑位置不一致，已停止导入，请检查后端坐标转换。')
+  }
+  return result
 }
 
 /** 第二步：提交完整的字段取值映射，确认后才正式落库。 */

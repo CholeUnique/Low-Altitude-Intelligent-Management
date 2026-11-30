@@ -1,6 +1,6 @@
 import type { MyWorkflowTask } from '@/api/my-workflow-tasks'
 
-export type TodoTaskStatus = 'handled' | 'pending' | 'archived'
+export type TodoTaskStatus = 'handled' | 'pending' | 'archived' | 'scene' | 'legacy'
 export type TodoDeadlineSort = 'default' | 'asc' | 'desc'
 
 function dateValue(value?: string) {
@@ -23,12 +23,23 @@ export function compareTodoTasks(left: MyWorkflowTask, right: MyWorkflowTask, or
 
 /** 已结案优先于本人已办；工作流存在时以工作流为准，避免业务状态滞后。 */
 export function todoTaskStatus(task: Pick<MyWorkflowTask, 'flow' | 'taskStatus' | 'myWorkState'>): TodoTaskStatus {
+  if (task.myWorkState === 'legacy') return 'legacy'
   if (task.flow ? ['FINISHED', 'COMPLETED'].includes(task.flow.status) : task.taskStatus === 5) return 'archived'
+  if (task.myWorkState === 'scene') return 'scene'
   return task.myWorkState === 'handled' ? 'handled' : 'pending'
 }
 
 export function todoTaskStatusLabel(task: Pick<MyWorkflowTask, 'flow' | 'taskStatus' | 'myWorkState'>) {
-  return { handled: '已处理', pending: '待处理', archived: '已结案' }[todoTaskStatus(task)]
+  return { handled: '已处理', pending: '待处理', archived: '已结案', scene: '场景任务', legacy: '供后流程待核查' }[todoTaskStatus(task)]
+}
+
+/** 本人仍有处理中供后流程时随待处理列表展示，但不改变其待办统计状态。 */
+export function matchesTodoFilter(task: MyWorkflowTask, filter: TodoTaskStatus | '', userId: string) {
+  if (!filter) return true
+  if (filter === 'pending' && task.myWorkState === 'legacy') {
+    return task.flow?.currentNode?.status === 'PROCESSING' && String(task.flow.currentNode.assigneeId) === userId
+  }
+  return todoTaskStatus(task) === filter
 }
 
 /** 工作台通知仅显示本人尚待办理的其他任务，不把场景可见历史当作待办。 */

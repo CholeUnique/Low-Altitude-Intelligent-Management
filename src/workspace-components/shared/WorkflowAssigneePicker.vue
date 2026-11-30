@@ -25,7 +25,7 @@ async function loadUsers() {
     const result = await getWorkbenchUsers(props.deptId, user.currentUser, user.activeDeptId)
     if (request !== version) return
     users.value = result.users; loadedContext = context
-    error.value = result.warnings.length ? `部分部门用户未加载：${result.warnings.join('；')}` : ''
+    error.value = result.warnings.join('；')
     const recommended = prioritizeWorkbenchUsers(result.users, { ids: props.preferredIds, usernames: props.preferredUsernames }).find(person => props.preferredIds?.includes(person.id) || props.preferredUsernames?.includes(person.username))
     selected.value = result.users.find(person => person.id === selected.value?.id) || recommended
   } catch (reason) { if (request === version) error.value = reason instanceof Error ? reason.message : '选人列表读取失败' }
@@ -39,7 +39,7 @@ function recommended(person: WorkbenchUser) { return props.preferredIds?.include
   <section class="assignee-picker">
     <label class="assignee-label"><WorkbenchRequiredMark />{{ label || '下一节点办理人' }}</label>
     <select v-if="readonly" disabled aria-label="下一节点办理人"><option>{{ savedName || selected?.realName || selected?.nickname || selected?.username || '未记录办理人' }}</option></select>
-    <template v-else><select :value="selected?.id || ''" required :aria-label="label || '下一节点办理人'" :disabled="loading" @change="choose"><option value="">{{ loading ? '正在读取用户…' : '请选择办理人' }}</option><option v-for="person in options" :key="person.id" :value="person.id">{{ recommended(person) ? '★ ' : '' }}{{ person.realName || person.nickname || person.username }}（{{ person.username }}）{{ person.id === String(user.currentUser?.id) ? ' · 我' : '' }}</option></select><small v-if="!hideHint">仅可选择当前部门人员，不包含超级管理员。</small><p v-if="error" class="assignee-error" role="alert">{{ error }}</p><button v-if="error && !users.length" type="button" @click="loadUsers">重新读取用户</button></template>
+    <template v-else><select :value="selected?.id || ''" required :aria-label="label || '下一节点办理人'" :disabled="loading" @change="choose"><option value="">{{ loading ? '正在读取用户…' : '请选择办理人' }}</option><option v-for="person in options" :key="person.id" :value="person.id">{{ recommended(person) ? '★ ' : '' }}{{ person.realName || person.nickname || person.username }}（{{ person.username }}）{{ person.id === String(user.currentUser?.id) ? ' · 我' : '' }}</option></select><small v-if="!hideHint">仅可选择当前部门人员，不包含超级管理员。</small><p v-if="error" class="assignee-error" role="alert">{{ error }}</p><button v-if="error" type="button" @click="loadedContext = ''; loadUsers()">重新读取用户</button></template>
   </section>
 </template>
 <style scoped>
