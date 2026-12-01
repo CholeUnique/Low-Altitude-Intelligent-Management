@@ -31,7 +31,7 @@ const records=ref<LandRecognitionItem[]>([]),active=ref<LandRecognitionItem>(),k
 const loading=ref(false),busy=ref(false),error=ref(''),message=ref(''),contextError=ref(''),owner=ref('')
 const beforeId=ref(''),afterId=ref(''),title=ref(''),description=ref(''),abnormalType=ref(''),foundTime=ref(''),priority=ref(1)
 const taskFlow=ref<TaskWorkflow>()
-const canOpenTask=computed(()=>!!active.value?.taskId&&!!myTaskWorkState(taskFlow.value,String(user.currentUser?.id||'')))
+const canOpenTask=computed(()=>user.currentUser?.role!=='ADMIN'&&!!active.value?.taskId&&!!myTaskWorkState(taskFlow.value,String(user.currentUser?.id||'')))
 let flowVersion=0
 watch(()=>[active.value?.taskId,user.currentUser?.id,user.activeDeptId],async()=>{
   const request=++flowVersion;taskFlow.value=undefined

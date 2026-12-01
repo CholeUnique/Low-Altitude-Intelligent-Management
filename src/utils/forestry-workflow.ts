@@ -21,6 +21,30 @@ const FORESTRY_CURRENT_KEYS: Record<string, string> = {
   RECTIFY_FOREST: 'forest-rectify', SECTION_RECHECK: 'section-recheck', FINISH_FOREST: 'forest-finish',
 }
 
+/** Locate the completed section dispatch preceding this field-node instance. */
+export function forestrySectionDispatcher(flow: TaskWorkflow | undefined, fieldNodeId: string): WorkflowNode | undefined {
+  if (!flow || !fieldNodeId) return undefined
+  const nodes = [...(flow.timeline || []), ...(flow.currentNode ? [flow.currentNode] : [])]
+  const fieldNode = [...nodes].reverse().find(item => String(item.id) === fieldNodeId)
+  if (!fieldNode || !['FIELD_COLLECT', 'FIELD_RECTIFY'].includes(fieldNode.nodeKey)) return undefined
+  let node: WorkflowNode = fieldNode
+  const hasPreviousLink = node.prevNodeInstId != null
+  const visited = new Set<string>()
+  while (node.prevNodeInstId != null) {
+    const id: string = String(node.prevNodeInstId)
+    if (visited.has(id)) return undefined
+    visited.add(id)
+    const previous: WorkflowNode | undefined = [...nodes].reverse().find(item => String(item.id) === id)
+    if (!previous) return undefined
+    if (previous.nodeKey === 'SECTION_DISPATCH' && previous.status === 'COMPLETED') return previous
+    node = previous
+  }
+  if (hasPreviousLink) return undefined
+  const position = (flow.timeline || []).findIndex(item => String(item.id) === fieldNodeId)
+  const earlier = position >= 0 ? flow.timeline.slice(0, position) : flow.currentNode?.id === fieldNodeId ? flow.timeline : []
+  return [...earlier].reverse().find(item => item.nodeKey === 'SECTION_DISPATCH' && item.status === 'COMPLETED')
+}
+
 export function forestryBackendKey(workspaceKey: string): string | undefined {
   return FORESTRY_WORKSPACE_BACKEND_KEY[workspaceKey]
 }

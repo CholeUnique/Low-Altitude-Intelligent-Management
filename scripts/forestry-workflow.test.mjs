@@ -67,6 +67,14 @@ assert.equal(forestry.isForestryNodeAvailable(undefined, 'field-inspection'), fa
 assert.equal(forestry.isForestryNodeAvailable(flow, 'field-inspection'), true)
 assert.equal(forestry.isForestryNodeAvailable(flow, 'review-archive'), false)
 assert.equal(forestry.isForestryNodeAvailable(finished, 'review-archive'), true, '流程结束后验收节点可回看')
+const dispatchOld = node('SECTION_DISPATCH', 'COMPLETED', 'old', { assigneeId: 'old-user' })
+const dispatchNew = node('SECTION_DISPATCH', 'COMPLETED', 'new', { assigneeId: 'dispatcher' })
+const field = node('FIELD_COLLECT', 'PROCESSING', 'field', { prevNodeInstId: 'new' })
+const fieldFlow = { status: 'RUNNING', timeline: [dispatchOld, dispatchNew, field], currentNode: field }
+assert.equal(forestry.forestrySectionDispatcher(fieldFlow, 'field').assigneeId, 'dispatcher', '按当前节点前驱确定实际派发人')
+assert.equal(forestry.forestrySectionDispatcher({ ...fieldFlow, currentNode: { ...field, nodeKey: 'FIELD_RECTIFY' } }, 'field').assigneeId, 'dispatcher', '整改现场节点同样使用科室派发人')
+assert.equal(forestry.forestrySectionDispatcher({ ...fieldFlow, currentNode: { ...field, prevNodeInstId: 'missing' }, timeline: [dispatchOld, dispatchNew, { ...field, prevNodeInstId: 'missing' }] }, 'field'), undefined, '断裂的前驱链不能猜测办理人')
+assert.equal(forestry.forestrySectionDispatcher({ ...fieldFlow, timeline: [dispatchOld, dispatchNew, { ...field, prevNodeInstId: null }] }, 'field').id, 'new', '无前驱链时按节点之前最近的已完成派发记录确定')
 
 const forestryConfig = load(readFileSync('src/workspace/config/forestry.ts', 'utf8'), { './common': common })
 const forestryKeys = forestryConfig.forestryConfig.nodes.map((item) => item.key)

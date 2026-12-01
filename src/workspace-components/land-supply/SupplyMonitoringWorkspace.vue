@@ -1,18 +1,26 @@
 <script setup lang="ts">
 import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { getGovernanceTaskGeometry, type TaskGeometryFeatureCollection } from '@/api/governance-task'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
 import WorkbenchHeader from '@/workspace-components/shared/WorkbenchHeader.vue'
 import { useUserStore } from '@/stores/user'
 import { monitorDetail, updateMonitorNodes, setMonitorStatus, fetchMonitor, deleteMonitor, type MonitorNode } from '@/api/monitor'
 import SpotLocationPanel from '@/workspace-components/spot-identification/SpotLocationPanel.vue'
+import MonitorPhotos from './MonitorPhotos.vue'
 import { geometryLocation } from '@/utils/geometry-location'
+import { workspaceReturnPath } from '@/utils/workspace-navigation'
+import { firstAccessiblePath } from '@/utils/access-control'
 
 const props = defineProps<{ taskId: string; taskName?: string; deptId?: string }>()
 const router = useRouter()
+const route = useRoute()
 const user = useUserStore()
+function returnToPrevious() {
+  const fallback = user.hasPermission('task-todo') ? '/tasks/todo' : firstAccessiblePath(user.hasPermission)
+  void router.push(workspaceReturnPath(route.query.returnTo, fallback))
+}
 const geometry = ref<TaskGeometryFeatureCollection>({ type: 'FeatureCollection', features: [] })
 const error = ref(''), loading = ref(false), busy = ref(false), editing = ref(false)
 const original = ref<MonitorNode[]>([])
@@ -47,22 +55,21 @@ async function save() {
   await action(() => updateMonitorNodes(props.taskId, nodes.value.map(node => ({ ...(node.id ? { id: node.id } : {}), name: node.name.trim(), nodeTime: `${node.time}:00` }))))
 }
 async function remove() { if (window.confirm('删除监测任务将移除节点及照片关联，确定删除吗？')) { try { await deleteMonitor(props.taskId); await router.push('/tasks/list') } catch (e) { error.value = e instanceof Error ? e.message : '删除失败' } } }
-function photoUrl(id: string | number) { return `/api/v1/uav/media/file/${encodeURIComponent(String(id))}?token=${encodeURIComponent(user.token)}` }
 const labels: Record<string, string> = { PENDING: '未到期', DUE: '待拉取', FETCHED: '已拉取', NO_DATA: '暂无照片', PAUSED: '已暂停' }
 onMounted(load)
 </script>
 
 <template>
   <div class="supply-monitor">
-    <WorkbenchHeader title="土地供后巡查监测" :task-name="taskName" :user-id="String(user.currentUser?.id || '')" :show-back="user.hasPermission('task-todo')" @back="router.push('/tasks/todo')" />
+    <WorkbenchHeader title="土地供后巡查监测" :task-name="taskName" :user-id="String(user.currentUser?.id || '')" back-label="返回" @back="returnToPrevious" />
     <main>
       <div class="layout">
         <section class="card map-card"><div class="card-head"><div><h2>监测范围</h2><p>地块位置与边界</p></div><span class="map-tag"><i></i>影像地图</span></div><div class="map-frame"><TaskRangeMap v-if="geometry.features.length" :geo-json="geometry" show-dom-imagery /><div v-else class="map-empty">{{ loading ? '正在读取监测范围…' : error || '该任务暂无监测范围' }}</div><button v-if="location" class="location-button" type="button" :aria-expanded="locationOpen" @click="locationOpen = !locationOpen">⌖　位置信息</button><SpotLocationPanel v-if="locationOpen && location" :longitude="location.lng" :latitude="location.lat" @close="locationOpen = false" /></div><div class="map-caption"><span><i></i>青色边界表示监测范围</span><span v-if="location">范围中心 {{ location.lng.toFixed(6) }}, {{ location.lat.toFixed(6) }}</span></div></section>
         <section class="card nodes"><div class="card-head"><div><h2>监测时间节点</h2><p>查看各期拉取状态及影像记录</p></div><span class="node-count">{{ original.length }} 个节点</span></div>
           <div class="summary"><div><span>监测节点</span><strong>{{ original.length }} <small>个</small></strong></div><div><span>关联照片</span><strong>{{ photoCount }} <small>张</small></strong></div><div><span>数据来源</span><b>无人机照片</b></div></div>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <template v-if="editing"><div class="section-title"><b>编辑监测节点</b><span>相邻时间须超过 7 天</span></div><div v-for="(node, index) in nodes" :key="node.id || `new-${index}`" class="node"><span class="node-index">{{ String(index + 1).padStart(2, '0') }}</span><label>节点名称<input v-model.trim="node.name" :aria-label="`第 ${index + 1} 个节点名称`" maxlength="40" /></label><label>监测时间<SpotDateTimePicker v-model="node.time"  :aria-label="`第 ${index + 1} 个节点时间`" /></label><button type="button" class="text-button" :disabled="nodes.length <= 1" @click="nodes.splice(index, 1)">移除</button></div><p v-if="invalidInterval" class="error">节点时间须按顺序排列，且相邻节点间隔超过 7 天。</p><div class="actions"><button type="button" class="secondary" @click="nodes.push({ name: `监测节点 ${nodes.length + 1}`, time: '' })">＋ 添加节点</button><button type="button" class="primary" :disabled="busy" @click="save">保存修改</button><button type="button" class="secondary" :disabled="busy" @click="load">取消</button></div></template>
-          <template v-else><div class="actions"><button type="button" class="primary" :disabled="busy || loading" @click="editing = true">编辑节点</button><button type="button" class="secondary" :disabled="busy || loading || !original.length" @click="action(() => setMonitorStatus(taskId, paused ? 'RESUME' : 'PAUSE'))">{{ paused ? '恢复监测' : '暂停监测' }}</button><button type="button" class="secondary" :disabled="busy || loading || paused || !original.length" @click="action(() => fetchMonitor(taskId))">手动补拉</button><button type="button" class="danger" :disabled="busy || loading" @click="remove">删除任务</button></div><div class="section-title"><b>监测记录</b><span>按节点查看各期照片</span></div><div v-if="loading" class="empty-state">正在读取监测节点…</div><div v-else-if="!original.length && !error" class="empty-state"><div class="empty-icon">◷</div><b>暂无监测节点</b><p>添加时间节点后，可按期查看监测影像。</p><button type="button" class="secondary" @click="editing = true">＋ 添加节点</button></div><div v-else class="timeline"><article v-for="(node, index) in original" :key="node.id" class="monitor-node"><div class="timeline-marker"><i></i></div><div class="node-card"><div class="node-head"><div><small>第 {{ index + 1 }} 期</small><h3>{{ node.nodeName }}</h3></div><span class="status" :class="`status-${node.fetchStatus}`">{{ labels[node.fetchStatus] || node.fetchStatus }}</span></div><div class="node-meta"><span>◷　{{ node.nodeTime?.replace('T', ' ') || '未设置时间' }}</span><span>▧　{{ node.fetchCount || 0 }} 张照片</span></div><p v-if="node.fetchRemark" class="remark">{{ node.fetchRemark }}</p><div v-if="node.photos?.length" class="photos"><a v-for="photo in node.photos" :key="photo.mediaId" :href="photoUrl(photo.mediaId)" target="_blank" rel="noopener"><img :src="photoUrl(photo.mediaId)" alt="监测照片" /><small>{{ photo.shootTime?.replace('T', ' ') || '拍摄时间未知' }}</small></a></div></div></article></div></template>
+          <template v-if="editing"><div class="section-title"><b>编辑监测节点</b><span>相邻时间须超过 7 天</span></div><div v-for="(node, index) in nodes" :key="node.id || `new-${index}`" class="node"><span class="node-index">{{ String(index + 1).padStart(2, '0') }}</span><label>节点名称<input v-model.trim="node.name" :aria-label="`第 ${index + 1} 个节点名称`" maxlength="40" /></label><label>监测时间<SpotDateTimePicker v-model="node.time" :aria-label="`第 ${index + 1} 个节点时间`" /></label><button type="button" class="text-button" :disabled="nodes.length <= 1" @click="nodes.splice(index, 1)">移除</button></div><p v-if="invalidInterval" class="error">节点时间须按顺序排列，且相邻节点间隔超过 7 天。</p><div class="actions"><button type="button" class="secondary" @click="nodes.push({ name: `监测节点 ${nodes.length + 1}`, time: '' })">＋ 添加节点</button><button type="button" class="primary" :disabled="busy" @click="save">保存修改</button><button type="button" class="secondary" :disabled="busy" @click="load">取消</button></div></template>
+          <template v-else><div class="actions"><button type="button" class="primary" :disabled="busy || loading" @click="editing = true">编辑节点</button><button type="button" class="secondary" :disabled="busy || loading || !original.length" @click="action(() => setMonitorStatus(taskId, paused ? 'RESUME' : 'PAUSE'))">{{ paused ? '恢复监测' : '暂停监测' }}</button><button type="button" class="secondary" :disabled="busy || loading || paused || !original.length" @click="action(() => fetchMonitor(taskId))">手动补拉</button><button type="button" class="danger" :disabled="busy || loading" @click="remove">删除任务</button></div><div class="section-title"><b>监测记录</b><span>按节点查看各期照片</span></div><div v-if="loading" class="empty-state">正在读取监测节点…</div><div v-else-if="!original.length && !error" class="empty-state"><div class="empty-icon">◷</div><b>暂无监测节点</b><p>添加时间节点后，可按期查看监测影像。</p><button type="button" class="secondary" @click="editing = true">＋ 添加节点</button></div><div v-else class="timeline"><article v-for="(node, index) in original" :key="node.id" class="monitor-node"><div class="timeline-marker"><i></i></div><div class="node-card"><div class="node-head"><div><small>第 {{ index + 1 }} 期</small><h3>{{ node.nodeName }}</h3></div><span class="status" :class="`status-${node.fetchStatus}`">{{ labels[node.fetchStatus] || node.fetchStatus }}</span></div><div class="node-meta"><span>◷　{{ node.nodeTime?.replace('T', ' ') || '未设置时间' }}</span><span>▧　{{ node.fetchCount || 0 }} 张照片</span></div><p v-if="node.fetchRemark && !node.photos?.length" class="remark">{{ node.fetchRemark }}</p><MonitorPhotos v-if="node.photos?.length" :photos="node.photos" :token="user.token" /></div></article></div></template>
           <div class="data-note"><b>ⓘ</b><span>照片来自已入库的无人机素材，系统按节点时间自动匹配范围内的照片。</span></div>
         </section>
       </div>

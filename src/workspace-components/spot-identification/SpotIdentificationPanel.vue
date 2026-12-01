@@ -11,6 +11,7 @@ import { listAnalysisMapServices, type MapServiceItem } from '@/api/map-service'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
 import { inspectMapService } from '@/utils/map-service-layer'
 import { useUserStore } from '@/stores/user'
+import { useTaskWorkbenchAccess } from '@/composables/useTaskWorkbenchAccess'
 import { useSpotAddress } from '@/composables/useSpotAddress'
 import SpotDistributionMap from './SpotDistributionMap.vue'
 import ManualSpotCreatePanel from './ManualSpotCreatePanel.vue'
@@ -107,6 +108,7 @@ const filtered = computed(() => records.value.filter((item) => {
     && (handleStatus.value === '' || item.handleStatus === handleStatus.value)
 }))
 const active = computed(() => filtered.value.find((item) => item.id === activeId.value) || filtered.value[0])
+const canOpenScopedWorkbench = useTaskWorkbenchAccess(computed(() => props.scopedSceneCode && active.value?.bizTaskId ? String(active.value.bizTaskId) : undefined))
 const activeSceneName = computed(() => {
   const sceneCode = active.value?.sceneCode || selectedGovernanceTask.value?.sceneCode
   return scenes.value.find((scene) => scene.code === sceneCode)?.name
@@ -214,7 +216,7 @@ watch([() => active.value?.id, formMapServices], () => {
 }, { immediate: true })
 function scopedSelectSpot(id: string) { scopedBeforeId.value = ''; scopedAfterId.value = ''; selectSpot(id) }
 function openScopedWorkbench() {
-  if (active.value?.bizTaskId && props.scopedSceneCode) void router.push({ name: 'workspace', params: { sceneId: props.scopedSceneCode, taskId: active.value.bizTaskId } })
+  if (canOpenScopedWorkbench.value && active.value?.bizTaskId && props.scopedSceneCode) void router.push({ name: 'workspace', params: { sceneId: props.scopedSceneCode, taskId: active.value.bizTaskId } })
 }
 function imageryThumbnailPeriod(image: RelatedImagery, index: number): ComparisonPeriod {
   return image.mapService
@@ -718,7 +720,7 @@ onBeforeUnmount(() => {
       </main>
       <aside class="land-panel land-recognition-details">
         <ManualSpotCreatePanel v-if="creatingSpot" :scene-code="scopedSceneCode" fixed-scene :scenes="scenes" :dept-id="user.activeDeptId" :map-services="formMapServices" :initial-map-service-ids="[scopedBeforeId, scopedAfterId].filter(Boolean)" :drawing-available="Boolean(scopedAfterId)" :drawing="spotDrawing" :drawing-period="drawingPeriod" :coordinates="draftCoordinates" @start-drawing="startSpotDrawing" @cancel-drawing="cancelSpotCreation" @finish-drawing="finishSpotDrawing" @undo-point="undoSpotDrawingPoint" @clear-drawing="clearSpotDrawing" @map-service-selection-change="synchronizeMapServiceSelection" @created="handleSpotCreated" />
-        <template v-else><header><h2>图斑详情</h2><span v-if="detailLoading">正在读取…</span></header><p v-if="reviewError && !pendingReview" class="land-error" role="alert">{{ reviewError }}</p><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><template v-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo || active.id }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active.handleStatus) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area == null ? '—' : (active.area / (2000 / 3)).toFixed(2) + ' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatTime(active.foundTime) }}</dd></div></dl><p>{{ active.description || '暂无描述' }}</p><div class="land-recognition-buttons"><button v-if="active.bizTaskId" class="primary" @click="openScopedWorkbench">进入工作台 →</button><button v-else-if="active.handleStatus === -1 && active.fromRecognitionApi" class="primary" :disabled="reviewBusy" @click="openReview">人工审核通过</button><button v-if="canOperateSpot(active)" :disabled="spotActionBusy" @click="openSpotAction('ignore')">忽略图斑</button></div><TaskLocationPreview v-if="active.boundaryGeoJson" :geo-json="active.boundaryGeoJson" title="图斑位置" /></template><p v-else>请选择图斑查看详情。</p></template>
+        <template v-else><header><h2>图斑详情</h2><span v-if="detailLoading">正在读取…</span></header><p v-if="reviewError && !pendingReview" class="land-error" role="alert">{{ reviewError }}</p><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><template v-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo || active.id }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active.handleStatus) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area == null ? '—' : (active.area / (2000 / 3)).toFixed(2) + ' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatTime(active.foundTime) }}</dd></div></dl><p>{{ active.description || '暂无描述' }}</p><div class="land-recognition-buttons"><button v-if="canOpenScopedWorkbench" class="primary" @click="openScopedWorkbench">进入工作台 →</button><button v-else-if="!active.bizTaskId && active.handleStatus === -1 && active.fromRecognitionApi" class="primary" :disabled="reviewBusy" @click="openReview">人工审核通过</button><button v-if="canOperateSpot(active)" :disabled="spotActionBusy" @click="openSpotAction('ignore')">忽略图斑</button></div><TaskLocationPreview v-if="active.boundaryGeoJson" :geo-json="active.boundaryGeoJson" title="图斑位置" /></template><p v-else>请选择图斑查看详情。</p></template>
       </aside>
     </div>
     <template v-else>

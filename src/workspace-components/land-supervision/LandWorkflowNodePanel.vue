@@ -4,8 +4,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useUserStore } from '@/stores/user'
 import { useLandSupervisionStore } from '@/stores/land-supervision'
 import { getTaskWorkflow, submitWorkflowNode } from '@/api/task-workflow'
+import { getWorkbenchUsers, type WorkbenchUser } from '@/api/workbench-users'
 import { getBizSceneAssignees } from '@/api/scene'
-import type { WorkbenchUser } from '@/api/workbench-users'
 import type { UavMediaMatch } from '@/api/uav-media-match'
 import type { LandTask, LandEvidence } from '@/types/land-supervision'
 import { landFlowDefinition, landNodeSubmission, landSectionReviewer } from '@/utils/land-workflow'
@@ -28,6 +28,8 @@ const audit=computed(()=>props.nodeKey==='SECTION_AUDIT')
 const busy=ref(false),error=ref(''),uncertain=ref(false),picker=ref(false),photo=ref<LandEvidence>()
 const opinion=ref(''),description=ref(''),checker=ref(''),checkTime=ref(''),result=ref(''),inDeadline=ref(''),deadline=ref('')
 const recipient=ref<WorkbenchUser>(),uploads=ref<LandEvidence[]>([])
+const reviewRecipient=ref<WorkbenchUser>(),reviewRecipientError=ref(''),reviewRecipientLoading=ref(false)
+let reviewRecipientVersion=0
 const record=computed(()=>node.value?.resultData && typeof node.value.resultData==='object' ? node.value.resultData as Record<string,unknown> : {})
 const previous=computed(()=>props.task.history.filter(item=>item.nodeKey===props.nodeKey&&item.id!==node.value?.id))
 const files=computed(()=>node.value?.files || [])
@@ -37,6 +39,21 @@ const nextName=computed(()=>landFlowDefinition(props.task.sceneCode).nodes.find(
 const reviewer=computed(()=>landSectionReviewer(props.task.workflow))
 const center=computed(()=>props.task.geometry ? landGeometryCenter(props.task.geometry) : undefined)
 watch(()=>node.value?.id,()=>{opinion.value='';description.value='';checker.value=user.name;checkTime.value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);result.value='';inDeadline.value='';deadline.value='';recipient.value=undefined;uploads.value=[];error.value='';uncertain.value=false},{immediate:true})
+const dispatcher=computed(()=>landSectionReviewer(props.task.workflow))
+watch([()=>props.task.id,()=>node.value?.id,()=>node.value?.status,()=>editable.value,()=>dispatcher.value?.id,()=>dispatcher.value?.assigneeId,()=>user.activeDeptId,()=>user.currentUser?.id],async()=>{
+  const version=++reviewRecipientVersion
+  reviewRecipient.value=undefined;reviewRecipientError.value='';reviewRecipientLoading.value=false
+  if(!field.value||!editable.value||!node.value)return
+  if(!dispatcher.value?.assigneeId){reviewRecipientError.value='未找到已完成的科室派发办理人，请联系管理员核查流程记录。';return}
+  reviewRecipientLoading.value=true
+  try{
+    const options=await getWorkbenchUsers(node.value.deptId,user.currentUser,user.activeDeptId)
+    if(version!==reviewRecipientVersion)return
+    reviewRecipient.value=options.users.find(person=>person.id===String(dispatcher.value?.assigneeId))
+    if(!reviewRecipient.value)reviewRecipientError.value='科室派发办理人不在当前部门的可派发人员中，请联系管理员核查部门、角色和账号状态。'
+  }catch(reason){if(version===reviewRecipientVersion)reviewRecipientError.value=reason instanceof Error?reason.message:'无法核验科室派发办理人。'}
+  finally{if(version===reviewRecipientVersion)reviewRecipientLoading.value=false}
+},{immediate:true})
 function setBusy(value:boolean){busy.value=value;emit('busy',value)}
 async function upload(files:File[],kind:LandEvidence['kind'],mediaId?:string){
   if(!editable.value||busy.value||uncertain.value)return
@@ -53,7 +70,16 @@ async function submit(){
   let sent=false
   try{
     const latest=await getTaskWorkflow(props.task.id)
-    const input=landNodeSubmission(props.task.sceneCode,latest,node.value.id,String(user.currentUser?.id||''),{opinion:opinion.value,description:description.value,checker:checker.value,checkTime:checkTime.value,result:result.value,inDeadline:inDeadline.value,attachment:attachments.value,evidence:uploads.value.map(({id,kind,mediaId})=>({id,kind,mediaId})),target:recipient.value,deadline:deadline.value})
+    let target=recipient.value
+    if(field.value){
+      if(!reviewRecipient.value)throw new Error(reviewRecipientLoading.value?'正在核验科室审核办理人。':reviewRecipientError.value||'无法确定科室审核办理人。')
+      const prior=landSectionReviewer(latest)
+      if(!prior?.assigneeId||String(prior.assigneeId)!==reviewRecipient.value.id)throw new Error('科室派发办理人已变化，请刷新后重试。')
+      const options=await getWorkbenchUsers(latest?.currentNode?.deptId,user.currentUser,user.activeDeptId)
+      target=options.users.find(person=>person.id===String(prior.assigneeId))
+      if(!target)throw new Error('科室派发办理人不在当前部门的可派发人员中，请联系管理员核查。')
+    }
+    const input=landNodeSubmission(props.task.sceneCode,latest,node.value.id,String(user.currentUser?.id||''),{opinion:opinion.value,description:description.value,checker:checker.value,checkTime:checkTime.value,result:result.value,inDeadline:inDeadline.value,attachment:attachments.value,evidence:uploads.value.map(({id,kind,mediaId})=>({id,kind,mediaId})),target,deadline:deadline.value})
     if(props.task.sceneCode==='ILLEGAL_LAND_EARLY_WARN'&&props.nodeKey==='SECTION_AUDIT'&&input.resultData.result==='PROBLEM'){
       const deptId=latest?.currentNode?.deptId
       if(!deptId)throw new Error('当前审核节点缺少部门，无法读取整改场景负责人。')
@@ -102,7 +128,7 @@ onBeforeUnmount(()=>emit('busy',false))
           </fieldset>
           <label v-if="task.sceneCode==='STOCK_ILLEGAL_LAND_RECTIFY'"><span>是否在整改限期前</span><select v-model="inDeadline"><option value="">未填写</option><option value="YES">是</option><option value="NO">否</option></select></label><p v-if="route?.assignee==='prevAssignee'">退回至上一位整改人，保留历次处理材料。</p>
         </template>
-        <template v-if="route?.assignee==='manual'"><WorkflowAssigneePicker v-model="recipient" :dept-id="user.activeDeptId" :node-id="node?.id" :label="`${nextName}办理人`" /><label><span><WorkbenchRequiredMark v-if="route.next==='FIELD_RECTIFY'" />{{ route.next==='FIELD_RECTIFY'?'整改期限':'下一节点办理期限（可选）' }}</span><SpotDateTimePicker v-model="deadline"  :required="route.next==='FIELD_RECTIFY'" /></label></template>
+        <template v-if="route?.assignee==='manual'"><label v-if="field"><span><WorkbenchRequiredMark />科室审核办理人</span><input :value="reviewRecipientLoading?'正在核验办理人…':reviewRecipient?.realName||reviewRecipient?.nickname||reviewRecipient?.username||'未确定办理人'" disabled /><small>自动使用科室派发办理人</small><small v-if="reviewRecipientError" class="land-workspace-error" role="alert">{{ reviewRecipientError }}</small></label><WorkflowAssigneePicker v-else v-model="recipient" :dept-id="user.activeDeptId" :node-id="node?.id" :label="`${nextName}办理人`" /><label><span><WorkbenchRequiredMark v-if="route.next==='FIELD_RECTIFY'" />{{ route.next==='FIELD_RECTIFY'?'整改期限':'下一节点办理期限（可选）' }}</span><SpotDateTimePicker v-model="deadline" :required="route.next==='FIELD_RECTIFY'" /></label></template>
         <label v-else-if="route?.assignee==='sectionDispatcher'"><span>科室审核人</span><input :value="reviewer?.assigneeName||(reviewer?.assigneeId?`用户 #${reviewer.assigneeId}`:'未返回本轮科室派发人，请重新读取任务')" readonly /></label>
         <p v-if="finish">审核已完成，确认后由后端结束当前流程。</p>
       </fieldset>

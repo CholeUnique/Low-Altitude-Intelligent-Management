@@ -7,7 +7,7 @@ const emit = defineEmits<{select:[key:string]}>()
 <template>
   <nav class="shared-workflow-steps" aria-label="任务办理步骤">
     <button v-for="step in steps" :key="step.key" :class="[step.status,{selected:step.key===selectedKey,mine:step.instance?.assigneeId===userId}]" :disabled="busy||!step.viewable" :aria-current="step.key===selectedKey?'step':undefined" :title="!step.viewable?'还未进行到此流程':step.status==='completed'?'已处理，当前页面只读':step.instance?.assigneeName?`当前处理人：${step.instance.assigneeName}`:step.name" @click="emit('select',step.key)">
-      <div class="workflow-step-symbol"><i>{{ step.status==='completed'?'✓':step.order }}</i><WorkflowActorBadge v-if="step.instance" :node="step.instance" :user-id="userId" /></div><span>{{ step.name }}</span>
+      <div class="workflow-step-symbol"><i aria-hidden="true">{{ step.status==='completed'?'✓':'' }}</i><WorkflowActorBadge v-if="step.instance" :node="step.instance" :user-id="userId" /></div><span>{{ step.name }}</span>
     </button>
   </nav>
 </template>

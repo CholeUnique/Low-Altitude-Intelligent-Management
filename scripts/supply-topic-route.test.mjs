@@ -17,7 +17,7 @@ load(readFileSync('src/router/index.ts', 'utf8'), {
   'vue-router': { createRouter: () => ({ beforeEach: fn => { guard = fn } }), createWebHistory: () => ({}) },
   '@/stores/user': { useUserStore: () => user },
   '@/utils/topic-access': access,
-  '@/workspace/config/registry': { resolveWorkspaceSceneId: () => '' },
+  '@/workspace/config/registry': { resolveWorkspaceSceneId: id => ({ LAND_SUPPLY_POST_SUPERVISE: 'land-supply-inspection', FOREST_LAW_ENFORCE: 'forestry-enforcement', ILLEGAL_LAND_EARLY_WARN: 'new-illegal-land-warning', STOCK_ILLEGAL_LAND_RECTIFY: 'existing-illegal-land-rectification' })[id] || '' },
   '@/utils/access-control': permissions,
   '@/utils/workspace-navigation': load(readFileSync('src/utils/workspace-navigation.ts', 'utf8')),
 })
@@ -34,6 +34,20 @@ assert.equal(entry.query.returnTo, todoOrigin.fullPath, '工作台记录实际�
 assert.equal(await guard({ ...workspace, query: entry.query }, todoOrigin), undefined, '入口记录不会造成重复导航')
 const nested = await guard(workspace, { name: 'workspace', fullPath: workspace.fullPath, query: entry.query })
 assert.equal(nested.query.returnTo, todoOrigin.fullPath, '关联工作台保留原始入口')
+for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'FOREST_LAW_ENFORCE']) {
+  const origin = { name: 'recognition', fullPath: `/recognition/topics?topic=${scene}&view=recognition`, query: { topic: scene, view: 'recognition' } }
+  const target = { ...workspace, params: { sceneId: scene, taskId: '1' } }
+  const result = await guard(target, origin)
+  assert.equal(result.query.returnTo, origin.fullPath, '专题入口保留场景和子界面')
+  const node = await guard({ ...target, query: { node: 'review' } }, { ...target, query: result.query })
+  assert.equal(node.query.returnTo, origin.fullPath, '切换节点仍保留专题入口')
+}
+user.currentUser.role = 'ADMIN'
+for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'FOREST_LAW_ENFORCE', 'ILLEGAL_LAND_EARLY_WARN', 'STOCK_ILLEGAL_LAND_RECTIFY']) {
+  const result = await guard({ ...workspace, params: { sceneId: scene, taskId: '1' } }, todoOrigin)
+  assert.equal(result.name, 'forbidden', '系统管理员不能通过直接链接进入四个场景工作台')
+}
+user.currentUser.role = 'USER'
 user.organizationId = 'agriculture-rural'; user.activeDeptId = '1'; user.currentUser.deptList = [{ deptId: '1', deptName: '农业农村局' }]
 const denied = await guard(topic)
 assert.equal(denied.name, 'forbidden'); assert.equal(denied.query.reason, 'topic-department')

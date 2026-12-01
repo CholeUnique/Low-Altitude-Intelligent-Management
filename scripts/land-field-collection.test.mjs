@@ -43,6 +43,7 @@ let owners=[{sceneCode:types.LAND_RECTIFICATION_SCENE,deptId:2,assigneeId:1364,a
 const ownerQueries=[]
 const deps={'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},vue:Vue,'@/stores/user':{useUserStore:()=>({currentUser:{id:'collector'},name:'采集人'})},'@/stores/land-supervision':{useLandSupervisionStore:()=>({upload:async(_task,file,kind,mediaId)=>{files=[uav];return {id:'32',name:file.name,kind,mediaId,url:'blob:preview'}}})},'@/api/task-workflow':{getTaskWorkflow:async()=>latestFlow(),submitWorkflowNode:async value=>submitted.push(value)},'@/utils/land-workflow':workflow,'@/utils/inspection-files':{inspectionFileError:()=>''},'@/utils/land-supervision':{landGeometryCenter:()=>[119.9,32.5]}}
 deps['@/api/scene']={getBizSceneAssignees:async(...args)=>{ownerQueries.push(args);return owners}}
+deps['@/api/workbench-users']={getWorkbenchUsers:async()=>({users:[{id:'section-owner',deptId:'2',username:'reviewer'}]})}
 for(const key of ['@/workspace-components/shared/WorkbenchRequiredMark.vue','@/workspace-components/shared/WorkflowAssigneePicker.vue','@/workspace-components/non-grain/UavReviewPhotoPicker.vue','@/workspace-components/non-grain/ReviewPhotoViewport.vue'])deps[key]={}
 const source=readFileSync('src/workspace-components/land-supervision/LandWorkflowNodePanel.vue','utf8').replace('</script>','defineExpose({useUav,submit,description,checker,checkTime,uploads,error,result});\n</script>')
 const component=load(compileScript(parse(source).descriptor,{id:'field-collection'}).content,deps).default

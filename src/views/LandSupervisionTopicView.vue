@@ -36,7 +36,7 @@ const stageOptions=computed(()=>!store.demo?Object.keys(landTaskStatusLabels):wa
 const stageLabel=(value:string)=>store.demo?landStageLabels[value as keyof typeof landStageLabels]:landTaskStatusLabels[value]
 const taskGeometry=computed(()=>selected.value?.geometry)
 const mapTasks=computed(()=>allTasks.value)
-const canOpenSelectedTask=computed(()=>!!selected.value&&!taskContextLoading.value&&!taskContextError.value&&(store.demo||!!myTaskWorkState(selected.value.workflow,String(user.currentUser?.id||''))))
+const canOpenSelectedTask=computed(()=>user.currentUser?.role!=='ADMIN'&&!!selected.value&&!taskContextLoading.value&&!taskContextError.value&&(store.demo||!!myTaskWorkState(selected.value.workflow,String(user.currentUser?.id||''))))
 
 async function loadMapTasks(){
   const version=++rangesRequest;rangesLoading.value=true;rangesError.value='';allTasks.value=[]

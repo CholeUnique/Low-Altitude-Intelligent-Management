@@ -1,6 +1,7 @@
 import { apiClient } from './client'
 
-export interface MonitorNode { id: string | number; nodeName: string; nodeTime: string; fetchStatus: string; fetchCount?: number; fetchRemark?: string; photos?: Array<{ mediaId: string | number; shootTime?: string; fileUrl?: string }> }
+export interface MonitorPhoto { mediaId: string | number; shootTime?: string; fileUrl?: string; fileName?: string; longitude?: number | null; latitude?: number | null }
+export interface MonitorNode { id: string | number; nodeName: string; nodeTime: string; fetchStatus: string; fetchCount?: number; fetchRemark?: string; photos?: MonitorPhoto[] }
 export interface MonitorTask { id: string | number; name: string; sceneCode?: string | null; taskNo?: string; taskStatus?: number; taskStatusDesc?: string; description?: string; topicObjectName?: string; geometryAvailable?: boolean; createTime?: string; monitorNodes?: MonitorNode[] }
 export function monitorDetail(id: string) { return apiClient.post<never, MonitorTask>(`/v1/biz/monitor/task/detail/${encodeURIComponent(id)}`) }
 export function updateMonitorNodes(taskId: string, nodes: Array<{ id?: string | number; name: string; nodeTime: string }>) { return apiClient.post('/v1/biz/monitor/task/update-nodes', { taskId, nodes }) }

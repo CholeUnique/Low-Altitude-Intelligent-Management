@@ -12,6 +12,8 @@ import {
   resolveWorkspaceNodeKey,
 } from '@/workspace/config/workflow'
 import { getSharedWorkspaceConfig, getWorkspaceConfig, resolveWorkspaceSceneId } from '@/workspace/config/registry'
+import { workspaceReturnPath } from '@/utils/workspace-navigation'
+import { firstAccessiblePath } from '@/utils/access-control'
 import { forestryBackendKey, forestryNodeInstance, forestryNodeStatus, forestryWorkspaceKey, isForestryFlowNode, isForestryNodeAvailable } from '@/utils/forestry-workflow'
 import { isSupplyFlowNode, isSupplyNodeAvailable, supplyBackendKey, supplyNodeInstance, supplyNodeStatus, supplyWorkspaceKey, showsSupplyImagery } from '@/utils/supply-workflow'
 import BoundWorkflowNode from '@/workspace-components/scene/BoundWorkflowNode.vue'
@@ -39,6 +41,10 @@ import { vWorkbenchValidation } from '@/workspace-components/shared/workbench-va
 const route = useRoute()
 const router = useRouter()
 const user = useUserStore()
+function returnToPrevious() {
+  const fallback = user.hasPermission('task-todo') ? '/tasks/todo' : firstAccessiblePath(user.hasPermission)
+  void router.push(workspaceReturnPath(route.query.returnTo, fallback))
+}
 
 const sceneId = computed(() => String(route.params.sceneId || ''))
 const task = ref<PortalTask>()
@@ -303,7 +309,7 @@ onMounted(() => void loadTaskContext())
   <div class="workspace-host"><div class="workspace-host-content">
   <LandSupervisionWorkspace @location="landLocation=$event" v-if="isLandWorkspace" :key="`${user.activeDeptId}:${route.params.taskId}`" :scene-code="landSceneCode" :task-id="String(route.params.taskId||'')" />
   <div v-else-if="taskLoading" class="workspace workspace-empty">
-    <WorkbenchHeader :title="taskLoading?'场景作业工作台':(currentScene?.shortName||currentScene?.name||'场景作业')+'工作台'" :task-name="taskLoading?'正在加载真实任务':task?.name||String(route.params.taskId||'')" :steps="taskLoading?[]:workspaceHeaderSteps" :selected-key="activeKey" :user-id="String(user.currentUser?.id||'')" :show-back="user.hasPermission('task-todo')" :show-notice="user.hasPermission('task-todo')" :tasks="headerTodos" :notice-error="headerNoticeError" @back="router.push('/tasks/todo')" @select="key=>{const node=workspaceConfig.nodes.find(item=>item.key===key);if(node)selectNode(node)}" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})" />
+    <WorkbenchHeader :title="taskLoading?'场景作业工作台':(currentScene?.shortName||currentScene?.name||'场景作业')+'工作台'" :task-name="taskLoading?'正在加载真实任务':task?.name||String(route.params.taskId||'')" :steps="taskLoading?[]:workspaceHeaderSteps" :selected-key="activeKey" :user-id="String(user.currentUser?.id||'')" back-label="返回" :show-notice="user.hasPermission('task-todo')" :tasks="headerTodos" :notice-error="headerNoticeError" @back="returnToPrevious" @select="key=>{const node=workspaceConfig.nodes.find(item=>item.key===key);if(node)selectNode(node)}" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})" />
     <main class="empty-body"><div class="empty-card"><h2>正在加载任务工作台…</h2></div></main>
   </div>
 
@@ -337,7 +343,7 @@ onMounted(() => void loadTaskContext())
   <div v-else-if="taskError" class="workspace workspace-empty"><main class="empty-body"><div class="empty-card"><h2>任务读取失败</h2><p>{{ taskError }}</p><button @click="loadTaskContext">重试</button></div></main></div>
 
   <div v-else-if="!workspaceConfig" class="workspace workspace-empty">
-    <WorkbenchHeader :title="taskLoading?'场景作业工作台':(currentScene?.shortName||currentScene?.name||'场景作业')+'工作台'" :task-name="taskLoading?'正在加载真实任务':task?.name||String(route.params.taskId||'')" :steps="taskLoading?[]:workspaceHeaderSteps" :selected-key="activeKey" :user-id="String(user.currentUser?.id||'')" :show-back="user.hasPermission('task-todo')" :show-notice="user.hasPermission('task-todo')" :tasks="headerTodos" :notice-error="headerNoticeError" @back="router.push('/tasks/todo')" @select="key=>{const node=workspaceConfig.nodes.find(item=>item.key===key);if(node)selectNode(node)}" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})" />
+    <WorkbenchHeader :title="taskLoading?'场景作业工作台':(currentScene?.shortName||currentScene?.name||'场景作业')+'工作台'" :task-name="taskLoading?'正在加载真实任务':task?.name||String(route.params.taskId||'')" :steps="taskLoading?[]:workspaceHeaderSteps" :selected-key="activeKey" :user-id="String(user.currentUser?.id||'')" back-label="返回" :show-notice="user.hasPermission('task-todo')" :tasks="headerTodos" :notice-error="headerNoticeError" @back="returnToPrevious" @select="key=>{const node=workspaceConfig.nodes.find(item=>item.key===key);if(node)selectNode(node)}" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})" />
     <main class="empty-body">
       <div class="empty-card">
         <h2>该场景工作台正在建设</h2>
@@ -348,7 +354,7 @@ onMounted(() => void loadTaskContext())
   </div>
 
   <div v-else v-workbench-validation class="workspace">
-    <WorkbenchHeader :title="taskLoading?'场景作业工作台':(currentScene?.shortName||currentScene?.name||'场景作业')+'工作台'" :task-name="taskLoading?'正在加载真实任务':task?.name||String(route.params.taskId||'')" :steps="taskLoading?[]:workspaceHeaderSteps" :selected-key="activeKey" :user-id="String(user.currentUser?.id||'')" :show-back="user.hasPermission('task-todo')" :show-notice="user.hasPermission('task-todo')" :tasks="headerTodos" :notice-error="headerNoticeError" @back="router.push('/tasks/todo')" @select="key=>{const node=workspaceConfig.nodes.find(item=>item.key===key);if(node)selectNode(node)}" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})" />
+    <WorkbenchHeader :title="taskLoading?'场景作业工作台':(currentScene?.shortName||currentScene?.name||'场景作业')+'工作台'" :task-name="taskLoading?'正在加载真实任务':task?.name||String(route.params.taskId||'')" :steps="taskLoading?[]:workspaceHeaderSteps" :selected-key="activeKey" :user-id="String(user.currentUser?.id||'')" back-label="返回" :show-notice="user.hasPermission('task-todo')" :tasks="headerTodos" :notice-error="headerNoticeError" @back="returnToPrevious" @select="key=>{const node=workspaceConfig.nodes.find(item=>item.key===key);if(node)selectNode(node)}" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})" />
 
       <p v-if="workflowMissing" class="workflow-notice" role="status">
         <span>该任务尚未启动工作流，目前只能查看任务受理与本地分析节点。</span>
