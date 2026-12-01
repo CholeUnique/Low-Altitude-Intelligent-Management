@@ -3,24 +3,28 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
-import { monitorPage, monitorCreate, monitorRanges, saveMonitorRange, type MonitorTask } from '@/api/monitor'
+import { monitorPage, monitorCreate, monitorRanges, saveMonitorRange, type MonitorTask, type MonitorSceneCode } from '@/api/monitor'
 import { getTaskWorkflow } from '@/api/task-workflow'
 import { myTaskWorkState } from '@/utils/task-workflow-state'
+import { defaultMonitorNodes } from '@/utils/monitor-node-defaults'
+import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 
 const router = useRouter(), user = useUserStore()
+const props = defineProps<{ sceneCode: MonitorSceneCode }>()
+const sceneName = computed(() => props.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? '土地复垦全流程监管' : '土地供后巡查与履约分析')
 const emit = defineEmits<{ back: [] }>()
 const tasks = ref<MonitorTask[]>([]), total = ref(0), page = ref(1), ranges = ref<Array<{ id: string | number; name: string; objectNo?: string }>>([])
 const accessibleTasks = ref(new Set<string>())
 let accessVersion = 0
 const busy = ref(false), error = ref(''), creating = ref(false), name = ref(''), rangeId = ref(''), rangeName = ref(''), drawing = ref(false)
 const coordinates = ref<[number, number][]>([])
-const nodes = ref(Array.from({ length: 4 }, (_, i) => ({ name: `监测节点 ${i + 1}`, time: '' })))
+const nodes = ref(defaultMonitorNodes(props.sceneCode))
 const canDraw = computed(() => user.currentUser?.role === 'ADMIN' || user.isActiveDepartmentAdmin)
 const intervalInvalid = computed(() => nodes.value.some((n, i) => i > 0 && n.time && nodes.value[i - 1]?.time && new Date(n.time).getTime() - new Date(nodes.value[i - 1]!.time).getTime() <= 7 * 86400000))
 async function load() {
   busy.value = true; error.value = ''; const request = ++accessVersion; accessibleTasks.value = new Set()
   try {
-    const [list, first] = await Promise.all([monitorPage(page.value, user.activeDeptId), monitorRanges(1, user.activeDeptId)])
+    const [list, first] = await Promise.all([monitorPage(page.value, user.activeDeptId, props.sceneCode), monitorRanges(1, user.activeDeptId, props.sceneCode)])
     tasks.value = list.records || []; total.value = Number(list.total || 0)
     const userId = String(user.currentUser?.id || '')
     if (userId && user.currentUser?.role !== 'ADMIN') {
@@ -31,11 +35,11 @@ async function load() {
       if (request === accessVersion && userId === String(user.currentUser?.id || '')) accessibleTasks.value = new Set(checks.filter((id): id is string => Boolean(id)))
     }
     const all = [...(first.records || [])]
-    for (let p = 2; all.length < Number(first.total || 0); p++) { const next = await monitorRanges(p, user.activeDeptId); if (!next.records?.length) break; all.push(...next.records) }
+    for (let p = 2; all.length < Number(first.total || 0); p++) { const next = await monitorRanges(p, user.activeDeptId, props.sceneCode); if (!next.records?.length) break; all.push(...next.records) }
     ranges.value = all
   } catch (e) { error.value = e instanceof Error ? e.message : '读取监测数据失败' } finally { busy.value = false }
 }
-function newTask() { creating.value = true; name.value = ''; rangeId.value = ''; rangeName.value = ''; coordinates.value = []; drawing.value = false; nodes.value = Array.from({ length: 4 }, (_, i) => ({ name: `监测节点 ${i + 1}`, time: '' })); error.value = '' }
+function newTask() { creating.value = true; name.value = ''; rangeId.value = ''; rangeName.value = ''; coordinates.value = []; drawing.value = false; nodes.value = defaultMonitorNodes(props.sceneCode); error.value = '' }
 async function create() {
   if (busy.value) return
   if (!name.value.trim() || !nodes.value.length || nodes.value.some(n => !n.name.trim() || !n.time) || intervalInvalid.value) { error.value = '请填写任务名称和所有节点名称、时间，并确保相邻节点间隔超过 7 天。'; return }
@@ -45,15 +49,15 @@ async function create() {
   try {
     if (!rangeId.value) {
       const ring = [...coordinates.value, coordinates.value[0]!]
-      const range = await saveMonitorRange(rangeName.value.trim(), JSON.stringify({ type: 'Polygon', coordinates: [ring] }), user.activeDeptId)
+      const range = await saveMonitorRange(rangeName.value.trim(), JSON.stringify({ type: 'Polygon', coordinates: [ring] }), user.activeDeptId, props.sceneCode)
       rangeId.value = String(range.id); ranges.value.push({ id: range.id, name: rangeName.value.trim() }); drawing.value = false
     }
-    await monitorCreate({ deptId: user.activeDeptId, name: name.value.trim(), topicObjectId: rangeId.value, nodes: nodes.value.map(n => ({ name: n.name.trim(), nodeTime: `${n.time}:00` })) })
+    await monitorCreate({ deptId: user.activeDeptId, sceneCode: props.sceneCode, name: name.value.trim(), topicObjectId: rangeId.value, nodes: nodes.value.map(n => ({ name: n.name.trim(), nodeTime: `${n.time}:00` })) })
     creating.value = false; page.value = 1
     await load()
   } catch (e) { error.value = e instanceof Error ? e.message : '创建失败，请重试'; if (rangeId.value) error.value += '；范围已保存，可直接重试创建任务。' } finally { busy.value = false }
 }
-function open(task: MonitorTask) { if (user.currentUser?.role !== 'ADMIN' && accessibleTasks.value.has(String(task.id))) void router.push({ name: 'workspace', params: { sceneId: 'LAND_SUPPLY_POST_SUPERVISE', taskId: String(task.id) } }) }
+function open(task: MonitorTask) { if (user.currentUser?.role !== 'ADMIN' && accessibleTasks.value.has(String(task.id))) void router.push({ name: 'workspace', params: { sceneId: props.sceneCode, taskId: String(task.id) } }) }
 async function changePage(delta: number) { page.value += delta; await load() }
 watch([() => user.currentUser?.id, () => user.currentUser?.role, () => user.activeDeptId], () => void load(), { immediate: true })
 onBeforeUnmount(() => { accessVersion++ })
@@ -61,10 +65,10 @@ onBeforeUnmount(() => { accessVersion++ })
 
 <template>
   <div class="monitor-topic">
-    <header><div><h2>土地供后巡查与履约分析</h2><p>设置监测范围和时间节点，查看各期匹配的无人机照片。</p></div><div class="header-actions"><button type="button" :disabled="busy" @click="emit('back')">返回专题地图</button><button type="button" :disabled="busy" @click="newTask">新建监测任务</button></div></header>
+    <header><div><h2>{{ sceneName }}</h2><p>设置监测范围和时间节点，查看各期匹配的无人机照片。</p></div><div class="header-actions"><button type="button" :disabled="busy" @click="emit('back')">返回专题地图</button><button type="button" :disabled="busy" @click="newTask">新建监测任务</button></div></header>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <section v-if="!creating" class="panel"><h3>监测任务</h3><p v-if="busy">正在读取…</p><p v-else-if="!tasks.length">暂无监测任务</p><table v-else><thead><tr><th>任务名称</th><th>监测范围</th><th>操作</th></tr></thead><tbody><tr v-for="task in tasks" :key="task.id"><td>{{ task.name }}</td><td>{{ task.topicObjectName || '—' }}</td><td><button v-if="accessibleTasks.has(String(task.id))" type="button" @click="open(task)">查看</button></td></tr></tbody></table><footer><span>共 {{ total }} 条 · 第 {{ page }} 页</span><button :disabled="busy || page <= 1" @click="changePage(-1)">上一页</button><button :disabled="busy || page * 20 >= total" @click="changePage(1)">下一页</button></footer></section>
-    <section v-else class="panel form"><h3>新建监测任务</h3><label>任务名称<input v-model.trim="name" maxlength="200" /></label><label>监测范围<select v-model="rangeId" :disabled="drawing"><option value="">请选择已有范围</option><option v-for="range in ranges" :key="range.id" :value="String(range.id)">{{ range.name }} {{ range.objectNo || '' }}</option></select></label><button v-if="canDraw" type="button" @click="drawing = !drawing; rangeId = ''; coordinates = []">{{ drawing ? '选择已有范围' : '绘制新范围' }}</button><p v-else>新建范围需由管理员或部门管理员操作。</p><template v-if="drawing"><label>范围名称<input v-model.trim="rangeName" maxlength="100" /></label><p>在地图上依次点击绘制边界，单击鼠标右键完成绘制。</p><TaskRangeMap v-model:coordinates="coordinates" editable /></template><h3>监测时间节点</h3><p>相邻节点间隔必须超过 7 天。</p><div v-for="(node, i) in nodes" :key="i" class="node"><input v-model.trim="node.name" :aria-label="`节点 ${i + 1} 名称`" /><input v-model="node.time" type="datetime-local" :aria-label="`节点 ${i + 1} 时间`" /><button type="button" :disabled="nodes.length <= 1" @click="nodes.splice(i, 1)">移除</button></div><p v-if="intervalInvalid" class="error">请按时间顺序设置节点，相邻时间间隔须超过 7 天。</p><div class="actions"><button @click="nodes.push({ name: `监测节点 ${nodes.length + 1}`, time: '' })">添加节点</button><button :disabled="busy" @click="create">{{ busy ? '创建中…' : '创建任务' }}</button><button :disabled="busy" @click="creating = false; error = ''">取消</button></div></section>
+    <section v-else class="panel form"><h3>新建监测任务</h3><label>任务名称<input v-model.trim="name" maxlength="200" /></label><label>监测范围<select v-model="rangeId" :disabled="drawing"><option value="">请选择已有范围</option><option v-for="range in ranges" :key="range.id" :value="String(range.id)">{{ range.name }} {{ range.objectNo || '' }}</option></select></label><button v-if="canDraw" type="button" @click="drawing = !drawing; rangeId = ''; coordinates = []">{{ drawing ? '选择已有范围' : '绘制新范围' }}</button><p v-else>新建范围需由管理员或部门管理员操作。</p><template v-if="drawing"><label>范围名称<input v-model.trim="rangeName" maxlength="100" /></label><p>在地图上依次点击绘制边界，单击鼠标右键完成绘制。</p><TaskRangeMap v-model:coordinates="coordinates" editable /></template><h3>监测时间节点</h3><p>相邻节点间隔必须超过 7 天。</p><div v-for="(node, i) in nodes" :key="i" class="node"><input v-model.trim="node.name" :aria-label="`节点 ${i + 1} 名称`" /><SpotDateTimePicker v-model="node.time" :aria-label="`节点 ${i + 1} 时间`" /><button type="button" :disabled="nodes.length <= 1" @click="nodes.splice(i, 1)">移除</button></div><p v-if="intervalInvalid" class="error">请按时间顺序设置节点，相邻时间间隔须超过 7 天。</p><div class="actions"><button @click="nodes.push({ name: `监测节点 ${nodes.length + 1}`, time: '' })">添加节点</button><button :disabled="busy" @click="create">{{ busy ? '创建中…' : '创建任务' }}</button><button :disabled="busy" @click="creating = false; error = ''">取消</button></div></section>
   </div>
 </template>
 <style scoped>

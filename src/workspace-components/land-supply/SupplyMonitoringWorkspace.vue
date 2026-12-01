@@ -12,8 +12,9 @@ import MonitorPhotos from './MonitorPhotos.vue'
 import { geometryLocation } from '@/utils/geometry-location'
 import { workspaceReturnPath } from '@/utils/workspace-navigation'
 import { firstAccessiblePath } from '@/utils/access-control'
+import { defaultMonitorNodes } from '@/utils/monitor-node-defaults'
 
-const props = defineProps<{ taskId: string; taskName?: string; deptId?: string }>()
+const props = defineProps<{ taskId: string; taskName?: string; deptId?: string; sceneCode?: string }>()
 const router = useRouter()
 const route = useRoute()
 const user = useUserStore()
@@ -38,7 +39,7 @@ async function load() {
   try {
     const [task, range] = await Promise.all([monitorDetail(props.taskId), getGovernanceTaskGeometry(props.taskId, undefined, false, props.deptId)])
     geometry.value = range; original.value = task.monitorNodes || []
-    nodes.value = original.value.map(node => ({ id: node.id, name: node.nodeName, time: node.nodeTime?.slice(0, 16) || '' }))
+    nodes.value = original.value.length ? original.value.map(node => ({ id: node.id, name: node.nodeName, time: node.nodeTime?.slice(0, 16) || '' })) : props.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? defaultMonitorNodes(props.sceneCode) : []
     editing.value = false
   }
   catch (e) { error.value = e instanceof Error ? e.message : '监测范围读取失败' }
@@ -61,7 +62,7 @@ onMounted(load)
 
 <template>
   <div class="supply-monitor">
-    <WorkbenchHeader title="土地供后巡查监测" :task-name="taskName" :user-id="String(user.currentUser?.id || '')" back-label="返回" @back="returnToPrevious" />
+    <WorkbenchHeader :title="sceneCode === 'LAND_SUPPLY_POST_SUPERVISE' ? '土地供后巡查监测' : '土地复垦监测'" :task-name="taskName" :user-id="String(user.currentUser?.id || '')" back-label="返回" @back="returnToPrevious" />
     <main>
       <div class="layout">
         <section class="card map-card"><div class="card-head"><div><h2>监测范围</h2><p>地块位置与边界</p></div><span class="map-tag"><i></i>影像地图</span></div><div class="map-frame"><TaskRangeMap v-if="geometry.features.length" :geo-json="geometry" show-dom-imagery /><div v-else class="map-empty">{{ loading ? '正在读取监测范围…' : error || '该任务暂无监测范围' }}</div><button v-if="location" class="location-button" type="button" :aria-expanded="locationOpen" @click="locationOpen = !locationOpen">⌖　位置信息</button><SpotLocationPanel v-if="locationOpen && location" :longitude="location.lng" :latitude="location.lat" @close="locationOpen = false" /></div><div class="map-caption"><span><i></i>青色边界表示监测范围</span><span v-if="location">范围中心 {{ location.lng.toFixed(6) }}, {{ location.lat.toFixed(6) }}</span></div></section>

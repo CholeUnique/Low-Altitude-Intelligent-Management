@@ -816,8 +816,8 @@ async function exportList() {
         <label>航线类型<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.routeTypeFilter"><ElOption value="" label="全部航线" /><ElOption v-for="item in routeTypes" :key="item" :value="item" :label="String(routeTypeLabel(item))" /></ElSelect></label>
         <label>任务类型<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.taskTypeFilter"><ElOption value="" label="全部类型" /><ElOption v-for="item in taskTypes" :key="item" :value="item" :label="String(taskTypeLabel(item))" /></ElSelect></label>
         <label>飞行设备<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.deviceFilter"><ElOption value="" label="全部设备" /><ElOption v-for="item in devices" :key="item.sn" :value="item.sn" :label="item.name" /></ElSelect></label>
-        <label>完成日期 · 起<SpotDateTimePicker v-model="draftFilters.startDate" date-only /></label>
-        <label>完成日期 · 止<SpotDateTimePicker v-model="draftFilters.endDate" date-only :min="draftFilters.startDate || undefined" /></label>
+        <label>完成日期 · 起<SpotDateTimePicker v-model="draftFilters.startDate" date-only match-anchor-width placeholder="请选择日期" aria-label="完成日期起" /></label>
+        <label>完成日期 · 止<SpotDateTimePicker v-model="draftFilters.endDate" date-only match-anchor-width placeholder="请选择日期" aria-label="完成日期止" :min="draftFilters.startDate || undefined" /></label>
         <label>成果类型<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.resultTypeFilter"><ElOption value="" label="全部文件" /><ElOption value="image" label="图片" /><ElOption value="video" label="视频" /></ElSelect></label>
         <FilterActions @query="applyFilters" @reset="resetFilters" />
       </div>
@@ -938,6 +938,17 @@ async function exportList() {
   min-width: 0;
   font-weight: 400;
 }
+.flight-review .filter-grid :deep(.spot-datetime__input) {
+  height: 37px;
+  color: var(--ui-body, #315568);
+  background: var(--ui-input, #f9fcfd);
+  border-color: var(--ui-border, #c9dce6);
+  font: inherit;
+}
+.flight-review .filter-grid :deep(.spot-datetime__input.empty) { color: var(--ui-muted, #8299a4); }
+.flight-review .filter-grid :deep(.spot-datetime__input:hover),
+.flight-review .filter-grid :deep(.spot-datetime__input.open) { border-color: var(--ui-accent, #1597bc); }
+.flight-review .filter-grid :deep(.spot-datetime__input > span:nth-child(2)) { font-size: 12px; }
 .flight-review .filter-grid select:hover,
 .flight-review .filter-grid select:focus,
 .flight-review .filter-grid input[type="date"]:hover,

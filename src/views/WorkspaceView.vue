@@ -319,6 +319,7 @@ onMounted(() => void loadTaskContext())
     :task-id="task.id"
     :task-name="task.name"
     :dept-id="backendTask?.deptId"
+    :scene-code="backendTask?.sceneCode || sceneId"
   />
 
   <FarmlandFacilitiesWorkspace

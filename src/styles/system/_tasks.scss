@@ -97,9 +97,6 @@
   .workload-total span { font-size: 12px; color: var(--ui-muted); }
   .workload-panel li { border-color: var(--ui-divider); }
   .workspace-button { background: var(--ui-action); border-color: var(--ui-action); border-radius: var(--ui-control-radius); font-size: 13px; }
-  .todo-item.is-legacy { background: color-mix(in srgb, var(--ui-panel-background) 76%, #89939c); border-color: color-mix(in srgb, var(--ui-border) 65%, #89939c); }
-  .todo-item.is-legacy .task-title h2, .todo-item.is-legacy .task-body dd { color: var(--ui-muted); }
-  .todo-item.is-legacy .priority, .todo-item.is-legacy .work-state { color: #d3d9de; background: #687680; }
 }
 html[data-ui-theme] .todo-filter-options.el-popper { background: var(--ui-surface-raised); border-color: var(--ui-border); }
 html[data-ui-theme] .todo-filter-options .el-select-dropdown__item { background: transparent; color: var(--ui-body); font-family: var(--ui-font); font-size: 13px; }

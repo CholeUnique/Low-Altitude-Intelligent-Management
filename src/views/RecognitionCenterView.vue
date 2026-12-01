@@ -18,6 +18,7 @@ import EngineeringFacilityLedger from '@/views/EngineeringFacilityLedger.vue'
 import { isAgricultureTopicDepartment, isNaturalResourcesTopicDepartment, isLandSupervisionTopic, resolveLandSceneCode } from '@/utils/topic-access'
 import { type LandSceneCode } from '@/types/land-supervision'
 import { getGovernanceTaskPage, toPatrolTask, type GovernanceTask } from '@/api/governance-task'
+import { getBizSceneList } from '@/api/scene'
 import type { PortalTask, WorkspaceNodeConfig } from '@/types'
 import { useUserStore } from '@/stores/user'
 import { FACILITIES_TOPIC_ID, useGeographicTopicsStore } from '@/stores/geographic-topics'
@@ -31,11 +32,20 @@ const router = useRouter()
 const user = useUserStore()
 const topicStore = useGeographicTopicsStore()
 const topicsExpanded = ref(true)
-const selectedTopic = computed(() => topicStore.topics.find(item => item.id === (resolveLandSceneCode(route.query.topic)||route.query.topic)) || topicStore.topics[0]!)
+const enabledSceneCodes = ref<Set<string>>()
+const sceneStatusLoading = ref(false), sceneStatusError = ref('')
+let sceneStatusVersion = 0
+const naturalSceneTopicIds = new Set(['ILLEGAL_LAND_EARLY_WARN','STOCK_ILLEGAL_LAND_RECTIFY','LAND_RECLAMATION_SUPERVISE','LAND_SUPPLY_POST_SUPERVISE','FOREST_LAW_ENFORCE'])
+const visibleTopics = computed(() => topicStore.topics.filter(item => !naturalSceneTopicIds.has(item.id) || enabledSceneCodes.value?.has(item.id)))
+const selectedTopic = computed(() => {
+  const requested = resolveLandSceneCode(route.query.topic) || route.query.topic
+  return requested ? visibleTopics.value.find(item => item.id === requested) : visibleTopics.value[0]
+})
 const canUseTopics = computed(()=>(isAgricultureTopicDepartment(user)||isNaturalResourcesTopicDepartment(user))&&user.hasPermission('special-analysis'))
-const mapTopic=computed(()=>selectedTopic.value.id===FACILITIES_TOPIC_ID?{...selectedTopic.value,name:'工程设施地图'}:selectedTopic.value)
+const mapTopic=computed(()=>selectedTopic.value?.id===FACILITIES_TOPIC_ID?{...selectedTopic.value,name:'工程设施地图'}:selectedTopic.value)
 const facilityPage = computed(()=>route.query.view==='map'?'map':route.query.view==='ledger'?'ledger':'overview')
-const isSceneMapTopic = (id:string) => id === 'FOREST_LAW_ENFORCE' || id === 'LAND_SUPPLY_POST_SUPERVISE'
+const isMonitorTopic = (id:string) => id === 'LAND_RECLAMATION_SUPERVISE' || id === 'LAND_SUPPLY_POST_SUPERVISE'
+const isSceneMapTopic = (id:string) => id === 'FOREST_LAW_ENFORCE' || isMonitorTopic(id)
 const recognitionModes: RecognitionMode[] = ['algorithms', 'spots', 'data', 'topics']
 const recognitionNavItems = computed(() => [
   { key: 'spots' as const, icon: DocumentChecked, label: '任务研判', permission: 'smart-recognition' as const },
@@ -48,6 +58,17 @@ const dataNavItems: Array<{ key: DataTab; label: string; disabled?: boolean }> =
   { key: 'recognition', label: '识别成果', disabled: true },
 ]
 const mode = computed<RecognitionMode>(() => recognitionModes.includes(route.params.tab as RecognitionMode) ? route.params.tab as RecognitionMode : 'spots')
+watch([mode,()=>user.activeDeptId,()=>user.currentUser?.id,()=>user.organizationId,canUseTopics],async([current,deptId,, ,allowed])=>{
+  const request=++sceneStatusVersion
+  enabledSceneCodes.value=undefined;sceneStatusError.value='';sceneStatusLoading.value=false
+  if(current!=='topics'||!allowed||!isNaturalResourcesTopicDepartment(user))return
+  sceneStatusLoading.value=true
+  try{
+    const scenes=await getBizSceneList({deptId,status:1})
+    if(request===sceneStatusVersion)enabledSceneCodes.value=new Set(scenes.filter(scene=>scene.status===1).map(scene=>scene.sceneCode))
+  }catch(reason){if(request===sceneStatusVersion)sceneStatusError.value=reason instanceof Error?reason.message:'场景状态读取失败'}
+  finally{if(request===sceneStatusVersion)sceneStatusLoading.value=false}
+},{immediate:true})
 const recognitionAnalysisItems = [
   { key: 'flight' as const, label: 'AI线索发现', disabled: false },
   { key: 'scene' as const, label: '场景异常识别', disabled: false },
@@ -102,7 +123,7 @@ function setMode(nextMode: RecognitionMode) {
   if(nextMode==='topics'){
     if(!canUseTopics.value)return
     if(mode.value==='topics'){topicsExpanded.value=!topicsExpanded.value;return}
-    selectTopic(selectedTopic.value.id);return
+    if(selectedTopic.value)selectTopic(selectedTopic.value.id);else void router.push({name:'recognition',params:{tab:'topics'}});return
   }
   if(mode.value!==nextMode)void router.push({name:'recognition',params:{tab:nextMode}})
 }
@@ -120,7 +141,7 @@ function selectLandPage(id:string, recognition=false){
 }
 watch(() => route.query.topic, () => { if (mode.value === 'topics') topicsExpanded.value = true })
 watch(() => user.activeDeptId, () => {
-  if(mode.value==='topics')void router.replace(canUseTopics.value?{name:'recognition',params:{tab:'topics'},query:{topic:topicStore.topics[0]?.id}}:{name:'recognition',params:{tab:'data'}})
+  if(mode.value==='topics')void router.replace(canUseTopics.value?{name:'recognition',params:{tab:'topics'}}:{name:'recognition',params:{tab:'data'}})
 })
 function setRecognitionMode(nextMode: RecognitionAnalysisMode) {
   const target = recognitionAnalysisItems.find((item) => item.key === nextMode)
@@ -142,7 +163,7 @@ watch([mode, () => route.query.analysis], ([nextMode]) => {
   }
 }, { immediate: true })
 watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.activeDeptId], ([next, view, topic]) => {
-  if (next === 'spots' || (next === 'topics' && view === 'recognition' && isSceneMapTopic(topic))) void loadTasks()
+  if (next === 'spots' || (next === 'topics' && view === 'recognition' && topic && isSceneMapTopic(topic))) void loadTasks()
 }, {immediate:true})
 </script>
 <template>
@@ -158,14 +179,14 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
                 <component :is="item.icon" />
               </i><span><b>{{ item.label }}</b></span><em>›</em></button>
             <div v-if="item.key==='topics'&&mode==='topics'&&topicsExpanded" class="recognition-task-submenu topic-root-menu" aria-label="专题分析目录">
-              <template v-for="topic in topicStore.topics" :key="topic.id">
-                <button class="task-button" :class="{selected:selectedTopic.id===topic.id,'land-topic-button':isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id)}" :title="topic.name" :aria-label="topic.name" :aria-current="selectedTopic.id===topic.id&&topic.id!==FACILITIES_TOPIC_ID?'page':undefined" @click="selectTopic(topic.id)"><b>{{ topic.name }}</b></button>
-                <div v-if="topic.id===FACILITIES_TOPIC_ID&&selectedTopic.id===topic.id" class="topic-scene-menu facility-submenu" aria-label="工程设施管理">
+              <template v-for="topic in visibleTopics" :key="topic.id">
+                <button class="task-button" :class="{selected:selectedTopic?.id===topic.id,'land-topic-button':isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id)}" :title="topic.name" :aria-label="topic.name" :aria-current="selectedTopic?.id===topic.id&&topic.id!==FACILITIES_TOPIC_ID?'page':undefined" @click="selectTopic(topic.id)"><b>{{ topic.name }}</b></button>
+                <div v-if="topic.id===FACILITIES_TOPIC_ID&&selectedTopic?.id===topic.id" class="topic-scene-menu facility-submenu" aria-label="工程设施管理">
                   <button :class="{selected:facilityPage==='overview'}" :aria-current="facilityPage==='overview'?'page':undefined" @click="selectTopic(topic.id,'overview')">工程设施总览</button>
                   <button :class="{selected:facilityPage==='map'}" :aria-current="facilityPage==='map'?'page':undefined" @click="selectTopic(topic.id,'map')">工程设施地图</button>
                   <button :class="{selected:facilityPage==='ledger'}" :aria-current="facilityPage==='ledger'?'page':undefined" @click="selectTopic(topic.id,'ledger')">设施台账</button>
                 </div>
-                <div v-if="(isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id))&&selectedTopic.id===topic.id" class="topic-scene-menu" aria-label="专题页面">
+                <div v-if="(isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id))&&selectedTopic?.id===topic.id" class="topic-scene-menu" aria-label="专题页面">
                   <button :class="{selected:route.query.view!=='recognition'}" @click="selectLandPage(topic.id)">专题总览</button>
                   <button :class="{selected:route.query.view==='recognition'}" @click="selectLandPage(topic.id,true)">分析管理</button>
                 </div>
@@ -192,21 +213,23 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
         <GeneralSpotReviewPanel v-else-if="mode === 'spots' && activeRecognitionMode === 'task-review'" />
         <FlightTaskReviewPanel v-else-if="mode === 'spots' && activeRecognitionMode === 'flight'" />
         <AlgorithmRepositoryView v-else-if="mode === 'algorithms'" embedded />
-        <EngineeringFacilitiesDashboard v-else-if="mode==='topics'&&canUseTopics&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='overview'" />
-        <EngineeringFacilitiesOverview v-else-if="mode==='topics'&&canUseTopics&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='map'" />
-        <EngineeringFacilityLedger v-else-if="mode==='topics'&&canUseTopics&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='ledger'" />
-        <SupplyMonitorTopic v-else-if="mode==='topics'&&canUseTopics&&selectedTopic.id==='LAND_SUPPLY_POST_SUPERVISE'&&route.query.view==='monitor'" :key="`supply:${user.activeDeptId}`" @back="selectLandPage(selectedTopic.id)" />
-        <SpotIdentificationPanel v-else-if="mode==='topics'&&canUseTopics&&isSceneMapTopic(selectedTopic.id)&&route.query.view==='recognition'" :key="`scene-spots:${user.activeDeptId}:${selectedTopic.id}`" :scoped-scene-code="selectedTopic.id" :tasks="governanceTasks.filter(task => task.sceneCode === selectedTopic.id)" :task-loading="loading" :task-error="error" />
-        <SceneTaskMapView v-else-if="mode==='topics'&&canUseTopics&&isSceneMapTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id" @monitor="router.push({name:'recognition',params:{tab:'topics'},query:{topic:selectedTopic.id,view:'monitor'}})" />
-        <LandRecognitionView v-else-if="mode==='topics'&&canUseTopics&&isLandSupervisionTopic(selectedTopic.id)&&route.query.view==='recognition'" :key="`recognition:${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as LandSceneCode" />
-        <LandSupervisionTopicView v-else-if="mode==='topics'&&canUseTopics&&isLandSupervisionTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as LandSceneCode" />
-        <GeographicTopicsView v-else-if="mode==='topics'&&canUseTopics" :topic="mapTopic" />
+        <EngineeringFacilitiesDashboard v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='overview'" />
+        <EngineeringFacilitiesOverview v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='map'" />
+        <EngineeringFacilityLedger v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='ledger'" />
+        <SupplyMonitorTopic v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isMonitorTopic(selectedTopic.id)&&route.query.view==='monitor'" :key="`monitor:${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as 'LAND_RECLAMATION_SUPERVISE' | 'LAND_SUPPLY_POST_SUPERVISE'" @back="selectLandPage(selectedTopic.id)" />
+        <SpotIdentificationPanel v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isSceneMapTopic(selectedTopic.id)&&route.query.view==='recognition'" :key="`scene-spots:${user.activeDeptId}:${selectedTopic.id}`" :scoped-scene-code="selectedTopic.id" :tasks="governanceTasks.filter(task => task.sceneCode === selectedTopic?.id)" :task-loading="loading" :task-error="error" />
+        <SceneTaskMapView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isSceneMapTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id" @monitor="router.push({name:'recognition',params:{tab:'topics'},query:{topic:selectedTopic.id,view:'monitor'}})" />
+        <LandRecognitionView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isLandSupervisionTopic(selectedTopic.id)&&route.query.view==='recognition'" :key="`recognition:${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as LandSceneCode" />
+        <LandSupervisionTopicView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isLandSupervisionTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as LandSceneCode" />
+        <GeographicTopicsView v-else-if="mode==='topics'&&canUseTopics&&mapTopic" :topic="mapTopic" />
+        <div v-else-if="mode==='topics'&&canUseTopics" class="topic-status" role="status">{{ sceneStatusLoading ? '正在读取场景状态…' : sceneStatusError ? `场景状态读取失败：${sceneStatusError}，请稍后重新进入专题分析。` : '当前专题未启用或不可用。' }}</div>
         <DataResultsView v-else embedded :active-tab="activeDataTab" />
       </section>
     </main>
   </div>
 </template>
 <style scoped lang="scss">
+.topic-status{padding:24px;color:#a9c9d8;font-size:14px}
 .topic-primary-button{min-width:0}.facility-submenu{margin-left:12px}
 
 .topic-menu-row {

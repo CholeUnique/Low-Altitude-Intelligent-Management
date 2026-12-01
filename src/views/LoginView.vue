@@ -65,8 +65,16 @@ async function submitReal() {
     // 只恢复仍有权进入的部门；不再按固定单位或管理员身份覆盖上次选择。
     let allowedDepartments = memberships
     if (resolvedUser.role === 'ADMIN') {
-      const departments = await getDepartmentOptions()
-      allowedDepartments = departments
+      try {
+        const departments = await getDepartmentOptions()
+        if (departments.length) allowedDepartments = departments
+      } catch (error) {
+        // 部门目录故障时仅回退到本人已返回的所属部门，仍由换签接口验证。
+        if (!memberships.length) {
+          const message = error instanceof Error ? error.message : '部门目录读取失败'
+          throw new Error(`无法获取可进入的部门：${message}`)
+        }
+      }
     }
     const scopedDeptId = resolveLoginDepartment(allowedDepartments, rememberedDeptId, resolvedUser.defaultDeptId || initialDeptId || resolvedUser.deptId)
     if (!scopedDeptId) throw new Error(`当前账号未配置“${user.organization.name}”部门身份。`)

@@ -16,7 +16,7 @@ const {useUserStore}=load(readFileSync('src/stores/user.ts','utf8'),{
 })
 const user=useUserStore()
 const departments=[{deptId:'agri',deptName:'农业农村局',isDeptAdmin:true},{deptId:'land',deptName:'自然资源和规划局'}]
-let profile={id:'first-user',username:'first',role:'USER',deptId:'agri',deptList:departments},rejectSwitch=false
+let profile={id:'first-user',username:'first',role:'USER',deptId:'agri',deptList:departments},rejectSwitch=false,rejectOptions=false
 user.setRealSession('initial',profile,3600,'agri')
 user.setDepartmentSession('switched',3600,'land')
 user.logout()
@@ -26,7 +26,7 @@ const switches=[]
 const compiled=compileScript(parse(readFileSync('src/views/LoginView.vue','utf8').replace('</script>','defineExpose({username,password,submitReal,loginError});\n</script>')).descriptor,{id:'login-preference'}).content
 const component=load(compiled,{
   vue:Vue,'vue-router':{useRouter:()=>({replace:async()=>{}}),useRoute:()=>({query:{}})},'@/stores/user':{useUserStore:()=>user},
-  '@/api/auth':{loginWithPassword:async()=>({accessToken:'login-token',expiresIn:3600,activeDeptId:'agri',userInfo:profile}),getCurrentUser:async()=>profile,getMyDepartments:async()=>profile.deptList,getDepartmentOptions:async()=>departments,switchDepartment:async id=>{switches.push(id);if(rejectSwitch)throw Error('暂不可用');return {accessToken:'scoped-token',expiresIn:3600,activeDeptId:id}}},
+  '@/api/auth':{loginWithPassword:async()=>({accessToken:'login-token',expiresIn:3600,activeDeptId:'agri',userInfo:profile}),getCurrentUser:async()=>profile,getMyDepartments:async()=>profile.deptList,getDepartmentOptions:async()=>{if(rejectOptions)throw Error('unknown error');return departments},switchDepartment:async id=>{switches.push(id);if(rejectSwitch)throw Error('暂不可用');return {accessToken:'scoped-token',expiresIn:3600,activeDeptId:id}}},
   '@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/access-control':{firstAccessiblePath:()=>'/dashboard'},'@/utils/user-role':roles,'@/utils/department-preference':preference,
 }).default
 component.render=()=>null
@@ -43,6 +43,10 @@ await vm.submitReal();assert.equal(switches.at(-1),'agri','不同账号的偏好
 profile={...profile,id:'admin',role:'ADMIN',deptList:[]}
 values.set(preference.departmentPreferenceKey('admin'),'land')
 await vm.submitReal();assert.equal(switches.at(-1),'land','管理员在实际可用部门中恢复选择')
+rejectOptions=true;profile={...profile,deptList:departments}
+await vm.submitReal();assert.equal(vm.loginError,'');assert.equal(switches.at(-1),'land','管理员部门目录故障时回退到本人所属部门并重新换签')
+profile={...profile,deptList:[]};await vm.submitReal();assert.match(vm.loginError,/无法获取可进入的部门/,'无所属部门时不能猜测部门')
+rejectOptions=false
 rejectSwitch=true
 await vm.submitReal();assert.match(vm.loginError,/初始化失败/)
 assert.equal(values.get(preference.departmentPreferenceKey('admin')),'land','初始化失败不能污染已保存的部门偏好')
