@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { Picture } from '@element-plus/icons-vue'
 import LandSceneMap from '@/components/land-supervision/LandSceneMap.vue'
 import LandImageComparison from '@/components/land-supervision/LandImageComparison.vue'
-import { getGovernanceTaskGeometry, getGovernanceTaskPage } from '@/api/governance-task'
+import { getGovernanceTaskDetail, getGovernanceTaskGeometry, getGovernanceTaskPage } from '@/api/governance-task'
 import { monitorPage } from '@/api/monitor'
 import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
 import { topicRole } from '@/utils/geographic-topic'
@@ -17,7 +17,7 @@ import '@/styles/land-supervision.scss'
 const props = defineProps<{ sceneCode: string }>()
 const emit = defineEmits<{ monitor: [] }>()
 const user = useUserStore(), router = useRouter()
-const supply = computed(() => props.sceneCode === 'LAND_SUPPLY_POST_SUPERVISE')
+const supply = computed(() => props.sceneCode === 'LAND_SUPPLY_POST_SUPERVISE' || props.sceneCode === 'LAND_RECLAMATION_SUPERVISE')
 type Item = { id:string; name:string; taskNo?:string; status?:number; statusName?:string; description?:string; geometry?:LandGeometry; geometryError?:string; stage:LandStage }
 const tasks=ref<Item[]>([]), services=ref<MapServiceItem[]>([]), imageryId=ref(''), selected=ref<Item>(), focus=ref<LandGeometry>()
 const comparison=ref(false), beforeId=ref(''), afterId=ref('')
@@ -39,16 +39,22 @@ async function load(){
     const rows:Item[]=[];let number=1, received=0, excluded=0
     const seen=new Set<string>()
     for(;;number++){
-      const result=supply.value?await monitorPage(number,deptId):await getGovernanceTaskPage({pageNum:number,pageSize:100,deptId,sceneCode:scene})
+      const result=supply.value?await monitorPage(number,deptId,scene as 'LAND_RECLAMATION_SUPERVISE' | 'LAND_SUPPLY_POST_SUPERVISE'):await getGovernanceTaskPage({pageNum:number,pageSize:100,deptId,sceneCode:scene})
       if(request!==version)return
       if(!Number.isInteger(Number(result.total))||Number(result.total)<0)throw new Error('任务列表未返回有效总数，请重试。')
       if(!result.records.length&&received<Number(result.total))throw new Error('任务列表分页不完整，请重试。')
-      for(const item of result.records){
+      // A missing sceneCode cannot establish which monitoring topic owns the task.
+      const missingScenes = await Promise.all(result.records.map(async item => {
+        if (!supply.value || item.sceneCode) return item.sceneCode
+        try { return (await getGovernanceTaskDetail(String(item.id)))?.task.sceneCode || '' }
+        catch { return '' }
+      }))
+      if(request!==version)return
+      for(const [index,item] of result.records.entries()){
         const id=String(item.id)
         if(seen.has(id))throw new Error('任务列表包含重复记录，请重试。')
         seen.add(id);received++
-        // The supply monitoring endpoint can return legacy records without a scene code.
-        if(item.sceneCode!==scene && !(supply.value && !item.sceneCode)){excluded++;continue}
+        if(missingScenes[index]!==scene){excluded++;continue}
         rows.push({id,name:item.name,taskNo:item.taskNo,status:item.taskStatus,statusName:item.taskStatusDesc,description:item.description,stage:(item.taskStatus===5?'CLOSED':'NOT_STARTED') as LandStage})
       }
       if(received>=Number(result.total))break
@@ -77,7 +83,7 @@ onBeforeUnmount(()=>{version++})
 </script>
 
 <template>
-  <section class="land-topic land-regulatory-topic" data-map-labels="layer" :aria-label="supply?'土地供后专题地图':'林业执法专题地图'">
+  <section class="land-topic land-regulatory-topic" data-map-labels="layer" :aria-label="supply?(sceneCode==='LAND_RECLAMATION_SUPERVISE'?'土地复垦专题地图':'土地供后专题地图'):'林业执法专题地图'">
     <div class="land-topic-layout">
       <main class="land-map-panel" :aria-busy="busy">
         <LandSceneMap :regions="[]" :tasks="tasks" all-tasks :selected-id="selected?.id" :focus="focus" :imagery="imagery" @select="choose" />

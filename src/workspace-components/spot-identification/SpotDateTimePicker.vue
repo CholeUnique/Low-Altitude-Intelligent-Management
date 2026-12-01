@@ -10,6 +10,7 @@ const props = withDefaults(defineProps<{
   required?: boolean
   min?: string
   ariaLabel?: string
+  matchAnchorWidth?: boolean
 }>(), { modelValue: '', placeholder: '请选择日期和时间', compact: false })
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -80,7 +81,7 @@ function locatePanel() {
   const rect = anchor.value?.getBoundingClientRect()
   if (!rect) return
   const container = props.compact ? anchor.value?.closest('.manual-spot-panel')?.getBoundingClientRect() : undefined
-  const width = Math.min(container?.width ?? 446, window.innerWidth - 16)
+  const width = Math.min(props.matchAnchorWidth ? rect.width : container?.width ?? 446, window.innerWidth - 16)
   const left = Math.max(8, Math.min(container?.left ?? rect.left, window.innerWidth - width - 8))
   const height=panel.value?.getBoundingClientRect().height||320
   const top=rect.bottom+height+6>window.innerHeight?Math.max(8,rect.top-height-6):rect.bottom+6

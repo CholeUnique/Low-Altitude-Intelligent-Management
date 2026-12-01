@@ -2,7 +2,7 @@ import { createSceneWorkspaceConfig } from './common'
 
 export const landReclamationConfig = createSceneWorkspaceConfig(
   'land-reclamation',
-  '土地复垦全流程监管',
+  '土地供后巡查与履约分析',
   [
     { key: 'reclamation-monitoring', name: '复垦监测', shortName: '复垦监测', description: '监测复垦工程范围与实施状态' },
     { key: 'reclamation-assessment', name: '完成度评估', shortName: '完成度评估', description: '评估工程完成度与植被恢复情况' },

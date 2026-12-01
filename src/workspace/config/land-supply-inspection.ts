@@ -9,7 +9,7 @@ import { createSceneWorkspaceConfig } from './common'
  */
 export const landSupplyInspectionConfig = createSceneWorkspaceConfig(
   'land-supply-inspection',
-  '土地供后巡查与履约分析',
+  '土地复垦全流程监管',
   [
     { key: 'supply-project-matching', name: '项目匹配', shortName: '项目匹配', description: '关联供地项目、地块范围与巡查影像', component: 'SupplyProjectMatching' },
     { key: 'supply-performance-analysis', name: '履约分析', shortName: '履约分析', description: '核对开工、竣工时间与合同履约情况', component: 'SupplyPerformance' },

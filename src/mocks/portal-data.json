@@ -70,16 +70,16 @@
         },
         {
           "id": "land-supply-inspection",
-          "name": "土地供后巡查与履约分析",
-          "shortName": "供后巡查",
+          "name": "土地复垦全流程监管",
+          "shortName": "土地复垦",
           "icon": "巡",
           "description": "供后开发利用巡查和履约分析",
           "workspaceEnabled": true
         },
         {
           "id": "land-reclamation",
-          "name": "土地复垦全流程监管",
-          "shortName": "土地复垦",
+          "name": "土地供后巡查与履约分析",
+          "shortName": "供后巡查",
           "icon": "复",
           "description": "土地复垦项目全生命周期监管",
           "workspaceEnabled": true

@@ -17,7 +17,7 @@ export function resolveLandSceneCode(id: unknown): LandSceneCode | undefined {
 export function isLandSupervisionTopic(id: unknown) { return Boolean(resolveLandSceneCode(id)) }
 /** 供后监测与用地监管专题均属于自然资源部门。 */
 export function isNaturalResourcesTopic(id: unknown) {
-  return isLandSupervisionTopic(id) || id === 'LAND_SUPPLY_POST_SUPERVISE' || id === 'LAND_SUPPLY_INSPECTION' || id === 'FOREST_LAW_ENFORCE'
+  return isLandSupervisionTopic(id) || id === 'LAND_SUPPLY_POST_SUPERVISE' || id === 'LAND_SUPPLY_INSPECTION' || id === 'LAND_RECLAMATION_SUPERVISE' || id === 'FOREST_LAW_ENFORCE'
 }
 
 /** Use the active department, rather than an unrelated membership or administrator role. */

@@ -17,7 +17,7 @@ load(readFileSync('src/router/index.ts', 'utf8'), {
   'vue-router': { createRouter: () => ({ beforeEach: fn => { guard = fn } }), createWebHistory: () => ({}) },
   '@/stores/user': { useUserStore: () => user },
   '@/utils/topic-access': access,
-  '@/workspace/config/registry': { resolveWorkspaceSceneId: id => ({ LAND_SUPPLY_POST_SUPERVISE: 'land-supply-inspection', FOREST_LAW_ENFORCE: 'forestry-enforcement', ILLEGAL_LAND_EARLY_WARN: 'new-illegal-land-warning', STOCK_ILLEGAL_LAND_RECTIFY: 'existing-illegal-land-rectification' })[id] || '' },
+  '@/workspace/config/registry': { resolveWorkspaceSceneId: id => ({ LAND_SUPPLY_POST_SUPERVISE: 'land-supply-inspection', LAND_RECLAMATION_SUPERVISE: 'land-supply-inspection', FOREST_LAW_ENFORCE: 'forestry-enforcement', ILLEGAL_LAND_EARLY_WARN: 'new-illegal-land-warning', STOCK_ILLEGAL_LAND_RECTIFY: 'existing-illegal-land-rectification' })[id] || '' },
   '@/utils/access-control': permissions,
   '@/utils/workspace-navigation': load(readFileSync('src/utils/workspace-navigation.ts', 'utf8')),
 })
@@ -34,7 +34,7 @@ assert.equal(entry.query.returnTo, todoOrigin.fullPath, '工作台记录实际�
 assert.equal(await guard({ ...workspace, query: entry.query }, todoOrigin), undefined, '入口记录不会造成重复导航')
 const nested = await guard(workspace, { name: 'workspace', fullPath: workspace.fullPath, query: entry.query })
 assert.equal(nested.query.returnTo, todoOrigin.fullPath, '关联工作台保留原始入口')
-for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'FOREST_LAW_ENFORCE']) {
+for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'LAND_RECLAMATION_SUPERVISE', 'FOREST_LAW_ENFORCE']) {
   const origin = { name: 'recognition', fullPath: `/recognition/topics?topic=${scene}&view=recognition`, query: { topic: scene, view: 'recognition' } }
   const target = { ...workspace, params: { sceneId: scene, taskId: '1' } }
   const result = await guard(target, origin)
@@ -43,7 +43,7 @@ for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'FOREST_LAW_ENFORCE']) {
   assert.equal(node.query.returnTo, origin.fullPath, '切换节点仍保留专题入口')
 }
 user.currentUser.role = 'ADMIN'
-for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'FOREST_LAW_ENFORCE', 'ILLEGAL_LAND_EARLY_WARN', 'STOCK_ILLEGAL_LAND_RECTIFY']) {
+for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'LAND_RECLAMATION_SUPERVISE', 'FOREST_LAW_ENFORCE', 'ILLEGAL_LAND_EARLY_WARN', 'STOCK_ILLEGAL_LAND_RECTIFY']) {
   const result = await guard({ ...workspace, params: { sceneId: scene, taskId: '1' } }, todoOrigin)
   assert.equal(result.name, 'forbidden', '系统管理员不能通过直接链接进入四个场景工作台')
 }
@@ -53,5 +53,6 @@ const denied = await guard(topic)
 assert.equal(denied.name, 'forbidden'); assert.equal(denied.query.reason, 'topic-department')
 assert.equal((await guard({ ...topic, query: { topic: 'FOREST_LAW_ENFORCE' } })).query.reason, 'topic-department', '林业执法专题不开放给农业农村局视角')
 assert.equal(access.isNaturalResourcesTopic('ILLEGAL_LAND_EARLY_WARN'), true)
+assert.equal(access.isNaturalResourcesTopic('LAND_RECLAMATION_SUPERVISE'), true)
 assert.equal(access.isNaturalResourcesTopic('HIGH_STANDARD_FARMLAND'), false)
 console.log('PASS: supply topic department routing and SPECIAL_ANALYSIS permission')

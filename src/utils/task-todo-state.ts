@@ -30,7 +30,7 @@ export function todoTaskStatus(task: Pick<MyWorkflowTask, 'flow' | 'taskStatus' 
 }
 
 export function todoTaskStatusLabel(task: Pick<MyWorkflowTask, 'flow' | 'taskStatus' | 'myWorkState'>) {
-  return { handled: '已处理', pending: '待处理', archived: '已结案', scene: '场景任务', legacy: '供后流程待核查' }[todoTaskStatus(task)]
+  return { handled: '已处理', pending: '待处理', archived: '已结案', scene: '场景任务', legacy: '监测流程待核查' }[todoTaskStatus(task)]
 }
 
 /** 本人仍有处理中供后流程时随待处理列表展示，但不改变其待办统计状态。 */

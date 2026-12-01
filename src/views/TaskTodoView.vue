@@ -140,7 +140,7 @@ onBeforeUnmount(() => {
         <section class="todo-list" aria-label="我的任务列表" tabindex="0">
           <p v-if="error" class="todo-warning">真实待办加载失败：{{ error }}。请重试。</p>
           <details v-if="warnings.length" class="todo-warning"><summary>有 {{ warnings.length }} 条记录未能加载，点击查看详情</summary><p v-for="warning in warnings" :key="warning">{{ warning }}</p></details>
-          <article v-for="task in visibleTasks" :key="task.id" class="todo-item" :class="{ 'is-legacy': task.myWorkState === 'legacy' }">
+          <article v-for="task in visibleTasks" :key="task.id" class="todo-item">
             <div class="task-meta">
               <div class="task-title">
                 <span class="priority" :class="`priority-${task.priority}`">{{ priorityLabel(task.priority) }}</span>
@@ -153,7 +153,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="task-body">
               <dl><div><dt>所属部门</dt><dd>{{ task.deptName || '-' }}</dd></div><div><dt>{{ task.myWorkState === 'legacy' ? '原流程节点' : task.myWorkState === 'scene' ? '当前办理人' : '我的办理节点' }}</dt><dd>{{ task.myWorkState === 'legacy' ? task.flow?.currentNode?.nodeName || '—' : task.myWorkState === 'scene' ? task.flow?.currentNode?.assigneeName || '—' : myNodeName(task) }}</dd></div><div><dt>创建时间</dt><dd>{{ formatTime(task.createTime) }}</dd></div></dl>
-              <div v-if="task.myWorkState === 'legacy'" class="legacy-description">供后监测无需人工流程，此关联流程待核查，不计入人工待办。</div>
+              <div v-if="task.myWorkState === 'legacy'" class="legacy-description">监测任务无需人工流程，此关联流程待核查，不计入人工待办。</div>
               <TaskWorkflowProgress v-else :task="task" />
               <button class="workspace-button" @click="openWorkspace(task)">{{ myWorkState(task) === 'pending' || myWorkState(task) === 'legacy' ? '进入工作台' : '查看工作台' }}</button>
             </div>
@@ -208,7 +208,6 @@ onBeforeUnmount(() => {
 .task-title h2 { overflow: hidden; color: #30465c; font-size: 16px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .work-state { margin-left: 6px; padding: 2px 6px; color: #277fbf; background: #eaf5fd; border-radius: 9px; font-size: 12px; font-style: normal; font-weight: 500; vertical-align: 2px; }
 .work-state.handled, .work-state.archived { color: #248263; background: #e7f7f0; }
-.work-state.legacy { color:#74818c; background:#e6e9ec; }
 .task-title p { margin-top: 5px; color: #97a4b1; font-size: 12px; }
 .priority { width: 26px; height: 26px; flex: 0 0 26px; display: grid; place-items: center; color: #738396; background: #edf1f4; border-radius: 50%; font-size: 12px; }
 .priority-2 { color: #c95353; background: #fff0ef; }.priority-1 { color: #bd7a2b; background: #fff5e7; }
