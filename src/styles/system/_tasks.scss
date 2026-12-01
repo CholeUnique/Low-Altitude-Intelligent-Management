@@ -120,6 +120,8 @@ html[data-ui-theme] .todo-filter-options .el-select-dropdown__item.is-hovering, 
 #app .metric-grid article { background: var(--ui-panel-background); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); padding: 12px; }
 #app .metric-grid span { color: var(--ui-muted); font-size: 13px; }
 #app .metric-grid b { color: var(--ui-text); font-size: 24px; line-height: 30px; }
+#app .cockpit-page .detail-layout .metric-grid > article span b { display:flex;align-items:baseline;gap:4px;font-size:20px;line-height:1.35;overflow:visible;white-space:nowrap; }
+#app .cockpit-page .detail-layout .metric-grid > article span b small { flex:none;margin-left:0;font-size:12px; }
 #app .cockpit-page .detail-layout .metric-grid > .task-status-metric b { font-size: 20px; line-height: 26px; white-space: normal; overflow-wrap: anywhere; }
 #app .metric-grid small { color: var(--ui-muted); font-size: 12px; font-weight: 400; }
 #app .detail-summary-row { grid-template-columns: minmax(0, 1fr); gap: 12px; }

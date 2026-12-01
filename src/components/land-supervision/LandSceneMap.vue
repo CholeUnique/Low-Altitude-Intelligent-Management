@@ -6,8 +6,8 @@ import type { LandGeometry, LandTask, SupervisionRegion, LandTopicObject } from 
 import type { MapServiceItem } from '@/api/map-service'
 import { createMapServiceLayer, MAP_SERVICE_IMAGERY_PANE, MAP_SERVICE_VECTOR_PANE } from '@/utils/map-service-layer'
 import { createDrawingFeature } from '@/utils/map-drawing'
-const props = defineProps<{ regions: SupervisionRegion[]; objects?:LandTopicObject[]; tasks: Array<Pick<LandTask, 'id' | 'name' | 'geometry' | 'stage'>>; selectedId?: string; focus?: LandGeometry; imagery?: MapServiceItem; draft?: LandGeometry; fitImagery?:boolean; allTasks?:boolean; view?: {center:[number,number];zoom:number;source:symbol} }>()
-const emit = defineEmits<{ select: [id: string]; 'select-object':[id:string]; drawn: [kind: 'region'|'plot', geometry: GeoJSON.Polygon]; drawing: [active: boolean]; 'view-change':[view:{center:[number,number];zoom:number;source:symbol}] }>()
+const props = defineProps<{ regions: SupervisionRegion[]; objects?:LandTopicObject[]; tasks: Array<Pick<LandTask, 'id' | 'name' | 'geometry' | 'stage'>>; selectedId?: string; focus?: LandGeometry; imagery?: MapServiceItem; draft?: LandGeometry; drawMode?:boolean; editable?:boolean; fitImagery?:boolean; allTasks?:boolean; view?: {center:[number,number];zoom:number;source:symbol} }>()
+const emit = defineEmits<{ select: [id: string]; 'select-object':[id:string]; drawn: [kind: 'region'|'plot', geometry: GeoJSON.Polygon]; drawing: [active: boolean]; 'update:draft':[geometry:LandGeometry]; 'view-change':[view:{center:[number,number];zoom:number;source:symbol}] }>()
 const canvas = ref<HTMLElement>(), drawing = ref<'region'|'plot'>(), message = ref(''), mapError = ref('')
 let map: L.Map | undefined, observer: ResizeObserver | undefined, geometryLayer: L.LayerGroup, sketch: L.LayerGroup, imageryLayer: L.Layer | undefined, imageVersion = 0
 let vertices: L.LatLng[] = []
@@ -19,8 +19,8 @@ function applyView(view=props.view){
   if(map.getZoom()===view.zoom&&Math.abs(center.lat-view.center[0])<1e-9&&Math.abs(center.lng-view.center[1])<1e-9)return
   syncing=true;map.setView(view.center,view.zoom,{animate:false});syncing=false
 }
-function stop() { drawing.value = undefined; vertices = []; sketch?.clearLayers(); map?.doubleClickZoom.enable(); emit('drawing',false); message.value = '' }
-function start(kind: 'region'|'plot') { stop(); drawing.value = kind; map?.doubleClickZoom.disable(); emit('drawing',true); message.value = '点击添加顶点，右键完成；Esc 取消。一次圈定一个面。' }
+function stop(silent=false) { drawing.value = undefined; vertices = []; sketch?.clearLayers(); map?.doubleClickZoom.enable(); if(!silent)emit('drawing',false); message.value = '' }
+function start(kind: 'region'|'plot') { stop(true); drawing.value = kind; map?.doubleClickZoom.disable(); emit('drawing',true); message.value = '点击添加顶点，右键完成；Esc 取消。一次圈定一个面。' }
 function sketchAt(cursor?: L.LatLng) {
   sketch.clearLayers(); const path = cursor ? [...vertices,cursor] : vertices
   if (path.length>1) L.polygon(path,{color:'#fff064',fillOpacity:.12,interactive:false}).addTo(sketch)
@@ -42,7 +42,16 @@ function render() {
     const selected=props.selectedId===task.id, color=task.stage==='CLOSED'?'#33d9ab':task.stage==='TRANSFERRED'?'#a691f7':'#ffc75b'
     L.geoJSON(task.geometry,{style:{color:selected?'#fff064':color,weight:selected?4:2,fillColor:color,fillOpacity:selected?.48:.22}}).bindTooltip(task.name).on('click',()=>{if(!drawing.value)emit('select',task.id)}).addTo(geometryLayer)
   })
-  if(props.draft)L.geoJSON(props.draft,{style:{color:'#ff836f',weight:3,fillOpacity:.24}}).addTo(geometryLayer)
+  if(props.draft){
+    L.geoJSON(props.draft,{style:{color:'#ff836f',weight:3,fillOpacity:.24}}).addTo(geometryLayer)
+    if(props.editable&&!drawing.value){
+      const polygons=props.draft.type==='Polygon'?[props.draft.coordinates]:props.draft.coordinates
+      polygons.forEach((polygon,pi)=>polygon.forEach((ring,ri)=>ring.slice(0,-1).forEach((point,vi)=>{
+        const marker=L.marker([point[1]!,point[0]!],{draggable:true,icon:L.divIcon({className:'land-edit-vertex',iconSize:[12,12]})}).addTo(geometryLayer)
+        marker.on('dragend',()=>{const next=JSON.parse(JSON.stringify(props.draft)) as LandGeometry,polys=next.type==='Polygon'?[next.coordinates]:next.coordinates,points=polys[pi]![ri]!,position=marker.getLatLng();points[vi]=[position.lng,position.lat];if(vi===0)points[points.length-1]=[position.lng,position.lat];emit('update:draft',next)})
+      })))
+    }
+  }
 }
 async function loadImagery(){
   const request=++imageVersion; imageryLayer?.remove(); imageryLayer=undefined; mapError.value=''
@@ -73,10 +82,13 @@ onBeforeUnmount(()=>{imageVersion++;window.removeEventListener('keydown',key);ob
 watch(()=>[props.regions,props.objects,props.tasks,props.selectedId,props.draft],render,{deep:true})
 watch(()=>props.focus,locate);watch(()=>props.imagery,loadImagery)
 watch(()=>props.view,applyView)
+watch(()=>props.drawMode,value=>{if(value)start('plot');else stop(true)})
+watch(()=>props.editable,render)
 defineExpose({start,stop,locate})
 </script>
-<template><div class="land-scene-map"><div ref="canvas" class="land-scene-canvas" /><div class="land-map-north" role="img" aria-label="指北针，正北朝上"><b>N</b><svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 2 21 29 12 23Z" fill="#ddf6ff"/><path d="M12 2 3 29 12 23Z" fill="#40bfd6"/></svg></div><div v-if="message" class="land-map-hint" role="status">{{ message }}<button @click="finish">完成绘制</button><button @click="stop">取消</button></div><p v-if="mapError" class="land-map-error" role="alert">{{ mapError }}</p><div class="land-map-key"><span v-if="regions.length" class="key-region">┄ 监管范围</span><span v-if="tasks.length" class="key-task">■ {{ allTasks?'全部任务':'当前页任务' }}</span><span v-if="draft||selectedId" class="key-selected">■ 选中地块</span></div></div></template>
+<template><div class="land-scene-map"><div ref="canvas" class="land-scene-canvas" /><div class="land-map-north" role="img" aria-label="指北针，正北朝上"><b>N</b><svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 2 21 29 12 23Z" fill="#ddf6ff"/><path d="M12 2 3 29 12 23Z" fill="#40bfd6"/></svg></div><div v-if="message" class="land-map-hint" role="status">{{ message }}<button @click="finish">完成绘制</button><button @click="stop()">取消</button></div><p v-if="mapError" class="land-map-error" role="alert">{{ mapError }}</p><div class="land-map-key"><span v-if="regions.length" class="key-region">┄ 监管范围</span><span v-if="tasks.length" class="key-task">■ {{ allTasks?'全部任务':'当前页任务' }}</span><span v-if="draft||selectedId" class="key-selected">■ 选中地块</span></div></div></template>
 <style scoped>
+.land-scene-map :deep(.land-edit-vertex){background:#ffdc55;border:2px solid #fff;border-radius:50%;box-shadow:0 1px 5px #001b2f;cursor:move}
 .land-scene-map{position:relative;height:100%;min-height:300px;background:#0c3445}.land-scene-canvas{position:absolute;inset:0}.land-map-hint,.land-map-error,.land-map-key{position:absolute;z-index:500;border:1px solid #80c6df40;background:#072941ee;color:#deeffb;border-radius:8px;padding:9px 12px;font-size:12px}.land-map-hint{top:70px;left:12px;right:12px}.land-map-error{bottom:48px;left:12px;max-width:80%}.land-map-key{bottom:12px;right:44px;left:auto;display:flex;gap:15px}.land-map-key .key-region{color:#56d8ed}.land-map-key .key-task{color:#ffc75b}.land-map-key .key-selected{color:#fff064}.land-map-hint button{margin-left:8px;background:#225673;color:white;border:1px solid #78c9de60;border-radius:4px;font:inherit;padding:3px 7px}
 </style>
 <style scoped>

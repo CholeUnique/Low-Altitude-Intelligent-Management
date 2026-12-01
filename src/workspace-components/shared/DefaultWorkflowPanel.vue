@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
 import { computed, ref, watch } from 'vue'
 import { useBackendTaskData } from './use-backend-task'
@@ -140,7 +141,7 @@ async function submit() {
             </section>
             <template v-if="!archive">
               <WorkflowAssigneePicker v-model="recipient" :node-id="selectedNode?.id" :dept-id="selectedNode?.deptId" :readonly="!canEdit" :saved-name="String(saved.targetAssigneeName || '')" :label="acceptance ? '现场核查办理人' : '结案归档办理人'" />
-              <label class="ng-field default-field deadline-field"><span><WorkbenchRequiredMark />办理期限</span><input v-model="deadline" type="datetime-local" required aria-label="办理期限" /></label>
+              <label class="ng-field default-field deadline-field"><span><WorkbenchRequiredMark />办理期限</span><SpotDateTimePicker v-model="deadline"  required aria-label="办理期限" /></label>
             </template>
             <footer class="default-actions"><button :disabled="!canEdit" type="submit">{{ busy ? '正在处理…' : selectedNode?.status === 'COMPLETED' ? '已完成办理' : archive ? '确认结案' : acceptance ? '确认下发' : '提交核查结果' }}</button></footer>
           </fieldset>

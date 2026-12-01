@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 import { onBeforeUnmount, ref } from 'vue'
 import { matchUavMedia, getMatchedUavMediaImage, type UavMediaMatch } from '@/api/uav-media-match'
 import { matchedPhotoFile } from '@/utils/uav-review-photo'
@@ -33,7 +34,7 @@ void search()
     <section class="uav-photo-picker" role="dialog" aria-modal="true" aria-label="提取最新无人机图片">
       <header><div><h2>提取最新无人机图片</h2><p>{{ plotName }} · 按图斑中心坐标匹配</p></div><button type="button" aria-label="关闭图片匹配" :disabled="saving" @click="emit('close')">×</button></header>
       <div class="uav-photo-body">
-        <form @submit.prevent="search"><label>周边半径（米）<input v-model="radius" type="number" min="1" max="500" step="any" required :disabled="saving" /></label><label>拍摄起始时间<input v-model="shootAfter" type="datetime-local" :disabled="saving" /></label><button type="submit" :disabled="loading||saving">{{ loading?'正在查找…':'重新查找' }}</button></form>
+        <form @submit.prevent="search"><label>周边半径（米）<input v-model="radius" type="number" min="1" max="500" step="any" required :disabled="saving" /></label><label>拍摄起始时间<SpotDateTimePicker v-model="shootAfter"  :disabled="saving" /></label><button type="submit" :disabled="loading||saving">{{ loading?'正在查找…':'重新查找' }}</button></form>
         <p class="hint">默认近 7 天、周边 20 米，优先返回拍摄时间最新且已下载的照片。确认图片内容与当前图斑相符后再用作凭证。</p>
         <div class="photo-stage" :aria-busy="loading"><p v-if="loading" role="status"><span class="spinner" />正在匹配并读取最新图片…</p><img v-else-if="preview" :src="preview" alt="匹配到的最新无人机图片" /><p v-else-if="empty">当前范围和时间内没有可用照片，可调整条件或手动上传。</p><p v-else>暂无图片</p></div>
         <dl v-if="result"><div><dt>照片名称</dt><dd>{{ result.fileName||photo?.name }}</dd></div><div><dt>拍摄时间</dt><dd>{{ result.shootTime?.replace('T',' ')||'未提供' }}</dd></div><div><dt>距图斑中心</dt><dd>{{ result.distanceMeters==null?'未提供':`${result.distanceMeters} 米` }}</dd></div></dl>

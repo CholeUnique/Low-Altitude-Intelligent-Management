@@ -29,23 +29,35 @@ assert.match(normalized.workflowIssue,/默认流程/)
 assert.equal(normalized.backendNodeKey,'REVIEW_OWNER')
 assert.equal(adapter.landTaskFromBackend({...raw,taskStatus:5},{flow}).currentNode.canOperate,false)
 assert.equal(adapter.landTaskFromBackend({...raw,taskStatus:5},{flow}).stage,'CLOSED')
+const auditFlow={...flow,flowKey:'ILLEGAL_LAND_EARLY_WARN_FLOW',currentNode:{...flow.currentNode,nodeKey:'SECTION_AUDIT',nodeName:'科室审核'},timeline:[]}
+const transferred=adapter.landTaskFromBackend({...raw,taskStatus:5,linkedTaskId:'9223372036854775804'},{flow:auditFlow,userId:'admin'})
+assert.equal(transferred.stage,'TRANSFERRED');assert.equal(transferred.statusLabel,'已转整改')
+assert.equal(transferred.linkedTaskId,'9223372036854775804','The backend association ID retains int64 precision')
+assert.equal(transferred.currentNode.canOperate,false,'Transferred tasks cannot be resubmitted even if flow detail is stale')
+assert.equal(adapter.landTaskFromBackend({...raw,linkedTaskId:2800},{flow:auditFlow,userId:'admin'}).stage,'TRANSFERRED','An authoritative link wins over a stale ordinary task status')
+assert.equal(adapter.landTaskFromBackend({...raw,linkedTaskId:2800}).workflowIssue,undefined,'A transferred task is not an unstarted workflow')
+const withoutLink=adapter.landTaskFromBackend({...raw,taskStatus:5,linkedTaskId:null},{flow:{...auditFlow,status:'FINISHED',currentNode:undefined,timeline:[{...auditFlow.currentNode,status:'COMPLETED',resultData:{result:'PROBLEM'}}]}})
+assert.equal(withoutLink.stage,'CLOSED');assert.equal(withoutLink.linkedTaskId,undefined,'An audit opinion alone cannot fabricate a successful transfer')
+const source=adapter.landTaskFromBackend({...raw,sceneCode:rectification,sourceTaskId:2709})
+assert.equal(source.sourceTaskId,'2709');assert.notEqual(source.stage,'TRANSFERRED','A rectification task is not marked transferred merely because it has a source warning')
 assert.equal(adapter.landTaskFromBackend(raw).geometry,undefined)
 const taskImagery=adapter.landTaskFromBackend({...raw,mapServices:[{id:'old-image'},{id:'new-image'}]})
 assert.equal(taskImagery.beforeImageId,'old-image');assert.equal(taskImagery.afterImageId,'new-image','Legacy tasks recover their creation-time imagery even when geometry properties were dropped')
 const savedImagery=adapter.landTaskFromBackend({...raw,mapServices:[{id:'fallback-1'},{id:'fallback-2'}]},{geometry:{type:'FeatureCollection',features:[{type:'Feature',geometry:polygon,properties:{landSupervision:{beforeImageId:'chosen-before',afterImageId:'chosen-after'}}}]}})
 assert.equal(savedImagery.beforeImageId,'chosen-before');assert.equal(savedImagery.afterImageId,'chosen-after','Explicit comparison choices take precedence over the task service list')
 
+const taskDetails=new Map()
 const calls=[];let failStats=false,failGeometry=false,detailFailure=false,createTimeout=false
 const apiClient={post:async(path,body)=>{
   calls.push({path,body})
   if(path==='/v1/biz/topic/object/geojson')return collection
   if(path==='/v1/biz/topic/object/detail')return {id:'2',topicCode:warning,name:'来源专题对象',objectNo:'TO-2',objectType:'SUSPECT',auditStatus:1,area:null,remark:JSON.stringify({landRecognition:{description:'真实判读说明',beforeImageId:'1',afterImageId:'6',regionIds:['scope']}})}
   if(path==='/v1/biz/topic/task/page')return {records:[raw],total:1,pageNum:body.pageNum,pageSize:body.pageSize}
-  if(path==='/v1/biz/topic/stats'){if(failStats)throw Error('stats failed');return {sceneCode:warning,abnormalCount:1,metrics:[]}}
+  if(path==='/v1/biz/statistics/scene-stat'){if(failStats)throw Error('stats failed');return [{sceneCode:warning,abnormalCount:1,metrics:[],taskCount:6,taskStatusCounts:[{status:1,count:3}]}]}
   if(path==='/v1/biz/task/geometry/geojson'){if(failGeometry)throw Error('geometry failed');return collection}
   if(path==='/v1/biz/task/create'){if(createTimeout)throw Error('timeout');return raw}
   if(path==='/v1/biz/task/geometry/upsert'){if(failGeometry)throw Error('save geometry failed');return null}
-  if(path==='/v1/biz/task/detail'){if(detailFailure)throw Error('detail failed');return {task:raw}}
+  if(path==='/v1/biz/task/detail'){if(detailFailure)throw Error('detail failed');return {task:taskDetails.get(String(body.id))||raw}}
   throw Error('Unexpected endpoint '+path)
 }}
 class ApiBusinessError extends Error {}
@@ -61,8 +73,10 @@ const query={deptId:'2',sceneCode:warning,regionIds:['region'],keyword:'search',
 let page=await api.listLandTasks(query)
 const pageCall=calls.find(c=>c.path.endsWith('task/page'))
 assert.deepEqual(pageCall.body,{deptId:'2',sceneCode:warning,keyword:'search',taskStatus:1,pageNum:2,pageSize:10})
-assert.equal(calls.find(c=>c.path.endsWith('/stats')).body.keyword,undefined,'Search must not change global statistics')
+assert.equal(calls.find(c=>c.path.endsWith('/scene-stat')).body.keyword,undefined,'Search must not change global statistics')
 assert.equal(page.statisticsScope,'SCENE','Do not pretend the unscoped backend statistics are region-filtered')
+assert.equal(page.statistics.taskCount,6);assert.equal(page.statistics.taskStatus1,3)
+assert.equal(page.statistics.abnormalCount,undefined,'A generic abnormal count cannot masquerade as the missing suspect-object metric')
 assert(page.warnings.some(w=>w.includes('metrics')))
 assert.equal(page.records[0].geometry.type,'MultiPolygon')
 assert(!calls.some(c=>c.path.includes('/land-supervision')),'Every live request must use an actually published endpoint')
@@ -108,6 +122,11 @@ assert.equal(topicTask.topicObject.areaSqm,2000,'When object area is absent, ret
 assert.equal(topicTask.beforeImageId,'1');assert.equal(topicTask.afterImageId,'6')
 assert.deepEqual(topicTask.regionIds,['scope'],'Recover source metadata even when geometry responses discard custom properties')
 assert.equal(topicTask.description,'真实判读说明','Internal source markers are not displayed as business descriptions')
+raw.linkedTaskId='9223372036854775804'
+assert.equal((await api.getLandTask('2',raw.id)).linkedTaskId,raw.linkedTaskId,'Detail reload exposes the backend-created rectification task')
+const linkedPage=await api.listLandTasks(query)
+assert.equal(linkedPage.records[0].stage,'TRANSFERRED');assert.equal(linkedPage.records[0].linkedTaskId,raw.linkedTaskId,'The topic list uses the same authoritative transfer state')
+delete raw.linkedTaskId
 raw.mapServices=[{id:'selected-before'},{id:'selected-after'}]
 const changedImages=await api.getLandTask('2',raw.id)
 assert.equal(changedImages.beforeImageId,'selected-before');assert.equal(changedImages.afterImageId,'selected-after','Task creation imagery must take precedence over different older source metadata')

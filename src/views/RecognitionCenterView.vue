@@ -16,7 +16,7 @@ import EngineeringFacilitiesOverview from '@/views/EngineeringFacilitiesOverview
 import EngineeringFacilitiesDashboard from '@/views/EngineeringFacilitiesDashboard.vue'
 import EngineeringFacilityLedger from '@/views/EngineeringFacilityLedger.vue'
 import { isAgricultureTopicDepartment, isNaturalResourcesTopicDepartment, isLandSupervisionTopic, resolveLandSceneCode } from '@/utils/topic-access'
-import { LAND_WARNING_SCENE, type LandSceneCode } from '@/types/land-supervision'
+import { type LandSceneCode } from '@/types/land-supervision'
 import { getGovernanceTaskPage, toPatrolTask, type GovernanceTask } from '@/api/governance-task'
 import type { PortalTask, WorkspaceNodeConfig } from '@/types'
 import { useUserStore } from '@/stores/user'
@@ -166,8 +166,8 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
                   <button :class="{selected:facilityPage==='ledger'}" :aria-current="facilityPage==='ledger'?'page':undefined" @click="selectTopic(topic.id,'ledger')">设施台账</button>
                 </div>
                 <div v-if="(isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id))&&selectedTopic.id===topic.id" class="topic-scene-menu" aria-label="专题页面">
-                  <button :class="{selected:route.query.view!=='recognition'}" @click="selectLandPage(topic.id)">{{ topic.id===LAND_WARNING_SCENE?'监管对象':'专题地图' }}</button>
-                  <button :class="{selected:route.query.view==='recognition'}" @click="selectLandPage(topic.id,true)">违法用地识别</button>
+                  <button :class="{selected:route.query.view!=='recognition'}" @click="selectLandPage(topic.id)">专题总览</button>
+                  <button :class="{selected:route.query.view==='recognition'}" @click="selectLandPage(topic.id,true)">分析管理</button>
                 </div>
               </template>
             </div>

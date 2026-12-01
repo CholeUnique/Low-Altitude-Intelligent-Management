@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 import WorkbenchHeader from '@/workspace-components/shared/WorkbenchHeader.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -251,7 +252,7 @@ onBeforeUnmount(() => { loadVersion++; clearPreviews(); if (toastTimer) clearTim
               <FacilityReportImageGallery v-if="detail.reportImages.length" :images="detail.reportImages" :dept-id="detail.task.deptId" />
               <section v-if="selectedKey === 'task-acceptance'" class="facility-evidence"><h2>任务关联影像</h2><div class="facility-images"><a v-for="image in images" :key="image.id" :href="image.originalUrl || image.imageUrl || image.thumbnailUrl" target="_blank" rel="noopener noreferrer"><img v-if="image.thumbnailUrl || image.imageUrl" :src="image.thumbnailUrl || image.imageUrl" :alt="image.fileName" /><span>{{ image.fileName }}</span></a><p v-if="!images.length" class="facility-empty">任务暂无关联影像；不使用演示照片充当报修证据。</p></div></section>
               <div v-if="canEdit" class="facility-submit-area">
-                <template v-if="handoff.required"><WorkflowAssigneePicker :key="`${node?.id}:${recipientLabel}`" v-model="recipient" :dept-id="detail.task.deptId || node?.deptId" :node-id="node?.id" :label="recipientLabel" /><label class="facility-deadline">办理期限（可选）<input v-model="deadline" type="datetime-local" /></label></template><p v-else-if="handoff.label" class="facility-note">{{ handoff.label }}</p>
+                <template v-if="handoff.required"><WorkflowAssigneePicker :key="`${node?.id}:${recipientLabel}`" v-model="recipient" :dept-id="detail.task.deptId || node?.deptId" :node-id="node?.id" :label="recipientLabel" /><label class="facility-deadline">办理期限（可选）<SpotDateTimePicker v-model="deadline"  /></label></template><p v-else-if="handoff.label" class="facility-note">{{ handoff.label }}</p>
                 <p v-if="submitError" class="facility-alert" role="alert">{{ submitError }}</p><button type="button" class="facility-submit" :disabled="busy" @click="submit">{{ busy?'正在提交…':`提交${selectedStep?.name}` }}</button>
               </div>
               <section v-if="node && !canEdit" class="facility-record"><h2>已记录的节点内容</h2><dl><template v-for="field in visibleFields" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ fieldText(field,resultData[field.key]) }}</dd></template></dl></section>

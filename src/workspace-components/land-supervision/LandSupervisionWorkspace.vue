@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { workspaceReturnPath } from '@/utils/workspace-navigation'
@@ -45,7 +46,7 @@ const currentKey=computed(()=>task.value?.stage==='UNSUPPORTED'?task.value.backe
 const canOperate=computed(()=>Boolean(task.value?.currentNode?.canOperate)&&selectedKey.value===task.value?.stage&&!closed.value)
 const center=computed(()=>task.value?.geometry?landGeometryCenter(task.value.geometry):[0,0] as [number,number])
 const history=computed(()=>task.value?.history.filter(h=>h.nodeKey===selectedKey.value||(selectedKey.value==='CLOSED'&&['CONFIRM_CLOSE','CONFIRM_TRANSFER','APPROVE_CLOSE'].includes(h.action)))||[])
-const allEvidence=computed(()=>task.value?.history.flatMap(entry=>entry.evidence)||[])
+const allEvidence=computed(()=>[...(task.value?.sourceHistory||[]),...(task.value?.history||[])].flatMap(entry=>entry.evidence))
 const geometry=computed<TaskGeometryFeatureCollection>(()=>({type:'FeatureCollection',features:task.value?.geometry?[{type:'Feature',geometry:task.value.geometry,properties:{}}]:[]}))
 const selectedNode=computed(()=>task.value?.workflowNodes?.find(item=>item.key===selectedKey.value)?.instance)
 const selectedName=computed(()=>nodes.value.find(item=>item.key===selectedKey.value)?.name||'任务信息')
@@ -136,6 +137,7 @@ onBeforeUnmount(()=>{version++})
             <div class="land-workspace-buttons"><button v-if="task.sourceTaskId" @click="linked(task.sourceTaskId,LAND_WARNING_SCENE)">查看来源预警任务</button><button v-if="task.linkedTaskId" @click="linked(task.linkedTaskId,LAND_RECTIFICATION_SCENE)">查看关联整改任务 →</button></div>
           </section>
           <section class="land-workspace-card land-record-panel">
+            <details v-if="task.sourceHistory?.length" class="land-source-history"><summary>来源预警办理记录 · {{ task.sourceHistory.length }} 条</summary><article v-for="record in task.sourceHistory" :key="record.id"><b>{{ record.actorName }} · {{ formatLandTime(record.time) }}</b><p>{{ record.description||'已完成办理' }}</p><ul><li v-for="file in record.evidence" :key="file.id">{{ file.name }}</li></ul></article></details>
             <TaskHistory v-if="!store.demo" :logs="logs" :flow="task.workflow" :loading="historyLoading" :error="historyError" />
             <template v-else><header><h2>任务处理记录</h2><small>{{ task.history.length }} 条</small></header><div class="land-record-scroll"><article v-for="entry in [...task.history].reverse()" :key="entry.id" class="land-history-entry"><header><b>{{ entry.action==='CREATE'?'创建任务':nodes.find(n=>n.key===entry.nodeKey)?.name||'办理记录' }}</b><small>{{ formatLandTime(entry.time) }}</small></header><small>{{ entry.actorName }}</small><p>{{ entry.description }}</p></article></div></template>
           </section>
@@ -157,7 +159,7 @@ onBeforeUnmount(()=>{version++})
         <LandWorkflowNodePanel v-if="!store.demo&&!['ACCEPTANCE','CLOSED'].includes(selectedKey)" :key="`${task.id}:${selectedKey}`" :task="task" :node-key="selectedKey" @busy="busy=$event" @submitted="afterSubmitted" />
         <section v-for="entry in store.demo?history:[]" :key="entry.id" class="land-history-entry"><header><b>{{ entry.action==='CREATE'?'创建任务':entry.action==='RECORD'?'节点办理记录':landActionLabels[entry.action] }}</b><small>{{ entry.actorName }} · {{ formatLandTime(entry.time) }}</small></header><p>{{ entry.description }}</p><p v-if="entry.conclusion">现场核查：{{ entry.conclusion==='YES'?'是问题':'不是问题' }}</p><div class="land-evidence-grid"><button v-for="item in entry.evidence" :key="item.id" @click="photo=item"><img v-if="item.url" :src="item.url" :alt="item.name" /><span v-else>未提供图片预览地址 · {{ item.name }}</span></button></div></section>
         <section v-if="store.demo&&handoff" class="land-handoff"><h3>{{ handoff.action.startsWith('RETURN')?'退回原因':'上一步提交材料' }}</h3><small>{{ handoff.actorName }} · {{ formatLandTime(handoff.time) }}</small><p>{{ handoff.description }}</p><div class="land-evidence-grid"><button v-for="item in handoff.evidence" :key="item.id" @click="photo=item"><img v-if="item.url" :src="item.url" :alt="item.name" /><span v-else>未提供图片预览地址 · {{ item.name }}</span></button></div></section><form v-if="store.demo&&canOperate" class="land-workspace-form" @submit.prevent>
-          <template v-if="task.stage==='DISPATCH'"><p>确认任务信息后选择{{ warning?'现场核查人':'具体整改人' }}。后续审核将自动流转至本场景配置的负责人。</p><label v-if="store.demo">模拟办理人 <em>*</em><select v-model="demoRecipient" required><option value="">请选择演示办理人</option><option value="演示核查人">演示核查人</option><option value="演示整改人">演示整改人</option></select></label><WorkflowAssigneePicker v-else v-model="recipient" :dept-id="user.activeDeptId" :node-id="task.currentNode?.id" :label="warning?'现场核查人':'具体整改人'" /><label v-if="!warning">整改期限 <em>*</em><input v-model="deadline" type="datetime-local" required /></label></template>
+          <template v-if="task.stage==='DISPATCH'"><p>确认任务信息后选择{{ warning?'现场核查人':'具体整改人' }}。后续审核将自动流转至本场景配置的负责人。</p><label v-if="store.demo">模拟办理人 <em>*</em><select v-model="demoRecipient" required><option value="">请选择演示办理人</option><option value="演示核查人">演示核查人</option><option value="演示整改人">演示整改人</option></select></label><WorkflowAssigneePicker v-else v-model="recipient" :dept-id="user.activeDeptId" :node-id="task.currentNode?.id" :label="warning?'现场核查人':'具体整改人'" /><label v-if="!warning">整改期限 <em>*</em><SpotDateTimePicker v-model="deadline"  required /></label></template>
           <label v-if="task.stage==='INSPECTION'">是否存在问题 <em>*</em><select v-model="conclusion" required><option value="">请选择核查结论</option><option value="YES">是问题</option><option value="NO">不是问题</option></select></label>
           <p v-if="task.stage==='CONFIRM'">现场核查结论：<strong>{{ task.conclusion==='YES'?'是问题，确认后自动转入整改':'不是问题，由负责人决定是否结案' }}</strong>。也可退回补充核查。</p>
           <p v-if="task.stage==='REVIEW'">请核对整改说明与历次凭证；不通过时填写原因并退回整改。</p>
@@ -176,3 +178,4 @@ onBeforeUnmount(()=>{version++})
   </div>
 </template>
 <style scoped src="./land-workspace.css"></style>
+<style scoped>.land-source-history{flex:none;max-height:210px;overflow:auto;font-size:12px;border-bottom:1px solid #dce7ef;padding-bottom:8px}.land-source-history summary{color:#1682a8;cursor:pointer;font-weight:600}.land-source-history article{padding:8px 0;border-bottom:1px solid #e3edf3}.land-source-history p{margin:5px 0}.land-source-history ul{margin:4px 0;padding-left:16px}</style>

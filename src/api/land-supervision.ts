@@ -53,7 +53,7 @@ export async function listLandTasks(query: { deptId: string; sceneCode: LandScen
   if (query.stage && !/^[0-5]$/.test(query.stage)) throw new Error('专题任务接口当前只支持任务状态筛选，不支持按工作流阶段筛选。')
   const [pageResult, statsResult] = await Promise.allSettled([
     apiClient.post<never, {records:LandTaskDto[];total:number;pageNum:number;pageSize:number}>(`${topic}/task/page`, { deptId, sceneCode, keyword:keyword || undefined, taskStatus:query.stage ? Number(query.stage) : undefined, pageNum, pageSize }),
-    apiClient.post<never, LandTopicStatisticsDto>(`${topic}/stats`, { deptId, topicCode:sceneCode }),
+    apiClient.post<never, Array<LandTopicStatisticsDto & {taskCount?:number;taskStatusCounts?:Array<{status:number;count:number}>}>>('/v1/biz/statistics/scene-stat', { deptId, sceneCode }),
   ])
   if (pageResult.status === 'rejected') throw pageResult.reason
   const page = pageResult.value
@@ -76,9 +76,13 @@ export async function listLandTasks(query: { deptId: string; sceneCode: LandScen
       })
     }
   }))
+  const sceneStats=statsResult.status==='fulfilled'?statsResult.value.find(item=>item.sceneCode===sceneCode):undefined
   if (statsResult.status === 'rejected') warnings.push(`场景统计：${message(statsResult.reason)}`)
-  else if (!statsResult.value.metrics?.length) warnings.push('后端尚未返回场景特色指标值（metrics 为空）；缺失数值显示“—”。')
-  return {records,total:Number(page.total),pageNum:page.pageNum,pageSize:page.pageSize,statistics:statsResult.status === 'fulfilled' ? landStatisticsFromTopic(sceneCode,statsResult.value) : {},statisticsScope:'SCENE',warnings}
+  else if (!sceneStats?.metrics?.length) warnings.push('后端尚未返回场景特色指标值（metrics 为空）；缺失数值显示“—”。')
+  // scene-stat 的普通异常数不等于专题疑似对象数；特色指标只认对应 metrics，不能借值凑数。
+  const statistics=sceneStats?landStatisticsFromTopic(sceneCode,{sceneCode:sceneStats.sceneCode,metrics:sceneStats.metrics}):{}
+  if(sceneStats){statistics.taskCount=sceneStats.taskCount;for(const item of sceneStats.taskStatusCounts||[])statistics[`taskStatus${item.status}`]=item.count}
+  return {records,total:Number(page.total),pageNum:page.pageNum,pageSize:page.pageSize,statistics,statisticsScope:'SCENE',warnings}
 }
 export async function getLandTask(deptId: string, taskId: string, userId?: string): Promise<LandTask> {
   const [detail, geometry, flow] = await Promise.allSettled([
@@ -95,11 +99,20 @@ export async function getLandTask(deptId: string, taskId: string, userId?: strin
     workflowError:flow.status === 'rejected' ? message(flow.reason) : undefined,
   })
   // The task geometry endpoint currently drops custom feature properties. Resolve the actual topic source separately.
-  const sourceId=detail.value.task.topicObjectId||detail.value.task.description?.match(/^\[专题对象:(\d+)\]/)?.[1]
+  let sourceTask:LandTaskDto|undefined
+  if(task.sourceTaskId&&task.sceneCode==='STOCK_ILLEGAL_LAND_RECTIFY'){
+    try{
+      const result=await apiClient.post<never,{task:LandTaskDto}>('/v1/biz/task/detail',{deptId,id:task.sourceTaskId})
+      if(String(result.task.id)!==task.sourceTaskId||result.task.sceneCode!=='ILLEGAL_LAND_EARLY_WARN')throw new Error('整改任务的来源预警信息不一致。')
+      sourceTask=result.task
+      task.sourceHistory=landTaskFromBackend(sourceTask,{flow:await getTaskWorkflow(task.sourceTaskId)}).history
+    }catch(reason){task.topicObjectIssue=`来源预警信息读取失败：${message(reason)}`}
+  }
+  const sourceId=detail.value.task.topicObjectId||sourceTask?.topicObjectId||(sourceTask?.description||detail.value.task.description)?.match(/\[专题对象:(\d+)\]/)?.[1]
   if(sourceId){
     try{
       const source=await apiClient.post<never,{id:string|number;topicCode:string;name:string;objectNo:string;objectType:string;remark?:string;createTime?:string;auditStatus:number;area?:number}>(`${topic}/object/detail`,{deptId,id:sourceId})
-      if(source.topicCode!==task.sceneCode)throw new Error('任务来源专题对象所属场景不一致。')
+      if(source.topicCode!==(sourceTask?.sceneCode||task.sceneCode))throw new Error('任务来源专题对象所属场景不一致。')
       let meta:Record<string,unknown>={}
       try{meta=JSON.parse(source.remark||'{}').landRecognition||{}}catch{/* Legacy remarks are plain text. */}
       task.topicObject={id:String(source.id),name:source.name,objectNo:source.objectNo,objectType:source.objectType,description:typeof meta.description==='string'?meta.description:source.remark||'',abnormalType:String(meta.abnormalTypeName||meta.abnormalType||source.objectType),foundTime:String(meta.foundTime||source.createTime||''),auditStatus:source.auditStatus,areaSqm:source.area??detail.value.task.rangeArea}
@@ -111,7 +124,7 @@ export async function getLandTask(deptId: string, taskId: string, userId?: strin
         task.afterImageId=meta.afterImageId?String(meta.afterImageId):task.afterImageId
       }
       if(Array.isArray(meta.regionIds))task.regionIds=meta.regionIds.map(String)
-      task.description=task.description.replace(/^\[专题对象:\d+\]\s*/,'')
+      task.description=task.description.replace(/\[专题对象:\d+\]\s*/,'')
     }catch(error){task.topicObjectIssue=message(error)}
   }
   return task

@@ -8,6 +8,7 @@ export interface LandTaskDto {
   description?: string; priority?: number; rangeArea?: number; geometryAvailable?: boolean
   createTime?: string; updateTime?: string; createBy?: string; assigneeName?: string
   rectifyDeadline?: string; mapServices?: Array<{id: string | number}>
+  sourceTaskId?: string | number | null; linkedTaskId?: string | number | null
 }
 export interface LandTopicStatisticsDto {
   sceneCode?: string; abnormalCount?: number | null
@@ -80,7 +81,11 @@ export function landTaskFromBackend(raw: LandTaskDto, options: {geometry?:unknow
   const current = flow?.currentNode
   const supported = isLandFlow(raw.sceneCode, flow)
   const known = landFlowDefinition(raw.sceneCode).nodes.map(node => node.key)
-  const stage: LandStage = raw.taskStatus === 5 ? 'CLOSED' : raw.taskStatus === 4 ? 'CANCELLED' : raw.taskStatus === 3 ? 'FAILED'
+  const sourceTaskId = raw.sourceTaskId == null ? undefined : String(raw.sourceTaskId).trim() || undefined
+  const linkedTaskId = raw.linkedTaskId == null ? undefined : String(raw.linkedTaskId).trim() || undefined
+  // 后端成功创建关联整改任务后才回填 linkedTaskId；审核意见本身不能代表转整改成功。
+  const transferred = raw.sceneCode === LAND_WARNING_SCENE && !!linkedTaskId
+  const stage: LandStage = transferred ? 'TRANSFERRED' : raw.taskStatus === 5 ? 'CLOSED' : raw.taskStatus === 4 ? 'CANCELLED' : raw.taskStatus === 3 ? 'FAILED'
     : current ? supported && known.includes(current.nodeKey) ? current.nodeKey as LandStage : 'UNSUPPORTED'
       : flow && flow.status === 'FINISHED' ? 'CLOSED' : 'NOT_STARTED'
   const timeline = [...(flow?.timeline || [])]
@@ -99,19 +104,20 @@ export function landTaskFromBackend(raw: LandTaskDto, options: {geometry?:unknow
   const first = object(features.find(feature => landPolygons(feature)))
   const saved = object(object(first.properties).landSupervision)
   const taskImages=raw.mapServices||[]
-  const workflowIssue = options.workflowError || (['CLOSED','CANCELLED','FAILED'].includes(stage) ? undefined : !flow ? '后端尚未启动场景工作流，请配置场景负责人及专用流程。'
+  const workflowIssue = options.workflowError || (['TRANSFERRED','CLOSED','CANCELLED','FAILED'].includes(stage) ? undefined : !flow ? '后端尚未启动场景工作流，请配置场景负责人及专用流程。'
     : flow.flowKey === 'DEFAULT_FLOW' ? '后端返回通用默认流程，尚未配置该场景的核查确认／整改审核流程。'
       : !supported ? '后端流程或节点与当前场景的流程配置不一致，当前只读。' : undefined)
   return {
     id:String(raw.id),taskNo:raw.taskNo,name:raw.name,sceneCode:raw.sceneCode,geometry:landPolygons(range),
+    sourceTaskId,linkedTaskId,
     regionIds:Array.isArray(saved.regionIds) ? saved.regionIds.map(String) : [],
     description:raw.description || '',priority:raw.priority ?? 1,stage,version:Date.parse(raw.updateTime || raw.createTime || '') || 0,
     areaSqm:raw.rangeArea ?? NaN,createTime:raw.createTime || '',currentHandlerName:current?.assigneeName || '',deadline:raw.rectifyDeadline || current?.deadline,
     beforeImageId:saved.beforeImageId == null ? taskImages[0]?.id == null ? undefined : String(taskImages[0].id) : String(saved.beforeImageId),
     afterImageId:saved.afterImageId == null ? taskImages[taskImages.length-1]?.id == null ? undefined : String(taskImages[taskImages.length-1]!.id) : String(saved.afterImageId),
     resultTypeCode:raw.sceneCode === LAND_WARNING_SCENE ? 'SUSPECT_PATCH' : 'RECTIFY_PROGRESS',
-    currentNode:current ? {id:current.id,key:current.nodeKey,assigneeName:current.assigneeName || '',canOperate:!!options.userId && supported && flow?.status === 'RUNNING' && current.status === 'PROCESSING' && current.assigneeId === options.userId && ![3,4,5].includes(raw.taskStatus)} : undefined,
-    history,workflow:flow,taskStatus:raw.taskStatus,statusLabel:current?.status==='PROCESSING'&&![3,4,5].includes(raw.taskStatus)?`${current.nodeName}处理中`:raw.taskStatusDesc,workflowIssue,geometryIssue:options.geometryError,backendNodeKey:current?.nodeKey,
+    currentNode:current ? {id:current.id,key:current.nodeKey,assigneeName:current.assigneeName || '',canOperate:!transferred && !!options.userId && supported && flow?.status === 'RUNNING' && current.status === 'PROCESSING' && current.assigneeId === options.userId && ![3,4,5].includes(raw.taskStatus)} : undefined,
+    history,workflow:flow,taskStatus:raw.taskStatus,statusLabel:transferred?'已转整改':current?.status==='PROCESSING'&&![3,4,5].includes(raw.taskStatus)?`${current.nodeName}处理中`:raw.taskStatusDesc,workflowIssue,geometryIssue:options.geometryError,backendNodeKey:current?.nodeKey,
     workflowNodes:supported ? landFlowDefinition(raw.sceneCode).nodes.map(node => ({...node,instance:[...timeline].reverse().find(item=>item.nodeKey===node.key)})) : [...new Map(timeline.map(node => [node.nodeKey,{key:node.nodeKey,name:node.nodeName,instance:node}])).values()],
   }
 }

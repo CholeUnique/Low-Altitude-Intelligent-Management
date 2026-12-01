@@ -71,6 +71,11 @@ let imageReady = false
 const synchronizationSource = Symbol('spot-map')
 const drawingCursor = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M18.8 2.7l6.5 6.5-12.8 12.8-7.4 1.7 1.7-7.4z' fill='%23ffffff' stroke='%23073550' stroke-width='1.7' stroke-linejoin='round'/%3E%3Cpath d='M6.8 16.3l6.5 6.5-8.2 1.9z' fill='%2319a5c7' stroke='%23073550' stroke-width='1.7' stroke-linejoin='round'/%3E%3Cpath d='M17.1 4.4l6.5 6.5' stroke='%2319a5c7' stroke-width='2'/%3E%3C/svg%3E") 4 24, crosshair`
 
+function addGeographicBasemap(target:L.Map) {
+  const token=import.meta.env.VITE_TIANDITU_TOKEN
+  if(!token)return
+  for(const layer of ['img','cia'])L.tileLayer(`https://t{s}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILECOL={x}&TILEROW={y}&TILEMATRIX={z}&tk=${token}`,{subdomains:['0','1','2','3'],maxNativeZoom:18,maxZoom:24}).addTo(target)
+}
 function isSynchronizedImagery() {
   return !props.thumbnail && (props.period.kind === 'map-service' || Boolean(props.period.bounds) || (props.period.kind === 'image' && props.synchronizeImages))
 }
@@ -208,6 +213,7 @@ function createGeographicImageViewer(imageUrl: string) {
   const bounds = L.latLngBounds([south, west], [north, east])
   map = L.map(container.value, { maxZoom: 24, zoomControl: false, attributionControl: false }).fitBounds(bounds, { animate: false })
   map.createPane('spot-drawing').style.zIndex = '620'
+  addGeographicBasemap(map)
   L.imageOverlay(imageUrl, bounds).on('error', () => { imageError.value = true }).addTo(map)
   imageReady = true
   if (props.spot?.boundaryGeoJson) spotBoundaryLayer = L.geoJSON(props.spot.boundaryGeoJson as GeoJSON.FeatureCollection, { style: { color: '#ff4656', weight: 3, fillOpacity: .1, dashArray: '5 4' } }).addTo(map)
@@ -253,6 +259,7 @@ async function createMapServiceViewer(service: MapServiceItem) {
     boxZoom: !props.thumbnail,
     keyboard: !props.thumbnail,
   }).setView([32.4555, 119.9255], 11)
+  addGeographicBasemap(map)
   const imageryPane = map.createPane(MAP_SERVICE_IMAGERY_PANE)
   imageryPane.style.zIndex = '225'
   imageryPane.style.pointerEvents = 'none'

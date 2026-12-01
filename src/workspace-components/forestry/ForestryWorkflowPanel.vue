@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 import { computed, ref, watch } from 'vue'
 import { useBackendTaskData } from '@/workspace-components/shared/use-backend-task'
 import WorkflowAssigneePicker from '@/workspace-components/shared/WorkflowAssigneePicker.vue'
@@ -141,7 +142,7 @@ async function submit() {
     <p v-if="!canEdit && !loading" class="note">{{ selectedNode?.status === 'COMPLETED' ? '该节点已办理完成，可点击顶部当前节点继续办理。' : '当前节点只读，只有当前办理人可以提交。' }}</p>
     <div class="columns"><section class="card"><h3>关联图斑</h3><p v-if="!abnormals.length">暂无关联图斑</p><article v-for="spot in abnormals" :key="spot.id"><b>{{ spot.title }}</b><small>{{ spot.spotNo || spot.id }}</small><template v-if="isField"><label><span><WorkbenchRequiredMark />核查结论</span><select v-model="spotResults.find(item => item.abnormalId === spot.id)!.conclusion" :disabled="!canEdit"><option value="">请选择</option><option value="CONFIRMED">有问题或故障</option><option value="NO_PROBLEM">无问题</option></select></label><label><span><WorkbenchRequiredMark />图斑说明</span><textarea v-model="spotResults.find(item => item.abnormalId === spot.id)!.remark" :disabled="!canEdit" /></label></template></article><TaskHistory :task="task" :logs="logs" :flow="flow" :spots="abnormals" :loading="loading" /></section>
       <section class="card"><h3>节点办理</h3><form @submit.prevent="submit"><fieldset :disabled="!canEdit">
-        <div v-if="isField" class="handoff-row"><label><span><WorkbenchRequiredMark />核查日期</span><input v-model="checkTime" type="date" required /></label><label><span><WorkbenchRequiredMark />核查人</span><input v-model="checker" required /></label></div>
+        <div v-if="isField" class="handoff-row"><label><span><WorkbenchRequiredMark />核查日期</span><SpotDateTimePicker v-model="checkTime" date-only required /></label><label><span><WorkbenchRequiredMark />核查人</span><input v-model="checker" required /></label></div>
         <label v-if="isField || isRectify"><span><WorkbenchRequiredMark />{{ isField ? '现场核查说明' : '整改说明' }}</span><textarea v-model="description" required /></label>
         <label v-if="isDispatch || isReview || isFinish">{{ isFinish ? '归档说明' : '办理意见' }}<textarea v-model="opinion" /></label>
         <label v-if="isReview"><span><WorkbenchRequiredMark />审核结论</span><select v-model="result" required><option value="">请选择</option><option value="NO_PROBLEM">确认无问题</option><option value="PROBLEM">仍有问题</option></select></label>

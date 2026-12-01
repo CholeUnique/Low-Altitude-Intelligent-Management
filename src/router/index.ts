@@ -47,6 +47,8 @@ const router = createRouter({
 })
 
 function requiredPermission(to: RouteLocationNormalized): AppPermissionKey | undefined {
+  // 已能查看专题任务的登录用户可进入详情；数据访问仍由后端按部门校验。
+  if (to.name === 'task-detail') return undefined
   if (to.name === 'dashboard' || to.name === 'dashboard-scene') return 'unit-overview'
   if (to.name === 'uav-tasks') return uavTabPermission[String(to.params.tab || '')]
   if (to.name === 'recognition') return recognitionTabPermission[String(to.params.tab || '')]

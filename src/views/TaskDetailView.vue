@@ -6,7 +6,7 @@ import TaskHistory from '@/components/task-center/TaskHistory.vue'
 import TaskLinkedMedia from '@/components/task-center/TaskLinkedMedia.vue'
 import FacilityReportImageGallery from '@/components/FacilityReportImageGallery.vue'
 import { projectTaskListWorkflow } from '@/utils/task-list-workflow'
-import { myTaskWorkState, workflowNodeDisplayName } from '@/utils/task-workflow-state'
+import { myTaskWorkState } from '@/utils/task-workflow-state'
 import { getTaskWorkflow, type TaskWorkflow } from '@/api/task-workflow'
 import { taskImageryService } from '@/utils/task-imagery'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -14,6 +14,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import CockpitPageLayout from '@/layouts/CockpitPageLayout.vue'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
+import WorkspaceToolBall from '@/workspace-components/shared/WorkspaceToolBall.vue'
+import { getLandTask } from '@/api/land-supervision'
+import { getBizSceneAssignees } from '@/api/scene'
 import { getGovernanceTaskDetail, getGovernanceTaskOperateLogs, getGovernanceTaskGeometry, getTaskAbnormalPage, taskPriorityLabel } from '@/api/governance-task'
 import type { GovernanceTaskDetail, GovernanceTaskOperateLog, TaskAbnormal, TaskGeometryFeatureCollection } from '@/api/governance-task'
 
@@ -24,31 +27,24 @@ const detail = ref<GovernanceTaskDetail>()
 const geometry = ref<TaskGeometryFeatureCollection>({ type: 'FeatureCollection', features: [] })
 const loading = ref(false)
 const error = ref('')
-const abnormalRecords = ref<TaskAbnormal[]>([])
 // 表格只保留当前页；地图单独保存当前任务的全部异常点，翻页不改变地图内容。
 const mapAbnormalRecords = ref<TaskAbnormal[]>([])
-const abnormalTotal = ref(0)
-const abnormalPage = ref(1)
-const abnormalLoading = ref(false)
-const abnormalError = ref('')
-const abnormalType = ref('')
-const abnormalHandleStatus = ref<number | ''>('')
-const abnormalKeyword = ref('')
 const activeAbnormalId = ref('')
 const taskMapView = ref<{ center: [number, number]; zoom: number }>()
 // 只有任务范围和全部异常图斑均完成加载后才递增，作为地图联合缩放的明确触发信号。
 const taskMapFitRequest = ref(0)
-const previewAbnormal = ref<TaskAbnormal>()
 let mapAbnormalRequestVersion = 0
 let taskRequestVersion = 0
-let abnormalRequestVersion = 0
 const task = computed(() => detail.value?.task)
+const sceneOwner=ref(''),contextIssue=ref(''),savedBeforeId=ref(''),savedAfterId=ref('')
+const landContext=ref<Awaited<ReturnType<typeof getLandTask>>>()
+const beforeService=computed(()=>savedBeforeId.value?task.value?.comparisonImages?.find(image=>String(image.mapService?.id)===savedBeforeId.value)?.mapService:taskImageryService(task.value?.comparisonImages,'history'))
+const afterService=computed(()=>savedAfterId.value?task.value?.comparisonImages?.find(image=>String(image.mapService?.id)===savedAfterId.value)?.mapService:taskImageryService(task.value?.comparisonImages))
 function openWorkspace() {
   if (canOpenWorkspace.value && task.value) router.push({ name:'workspace', params:{sceneId:task.value.sceneCode,taskId:task.value.id} })
 }
 const facilityTask = computed(()=>isFacilityTask(task.value))
 const { facility, facts: facilityFacts, contextErrors, displayGeometry: facilityGeometry, reference: facilityReference } = useFacilityContext(detail, geometry)
-const abnormalPageCount = computed(() => Math.max(1, Math.ceil(abnormalTotal.value / 10)))
 const logs = ref<GovernanceTaskOperateLog[]>([])
 const logsLoading = ref(false)
 const logsError = ref('')
@@ -56,50 +52,40 @@ let logsRequestVersion = 0
 const flow = ref<TaskWorkflow>()
 // 查看任务不等于参与办理；只认本人已办/正在办理的真实节点，不按部门、角色或任务负责人推断。
 const canOpenWorkspace = computed(() => !!task.value?.id && !!task.value.sceneCode && user.hasPermission('task-list') && !!myTaskWorkState(flow.value, String(user.currentUser?.id || '')))
-const displayedTask = computed(() => task.value ? projectTaskListWorkflow(task.value, flow.value) : undefined)
-const basicFields = computed<Array<[string, unknown]>>(() => [
-  ['任务编号', task.value?.taskNo], ['所属部门', task.value?.deptName], ['业务场景', task.value?.sceneName],
-  ['当前状态', displayedTask.value?.taskStatusDesc], ['任务说明', task.value?.description],
-  ['当前节点', flow.value?.currentNode ? workflowNodeDisplayName(flow.value.currentNode, task.value?.sceneCode || '') : undefined],
-  ['当前办理人', flow.value?.currentNode?.assigneeName], ['办理部门', flow.value?.currentNode?.deptName],
-  ['办理期限', formatTime(flow.value?.currentNode?.deadline)],
-  ['执行方式', task.value?.executeMode === 'AUTO' ? '自动执行' : '手动执行'],
-  ['负责人', task.value?.assigneeName || (task.value?.assigneeId ? `用户 #${task.value.assigneeId}` : undefined)],
-  ['联系人', task.value?.contactName], ['联系电话', task.value?.contactPhone],
-  ['范围名称', task.value?.rangeName], ['范围面积', task.value?.rangeArea == null ? undefined : `${task.value.rangeArea} ${task.value.rangeAreaUnit || '㎡'}`],
-  ['成果要求', task.value?.resultRequirements?.join('、')],
-  ['关联类型', ({ NONE: '无关联', PLAN: '飞行计划', TASK: '飞行任务' } as Record<string, string>)[task.value?.refType || ''] || task.value?.refType],
-  ['关联信息', detail.value?.refSummary], ['关联对象', task.value?.refId],
-  ['计划开始', formatTime(task.value?.planStartTime)], ['计划结束', formatTime(task.value?.planEndTime)],
-  ['实际开始', formatTime(task.value?.actualStartTime)], ['实际结束', formatTime(task.value?.actualEndTime)],
-  ['创建时间', formatTime(task.value?.createTime)], ['更新时间', formatTime(task.value?.updateTime)],
-  ['内部备注', detail.value?.process?.remark],
+const displayedTask = computed(() => {
+  if(!task.value)return undefined
+  const projected=projectTaskListWorkflow(task.value,flow.value)
+  return landContext.value?.stage==='TRANSFERRED'?{...projected,taskStatusDesc:'已转整改'}:projected
+})
+const keyFields=computed(()=>[
+  {label:'任务编号',value:task.value?.taskNo,kind:'number'},
+  {label:'所属部门',value:task.value?.deptName,kind:'department'},
+  {label:'业务场景',value:task.value?.sceneName,kind:'scene'},
+  {label:sceneOwner.value?'场景负责人':'任务负责人',value:sceneOwner.value||task.value?.assigneeName,kind:'owner'},
+  {label:'范围面积',value:task.value?.rangeArea==null?undefined:(task.value.rangeArea/(2000/3)).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 亩',kind:'area'},
+  {label:'办理期限',value:formatTime(flow.value?.currentNode?.deadline||task.value?.rectifyDeadline),kind:'deadline'},
+  {label:'创建时间',value:formatTime(task.value?.createTime),kind:'time'},
+  {label:'更新时间',value:formatTime(task.value?.updateTime),kind:'time'},
 ])
+const basicFields = computed<Array<[string,unknown]>>(()=>[
+  ['任务说明',task.value?.description?.replace(/\[专题对象:\d+\]\s*/,'')],
+  ['范围名称',task.value?.rangeName],['联系人',task.value?.contactName],['联系电话',task.value?.contactPhone],
+  ['成果要求',task.value?.resultRequirements?.join('、')],['内部备注',detail.value?.process?.remark],
+].filter(([,value])=>value!=null&&value!=='') as Array<[string,unknown]>)
 
 function formatTime(value?: string) {
   return value ? value.replace('T', ' ').replace(/\.\d{3}Z?$/, '') : '-'
-}
-
-function statusClass(status?: number) {
-  if (status === 5) return 'done'
-  if (status === 0 || status === 2) return 'pending'
-  if (status === 3 || status === 4) return 'failed'
-  return 'running'
-}
-
-function abnormalStatusLabel(status: number) {
-  return ['待核查', '核查中', '已处置', '已销号'][status] || '未知状态'
 }
 
 async function loadTask() {
   const taskId = String(route.params.taskId || '')
   if (!taskId) return
   const version = ++taskRequestVersion
-  abnormalRequestVersion += 1
   detail.value = undefined
   geometry.value = { type: 'FeatureCollection', features: [] }
-  abnormalRecords.value = []; abnormalTotal.value = 0; abnormalPage.value = 1; activeAbnormalId.value = ''
+  activeAbnormalId.value = ''
   flow.value = undefined
+  sceneOwner.value='';contextIssue.value='';savedBeforeId.value='';savedAfterId.value='';landContext.value=undefined
   const logVersion = ++logsRequestVersion
   logs.value = []
   logsError.value = ''
@@ -126,7 +112,9 @@ async function loadTask() {
     if (!nextDetail) error.value = '未找到该任务或当前账号无查看权限。'
     else {
       if (logVersion === logsRequestVersion) void loadOperateLogs(taskId, nextDetail.task.deptId, logVersion)
-      if(!isFacilityTask(nextDetail.task)){void loadAbnormals(taskId);void loadAllMapAbnormals(taskId)}
+      if(!isFacilityTask(nextDetail.task))void loadAllMapAbnormals(taskId)
+      void getBizSceneAssignees(nextDetail.task.deptId,nextDetail.task.sceneCode).then(items=>{if(version===taskRequestVersion)sceneOwner.value=items.find(item=>item.sceneCode===nextDetail.task.sceneCode)?.assigneeName||''}).catch(()=>{})
+      if(['ILLEGAL_LAND_EARLY_WARN','STOCK_ILLEGAL_LAND_RECTIFY'].includes(nextDetail.task.sceneCode))void getLandTask(nextDetail.task.deptId||'',taskId).then(context=>{if(version===taskRequestVersion){landContext.value=context;savedBeforeId.value=context.beforeImageId||'';savedAfterId.value=context.afterImageId||'';contextIssue.value=context.topicObjectIssue||''}}).catch(reason=>{if(version===taskRequestVersion)contextIssue.value=reason instanceof Error?reason.message:'任务影像来源读取失败'})
     }
   } catch (reason) {
     if (version !== taskRequestVersion) return
@@ -185,46 +173,9 @@ async function loadAllMapAbnormals(taskId: string) {
   }
 }
 
-async function loadAbnormals(taskId = String(route.params.taskId || '')) {
-  if (!taskId) return
-  const version = ++abnormalRequestVersion
-  abnormalLoading.value = true
-  abnormalError.value = ''
-  try {
-    const page = await getTaskAbnormalPage({
-      bizTaskId: taskId,
-      pageNum: abnormalPage.value,
-      pageSize: 10,
-      abnormalType: abnormalType.value || undefined,
-      handleStatus: abnormalHandleStatus.value === '' ? undefined : abnormalHandleStatus.value,
-      keyword: abnormalKeyword.value || undefined,
-    })
-    if (version !== abnormalRequestVersion) return
-    abnormalRecords.value = page.records
-    abnormalTotal.value = page.total
-    if (!page.records.some((item) => item.id === activeAbnormalId.value)) activeAbnormalId.value = ''
-  } catch (reason) {
-    if (version !== abnormalRequestVersion) return
-    abnormalRecords.value = []
-    abnormalTotal.value = 0
-    abnormalError.value = reason instanceof Error ? reason.message : '异常图斑加载失败。'
-  } finally {
-    if (version === abnormalRequestVersion) abnormalLoading.value = false
-  }
-}
-
-function selectAbnormal(item: TaskAbnormal) {
-  activeAbnormalId.value = item.id
-}
-
 function syncTaskMapView(view: { center: [number, number]; zoom: number }) {
   taskMapView.value = view
 }
-
-watch([abnormalType, abnormalHandleStatus, abnormalKeyword], () => {
-  abnormalPage.value = 1
-  if (task.value) void loadAbnormals()
-})
 
 watch(() => route.params.taskId, () => {
   void loadTask()
@@ -240,8 +191,9 @@ onMounted(() => void loadTask())
       <aside class="detail-left">
         <section class="detail-panel basic-info">
           <div class="detail-title"><span class="detail-heading">任务基本信息</span><button class="detail-back" type="button" aria-label="返回任务列表" @click="router.push('/tasks/list')"><span aria-hidden="true">←</span> 返回列表</button></div>
-          <div class="basic-scroll" tabindex="0" aria-label="任务基本信息，可滚动查看"><h2>{{ task.name }}</h2><div class="basic-badges"><em>{{ taskPriorityLabel(task.priority) }}优先级</em><em :class="statusClass(displayedTask?.taskStatus)">{{ displayedTask?.taskStatusDesc }}</em></div>
+          <div class="basic-scroll" tabindex="0" aria-label="任务基本信息，可滚动查看"><h2>{{ task.name }}</h2><div class="basic-badges"><em>{{ taskPriorityLabel(task.priority) }}优先级</em></div>
           <button v-if="canOpenWorkspace" class="detail-workspace-button" type="button" @click="openWorkspace">进入工作台 <span aria-hidden="true">→</span></button>
+          <div class="basic-key-fields"><article v-for="field in keyFields" :key="field.label" :class="field.kind"><span>{{ field.label }}</span><strong>{{ field.value||'未填写' }}</strong></article></div>
           <template v-if="facilityTask">
             <h3 class="basic-section-title">{{ facilityReference ? '关联设施与处置需求' : '工程任务与建设需求' }}</h3>
             <p v-for="message in contextErrors" :key="message" class="context-error" role="alert">{{ message }}</p>
@@ -249,7 +201,7 @@ onMounted(() => void loadTask())
             <p v-if="!facilityReference" class="detail-empty">此任务未关联现有设施，建设位置以任务范围为准。</p>
             <h3 class="basic-section-title">任务信息</h3>
           </template>
-          <dl><template v-for="[label, value] in basicFields" :key="label"><dt>{{ label }}</dt><dd>{{ value == null || value === '' ? '暂无数据' : value }}</dd></template></dl><FacilityReportImageGallery v-if="!facilityTask && detail?.reportImages.length" :images="detail.reportImages" :dept-id="task.deptId" /><TaskLinkedMedia v-if="task.imageCount" :task-id="task.id" :dept-id="task.deptId" :image-count="task.imageCount" :editable="false" /></div>
+          <dl><template v-for="[label, value] in basicFields" :key="label"><dt>{{ label }}</dt><dd>{{ value == null || value === '' ? '暂无数据' : value }}</dd></template></dl><FacilityReportImageGallery v-if="detail?.reportImages.length" :images="detail.reportImages" :dept-id="task.deptId" /><TaskLinkedMedia v-if="task.imageCount" :task-id="task.id" :dept-id="task.deptId" :image-count="task.imageCount" :editable="false" /></div>
         </section>
       </aside>
 
@@ -258,36 +210,27 @@ onMounted(() => void loadTask())
           <section class="metric-grid">
             <article class="task-status-metric"><i>◷</i><span>任务状态<b>{{ displayedTask?.taskStatusDesc }}</b></span></article>
             <article v-if="facilityTask"><i>⌂</i><span>关联设施<b :title="facility?.name || '未关联'">{{ facility?.name || (facilityReference ? '资料不可用' : '未关联') }}</b></span></article>
-            <article v-else><i>!</i><span>异常 / 图斑<b>{{ detail?.abnormalCount ?? 0 }}<small>个</small></b></span></article>
+            <article v-else><i>!</i><span>{{ landContext?.topicObject?'专题图斑':'异常 / 图斑' }}<b>{{ landContext?.topicObject?1:detail?.abnormalCount ?? 0 }}<small>个</small></b></span></article>
             <article v-if="facilityTask"><i>▧</i><span>上报照片<b>{{ detail?.reportImages.length ?? 0 }}<small>张</small></b></span></article>
-            <article v-else><i>△</i><span>异常面积<b>{{ detail?.abnormalArea ?? 0 }}<small>㎡</small></b></span></article>
+            <article v-else><i>△</i><span>{{ landContext?.topicObject?'图斑面积':'异常面积' }}<b>{{ (landContext?.topicObject?.areaSqm ?? detail?.abnormalArea ?? 0).toLocaleString('zh-CN',{maximumFractionDigits:2}) }}<small>㎡</small></b></span></article>
             <article><i>⌖</i><span>范围要素<b>{{ (facilityTask ? facilityGeometry : geometry).features.length }}<small>个</small></b></span></article>
           </section>
         </div>
-        <section class="map-info-grid">
+        <section class="map-info-grid"><p v-if="contextIssue" class="context-error" role="alert">{{ contextIssue }}</p>
           <article class="detail-panel task-map-panel">
             <section v-if="facilityTask" class="task-map-compare__pane facility-location"><header>建设 / 检修位置</header><FacilityGeometryMap :geometry="facilityGeometry" :editable="false" /></section>
-            <div v-else class="task-map-compare"><section class="task-map-compare__pane"><header>任务范围与异常图斑</header><TaskRangeMap :geo-json="geometry" :abnormal-points="mapAbnormalRecords" :active-abnormal-id="activeAbnormalId" :fit-abnormal-points="true" :auto-fit="false" :fit-request="taskMapFitRequest" show-dom-imagery :imagery-service="taskImageryService(task?.comparisonImages, 'history')" :view="taskMapView" @view-change="syncTaskMapView" /></section><section class="task-map-compare__pane"><header>异常图斑</header><TaskRangeMap :geo-json="geometry" :abnormal-points="mapAbnormalRecords" :active-abnormal-id="activeAbnormalId" :show-task-range="false" :abnormal-fill-opacity="0" :show-dom-imagery="true" :imagery-service="taskImageryService(task?.comparisonImages)" :auto-fit="false" :view="taskMapView" @view-change="syncTaskMapView" /></section></div></article>
+            <div v-else class="task-map-compare"><section class="task-map-compare__pane"><header>前期影像 · {{ beforeService?.name||'地理底图' }}</header><TaskRangeMap :geo-json="geometry" :abnormal-points="mapAbnormalRecords" :active-abnormal-id="activeAbnormalId" :fit-abnormal-points="true" :auto-fit="false" :fit-request="taskMapFitRequest" show-dom-imagery :imagery-service="beforeService" :view="taskMapView" @view-change="syncTaskMapView" /></section><section class="task-map-compare__pane"><header>后期影像 · {{ afterService?.name||'地理底图' }}</header><TaskRangeMap :geo-json="geometry" :abnormal-points="mapAbnormalRecords" :active-abnormal-id="activeAbnormalId" :show-task-range="true" :abnormal-fill-opacity="0" :show-dom-imagery="true" :imagery-service="afterService" :auto-fit="false" :view="taskMapView" @view-change="syncTaskMapView" /></section></div></article>
         </section>
-        <section class="detail-bottom">
-          <section v-if="facilityTask" class="detail-panel facility-evidence-panel">
-            <FacilityReportImageGallery v-if="detail?.reportImages.length" :images="detail.reportImages" :dept-id="task.deptId" />
-            <template v-else><div class="detail-title">上报现场照片</div><p class="detail-empty">暂无上报现场照片</p></template>
-          </section>
-          <section v-else class="detail-panel abnormal-panel">
-          <div class="abnormal-filters"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="abnormalType"><ElOption value="" label="全部类型" /><ElOption value="ILLEGAL_OCCUPY" label="违法占用" /><ElOption value="FOREST_DAMAGE" label="林地破坏" /><ElOption value="NON_GRAIN" label="非粮化" /><ElOption value="ABANDONED" label="撂荒" /><ElOption value="ILLEGAL_BUILD" label="违法建设" /><ElOption value="OTHER" label="其他" /></ElSelect><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="abnormalHandleStatus"><ElOption value="" label="全部处置状态" /><ElOption :value="0" label="待核查" /><ElOption :value="1" label="核查中" /><ElOption :value="2" label="已处置" /><ElOption :value="3" label="已销号" /></ElSelect><input class="ui-filter-search" v-model="abnormalKeyword" placeholder="搜索图斑标题或描述" @keyup.enter="loadAbnormals()" /><button @click="loadAbnormals()">查询</button></div>
-          <div class="abnormal-table"><div class="abnormal-row abnormal-head"><span>异常图斑信息</span><span>类型 / 等级</span><span>面积（㎡）</span><span>处置状态</span><span>发现时间</span><span>关联影像</span></div><button v-for="(item, index) in abnormalRecords" :key="item.id" class="abnormal-row" :class="{ active: activeAbnormalId === item.id }" @click="selectAbnormal(item)"><span><b>{{ (abnormalPage - 1) * 10 + index + 1 }}. {{ item.title }}</b><small>{{ item.description || `图斑 #${item.id}` }}</small></span><span><em :class="`level-${item.abnormalLevel}`">{{ item.abnormalTypeDesc }}</em><small>{{ ['一般', '较重', '严重'][item.abnormalLevel - 1] || '一般' }}</small></span><span>{{ item.area ?? '-' }}</span><span>{{ abnormalStatusLabel(item.handleStatus) }}</span><span>{{ formatTime(item.foundTime) }}</span><span><img v-if="item.imageUrl" :src="item.imageUrl" :alt="item.title" @click.stop="previewAbnormal = item" /><small v-else>暂无影像</small></span></button><div v-if="abnormalLoading" class="abnormal-empty">正在加载异常图斑…</div><div v-else-if="abnormalError" class="abnormal-empty table-error">异常图斑加载失败：{{ abnormalError }}</div><div v-else-if="!abnormalRecords.length" class="abnormal-empty">当前任务暂无异常图斑</div></div>
-          <div class="abnormal-pagination"><span>共 {{ abnormalTotal }} 条</span><button :disabled="abnormalPage === 1" @click="abnormalPage -= 1; loadAbnormals()">上一页</button><b>{{ abnormalPage }} / {{ abnormalPageCount }}</b><button :disabled="abnormalPage >= abnormalPageCount" @click="abnormalPage += 1; loadAbnormals()">下一页</button></div>
-          </section>
-          <section class="detail-panel records-panel"><TaskHistory :task="task" :logs="logs" :flow="flow" :spots="mapAbnormalRecords" :loading="logsLoading" :error="logsError" dark /></section>
-        </section>
+        <section class="detail-bottom"><section class="detail-panel records-panel"><TaskHistory :task="task" :logs="logs" :flow="flow" :spots="mapAbnormalRecords" :loading="logsLoading" :error="logsError" dark visual /></section></section>
       </main>
+      <WorkspaceToolBall :task-id="task.id" :dept-id="task.deptId" :task-name="task.name" :geometry="facilityTask?facilityGeometry:geometry" />
     </div>
-    <div v-if="previewAbnormal" class="evidence-preview" @click.self="previewAbnormal = undefined"><article><button class="preview-close" @click="previewAbnormal = undefined">×</button><img v-if="previewAbnormal.imageUrl" :src="previewAbnormal.imageUrl" :alt="previewAbnormal.title" /><div><b>{{ previewAbnormal.title }}</b><small>{{ previewAbnormal.abnormalTypeDesc }} · {{ formatTime(previewAbnormal.foundTime) }}</small></div></article></div>
   </CockpitPageLayout>
 </template>
 
 <style scoped lang="scss">
+.detail-layout{position:relative}.detail-bottom{grid-template-columns:minmax(0,1fr)!important}.basic-key-fields{display:grid;gap:8px;margin:12px}.basic-key-fields article{display:grid;gap:5px;padding:9px 11px;border:1px solid #25647e60;border-radius:6px;background:#12516a30}.basic-key-fields span{font-size:11px;color:#8db4c5}.basic-key-fields strong{font-size:13px;line-height:1.6;color:#dbf2fa;overflow-wrap:anywhere}.basic-key-fields .number{border-left:3px solid #ffd34d;background:#62521924}.basic-key-fields .number strong{font-size:16px;color:#ffe481;letter-spacing:.3px}.basic-key-fields .area strong{font-size:19px;color:#6fe1dc}.basic-key-fields .deadline strong{color:#ffcb81}.basic-key-fields .time{padding-block:6px}.basic-key-fields .time strong{font-size:12px;color:#a9c8d7}.detail-main .context-error{grid-column:1/-1;margin:0}.task-map-compare__pane>header{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+
 .detail-workspace-button{display:flex;align-items:center;justify-content:space-between;gap:8px;width:calc(100% - 24px);margin:12px;padding:9px 12px;border:1px solid #53cddd70;border-radius:7px;background:#16889e35;color:#8cecf3;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s}.detail-workspace-button:hover{background:#16889e60;border-color:#75e2ee}.detail-workspace-button:focus-visible{outline:2px solid #75e2ee;outline-offset:2px}
 .detail-layout { height: 100%; min-height: 0; display: grid; grid-template-columns: clamp(240px, 22vw, 310px) minmax(0,1fr); gap: 7px; overflow: hidden; }.detail-left { display: grid; align-content: stretch; grid-template-rows: minmax(0,1fr); gap: 7px; min-height: 0; }.detail-main { min-width: 0; min-height: 0; display: grid; grid-template-rows: clamp(62px, 8vh, 76px) minmax(220px,1fr) minmax(260px,.85fr); gap: 7px; }
 .detail-panel { min-width: 0; min-height: 0; overflow: hidden; background: linear-gradient(145deg,#042440,#03182d); border: 1px solid #0c557b; }.detail-title { height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; color: #bce7f2; background: #06385a; border-bottom: 1px solid #0b5477; font-size: 17px; font-weight: bold; }.detail-title button,.detail-title select { padding: 3px 8px; color: #74dcef; background: #052842; border: 1px solid #146284; font-size: 12px; }.detail-title span { color: #278db0; font-size: 12px; }

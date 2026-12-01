@@ -23,6 +23,7 @@ export interface GovernanceTask {
   priority: number
   planStartTime?: string
   planEndTime?: string
+  rectifyDeadline?: string
   actualStartTime?: string
   actualEndTime?: string
   assigneeId?: string
@@ -468,6 +469,7 @@ function toGovernanceTask(item: BizTaskDto): GovernanceTask {
     priority: normalizePriority(item.priority),
     planStartTime: item.planStartTime,
     planEndTime: item.planEndTime,
+    rectifyDeadline: typeof item.rectifyDeadline==='string'?item.rectifyDeadline:undefined,
     actualStartTime: item.actualStartTime,
     actualEndTime: item.actualEndTime,
     assigneeId: optionalValue(item.assigneeId),

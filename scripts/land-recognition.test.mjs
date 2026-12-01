@@ -18,7 +18,7 @@ assert.equal(saved.id,raw.id);assert.equal(saved.handleStatus,-1)
 assert.equal(calls[0].path,'/v1/biz/topic/object/draw');assert.equal(calls[0].body.objectType,'SUSPECT')
 assert(!calls.some(c=>c.path.includes('/recognition/spot')),'The backend explicitly forbids generic recognition writes for these scenes')
 unknownSave=true;await assert.rejects(api.saveLandRecognition(input),/保存已受理.*编号或场景无效/);unknownSave=false
-await assert.rejects(api.createLandRecognitionTask('2',scene,saved.id,1),/先通过/)
+raw={...raw,auditStatus:2};await assert.rejects(api.createLandRecognitionTask('2',scene,saved.id,1),/驳回/);raw={...raw,auditStatus:0}
 await assert.rejects(api.reviewLandRecognition('2','STOCK_ILLEGAL_LAND_RECTIFY',saved.id),/不属于当前场景/)
 await api.reviewLandRecognition('2',scene,saved.id)
 assert.equal(calls.find(c=>c.path.endsWith('/audit')).body.pass,true)
@@ -51,3 +51,8 @@ assert.deepEqual(calls.find(item=>item.path.endsWith('/object/delete')).body,{id
 linked=[{id:'2660',sceneCode:raw.topicCode,description:'[专题对象:'+saved.id+']'}]
 await assert.rejects(api.deleteUploadedLandObject('2',raw.topicCode,saved.id),/已生成任务/)
 console.log('PASS: topic-only endpoints, separate object IDs, scene isolation, warning review vs confirmed rectification, source/imagery persistence, existing-task recovery and duplicate prevention')
+
+raw={...raw,topicCode:scene,objectType:'SUSPECT',auditStatus:0};linked=[]
+const previousAuditCount=calls.filter(call=>call.path.endsWith('/audit')).length
+await api.createLandRecognitionTask('2',scene,saved.id,1,'无需额外人工审核的核查任务')
+assert.equal(calls.filter(call=>call.path.endsWith('/audit')).length,previousAuditCount,'A pending suspect may create a verification task without confirming a legal violation')

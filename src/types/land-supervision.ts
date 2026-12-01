@@ -46,6 +46,7 @@ export interface LandTask {
   /** Real operations are granted by the server, never inferred from visibility or ADMIN. */
   currentNode?: { id: string; key: string; assigneeName: string; canOperate: boolean }
   history: LandHistory[]
+  sourceHistory?: LandHistory[]
   taskStatus?: number; statusLabel?: string; workflowIssue?: string; geometryIssue?: string
   /** Backend node key is retained for diagnostics; no unknown node is assigned a local operation. */
   backendNodeKey?: string
@@ -64,7 +65,7 @@ export interface LandTaskAction {
   conclusion?: 'YES' | 'NO'; evidenceIds?: string[]
 }
 /** Values are already in the units of metricJson; missing values are not zero. */
-export type LandStatistics = Partial<Record<LandMetricKey, number | null>>
+export type LandStatistics = Partial<Record<LandMetricKey | 'taskCount' | `taskStatus${number}`, number | null>>
 export interface LandTaskPage { records: LandTask[]; total: number; pageNum: number; pageSize: number; statistics: LandStatistics; statisticsScope?: 'SCENE' | 'REGIONS'; warnings?: string[] }
 export interface LandTopicObject extends SupervisionRegion {
   objectNo?: string; objectType: 'SCOPE' | 'SUSPECT' | 'CONFIRMED' | 'PLOT'; auditStatus?: number; remark?: string

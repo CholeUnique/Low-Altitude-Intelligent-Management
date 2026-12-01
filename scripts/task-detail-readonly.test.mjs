@@ -49,6 +49,8 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
     taskPriorityLabel: () => '普通',
     // Mutation APIs intentionally absent: detail rendering must not depend on them.
   },
+  '@/api/land-supervision':{getLandTask:async()=>({})},
+  '@/api/scene':{getBizSceneAssignees:async()=>[]},
   '@/api/task-workflow': { getTaskWorkflow: async () => workflowResponse },
   '@/components/task-center/TaskLinkedMedia.vue': { default: { props: ['editable'], setup: props => () => {
     mediaEditable.push(props.editable)
@@ -60,7 +62,7 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
     return vue.h('section', '设施位置地图')
   } } },
   ...Object.fromEntries([
-    '@/layouts/CockpitPageLayout.vue', '@/components/TaskRangeMap.vue',
+    '@/workspace-components/shared/WorkspaceToolBall.vue','@/layouts/CockpitPageLayout.vue', '@/components/TaskRangeMap.vue',
     '@/components/task-center/TaskHistory.vue', '@/components/FacilityReportImageGallery.vue',
   ].map(name => [name, child(name.split('/').pop())])),
 }).default
@@ -85,7 +87,7 @@ try {
       const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(match => match[1].replace(/<[^>]+>/g, '')).join(' ')
       assert.equal(buttons.includes('进入工作台'),allowed,'A participant still needs the existing task route permission')
       assert(!/编辑|执行任务|取消任务|核查完成|解绑/.test(buttons), `${sceneCode}/${taskStatus} exposes a write action`)
-      assert(html.includes(isFacility ? '涵洞测试设施' : '异常图斑信息'))
+      assert(html.includes(isFacility ? '涵洞测试设施' : '前期影像'))
       assert.equal(abnormalQueries.length > before, !isFacility, 'Facilities do not require the abnormal listing permission')
       }
     }
