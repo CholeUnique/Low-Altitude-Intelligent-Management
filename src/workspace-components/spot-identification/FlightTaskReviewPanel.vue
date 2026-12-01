@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import FilterActions from '@/components/FilterActions.vue'
 import { ElTooltip } from 'element-plus'
@@ -815,8 +816,8 @@ async function exportList() {
         <label>航线类型<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.routeTypeFilter"><ElOption value="" label="全部航线" /><ElOption v-for="item in routeTypes" :key="item" :value="item" :label="String(routeTypeLabel(item))" /></ElSelect></label>
         <label>任务类型<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.taskTypeFilter"><ElOption value="" label="全部类型" /><ElOption v-for="item in taskTypes" :key="item" :value="item" :label="String(taskTypeLabel(item))" /></ElSelect></label>
         <label>飞行设备<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.deviceFilter"><ElOption value="" label="全部设备" /><ElOption v-for="item in devices" :key="item.sn" :value="item.sn" :label="item.name" /></ElSelect></label>
-        <label>完成日期 · 起<input v-model="draftFilters.startDate" type="date" /></label>
-        <label>完成日期 · 止<input v-model="draftFilters.endDate" type="date" :min="draftFilters.startDate || undefined" /></label>
+        <label>完成日期 · 起<SpotDateTimePicker v-model="draftFilters.startDate" date-only /></label>
+        <label>完成日期 · 止<SpotDateTimePicker v-model="draftFilters.endDate" date-only :min="draftFilters.startDate || undefined" /></label>
         <label>成果类型<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.resultTypeFilter"><ElOption value="" label="全部文件" /><ElOption value="image" label="图片" /><ElOption value="video" label="视频" /></ElSelect></label>
         <FilterActions @query="applyFilters" @reset="resetFilters" />
       </div>

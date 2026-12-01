@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
 import { taskImageryService } from '@/utils/task-imagery'
 import WorkbenchFeedback from '@/workspace-components/shared/WorkbenchFeedback.vue'
@@ -192,7 +193,7 @@ async function submitReview() {
                 <div v-if="departmentMode" class="dispatch-method-options"><label class="unavailable-method"><input type="radio" disabled /><span><b>属地下发</b><small>暂无图斑属地与网格员对应数据</small></span></label><label :class="{ chosen: reviewForm.dispatchMode === '直接指派' }"><input v-model="reviewForm.dispatchMode" type="radio" value="直接指派" name="dispatch-mode" /><span><b>直接指派</b><small>选择用户直接接收核查任务</small></span></label></div>
                 <div v-else class="dispatch-method-options"><label :class="{ chosen: reviewForm.dispatchMode === '逐级下发' }"><input v-model="reviewForm.dispatchMode" type="radio" value="逐级下发" name="dispatch-mode" /><span><b>逐级下发</b><small>发给区级部门，由其接收后继续组织核查</small></span></label><label :class="{ chosen: reviewForm.dispatchMode === '直接下发至基层' }"><input v-model="reviewForm.dispatchMode" type="radio" value="直接下发至基层" name="dispatch-mode" /><span><b>直接下发至基层</b><small>跳过区级部门，直接发给基层核查单位</small></span></label></div>
               </section>
-              <label class="dispatch-deadline"><span><WorkbenchRequiredMark />办理期限</span><input v-model="reviewForm.deadline" type="datetime-local" step="60" required aria-label="办理期限" /><small>请选择下一节点的办理截止日期和时间。</small></label>
+              <label class="dispatch-deadline"><span><WorkbenchRequiredMark />办理期限</span><SpotDateTimePicker v-model="reviewForm.deadline"  required aria-label="办理期限" /><small>请选择下一节点的办理截止日期和时间。</small></label>
               <label>备注<textarea v-model="reviewForm.remark" :maxlength="departmentMode ? 200 : 500" placeholder="请结合影像判读结果，填写核查要求" /><small class="remark-count">{{ reviewForm.remark.length }}/{{ departmentMode ? 200 : 500 }}</small></label>
 
               <div class="review-actions"><button type="submit" :disabled="!canEdit || optionsLoading">{{ submitting ? '正在提交…' : selectedNode?.status === 'COMPLETED' ? '已完成下发' : '确认下发' }}</button></div>

@@ -33,6 +33,7 @@ const route=vue.reactive({query:{}})
 globalThis.window={dispatchEvent(){}}
 const {descriptor}=parse(readFileSync('src/workspace-components/farmland-facilities/FarmlandFacilitiesWorkspace.vue','utf8'))
 const component=evaluate(compileScript(descriptor,{id:'facility-form-test'}).content,{
+  '@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},
   vue:{...vue,onBeforeUnmount:callback=>cleanup.push(callback)},
   'vue-router':{useRoute:()=>route,useRouter:()=>({replace:async({query})=>{route.query=query},push(){}})},
   '@/stores/user':{useUserStore:()=>user},

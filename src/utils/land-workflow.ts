@@ -1,4 +1,4 @@
-import type { TaskWorkflow, WorkflowSubmitInput } from '@/api/task-workflow'
+import type { TaskWorkflow, WorkflowNode, WorkflowSubmitInput } from '@/api/task-workflow'
 import { LAND_WARNING_SCENE, type LandSceneCode } from '@/types/land-supervision'
 
 /** Backend wf_node_def, flows 5/6, supplied 2026-11-27. Keep result values verbatim. */
@@ -18,7 +18,7 @@ export function landFlowDefinition(scene: LandSceneCode) {
     routes: {
       DISTRICT_DISPATCH: { FORWARD: { next: 'SECTION_DISPATCH', assignee: 'manual' } },
       SECTION_DISPATCH: { FORWARD: { next: field, assignee: 'manual' } },
-      [field]: { FORWARD: { next: 'SECTION_AUDIT', assignee: 'manual' } },
+      [field]: { FORWARD: { next: 'SECTION_AUDIT', assignee: warning ? 'sectionDispatcher' : 'manual' } },
       SECTION_AUDIT: {
         NO_PROBLEM: { next: finish, assignee: 'none' },
         PROBLEM: { next: warning ? finish : field, assignee: warning ? 'none' : 'prevAssignee' },
@@ -37,6 +37,19 @@ export interface LandNodeDraft {
   deadline?: string
   evidence?: Array<{id:string;kind:string;mediaId?:string}>
 }
+/** 沿本轮实例链找科室派发人，不能取其他轮次同名节点或任务创建人。 */
+export function landSectionReviewer(flow?: TaskWorkflow): WorkflowNode | undefined {
+  if (!flow?.currentNode) return undefined
+  const nodes = new Map(flow.timeline.map(node => [String(node.id), node]))
+  const visited = new Set<string>()
+  let node: WorkflowNode | undefined = flow.currentNode
+  while (node && !visited.has(String(node.id))) {
+    visited.add(String(node.id))
+    if (node.nodeKey === 'SECTION_DISPATCH' && node.status === 'COMPLETED') return node
+    node = node.prevNodeInstId == null ? undefined : nodes.get(String(node.prevNodeInstId))
+  }
+  return undefined
+}
 /** Recheck the freshly read instance/owner before submitting. Visibility never grants edit permission. */
 export function landNodeSubmission(scene: LandSceneCode, flow: TaskWorkflow | undefined, nodeId: string, userId: string, draft: LandNodeDraft): WorkflowSubmitInput {
   const node = flow?.currentNode
@@ -52,8 +65,10 @@ export function landNodeSubmission(scene: LandSceneCode, flow: TaskWorkflow | un
   if (field) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.checkTime || '') || !Number.isFinite(Date.parse(draft.checkTime!)) || new Date(draft.checkTime!).toISOString().slice(0,10) !== draft.checkTime) throw new Error('请填写有效的采集／整改日期。')
     if (!draft.checker?.trim() || !draft.description?.trim()) throw new Error('请填写办理人员和实地说明。')
-    const attachment = [...new Set(draft.attachment || [])]
-    const available = new Set(node.files?.map(file => file.id) || [])
+    const attachment = [...new Set((draft.attachment || []).map(String))]
+    // currentNode 是不带附件的摘要；完整附件位于 timeline 中同一实例 ID 的详情。
+    const available = new Set([...flow!.timeline, node].filter(item => String(item.id) === String(node.id))
+      .flatMap(item => item.files || []).map(file => String(file.id)))
     if (!attachment.length || attachment.some(id => !available.has(id))) throw new Error('请至少上传一种图片凭证，附件须属于当前节点。')
     Object.assign(resultData, { checkTime: draft.checkTime, checker: draft.checker.trim(), description: draft.description.trim(), attachment, evidence: draft.evidence || [] })
     delete resultData.opinion
@@ -63,6 +78,13 @@ export function landNodeSubmission(scene: LandSceneCode, flow: TaskWorkflow | un
     resultData.inDeadline = draft.inDeadline
   }
   const input: WorkflowSubmitInput = { nodeInstId: node.id, resultData }
+  if (route?.assignee === 'sectionDispatcher') {
+    const reviewer = landSectionReviewer(flow)
+    if (!reviewer?.assigneeId) throw new Error('未找到本轮科室派发人的办理记录，无法提交审核，请重新读取任务。')
+    input.targetAssigneeId = reviewer.assigneeId
+    input.targetDeptId = reviewer.deptId
+    Object.assign(resultData, { targetAssigneeId: reviewer.assigneeId, targetDeptId: reviewer.deptId, targetAssigneeName: reviewer.assigneeName, targetDeptName: reviewer.deptName })
+  }
   if (route?.assignee === 'manual') {
     if (!draft.target?.id) throw new Error('请选择下一节点办理人。')
     input.targetAssigneeId = draft.target.id

@@ -12,7 +12,9 @@ for(const [scene,id] of [[types.LAND_WARNING_SCENE,5],[types.LAND_RECTIFICATION_
   assert.deepEqual(config.nodes,nodes.map(node=>({key:node.node_key,name:node.node_name})))
   for(const definition of nodes){
     const node={id:'node-1',nodeKey:definition.node_key,nodeName:definition.node_name,assigneeId:'owner',status:'PROCESSING',files:[{id:'file-1'}]}
-    const flow={flowKey:config.key,status:'RUNNING',currentNode:node,timeline:[]}
+    const dispatcher={id:'section-dispatch',nodeKey:'SECTION_DISPATCH',status:'COMPLETED',assigneeId:'section-owner',assigneeName:'科室派发人',deptId:'2'}
+    if(node.nodeKey==='FIELD_COLLECT')node.prevNodeInstId=dispatcher.id
+    const flow={flowKey:config.key,status:'RUNNING',currentNode:node,timeline:node.nodeKey==='FIELD_COLLECT'?[dispatcher]:[]}
     const raw={id:'1',sceneCode:scene,taskStatus:1}
     assert.equal(adapter.landTaskFromBackend(raw,{flow,userId:'owner'}).currentNode.canOperate,true)
     assert.equal(adapter.landTaskFromBackend(raw,{flow,userId:'admin'}).currentNode.canOperate,false)
@@ -28,7 +30,7 @@ for(const [scene,id] of [[types.LAND_WARNING_SCENE,5],[types.LAND_RECTIFICATION_
         assert.equal(config.routes[node.nodeKey][result].next,route.next)
         const next=nodes.find(item=>item.node_key===route.next)
         const assignee=route.defaultAssignee||next?.assign?.defaultAssignee
-        assert.equal(request.targetAssigneeId,assignee==='manual'?'next-user':undefined,'Finish and prevAssignee return must not overwrite the backend assignee')
+        assert.equal(request.targetAssigneeId,node.nodeKey==='FIELD_COLLECT'?'section-owner':assignee==='manual'?'next-user':undefined,'实地采集回到科室派发人；其余节点保持后端路由')
       }
       assert.throws(()=>workflow.landNodeSubmission(scene,flow,'stale','owner',draft),/节点已变化/)
       assert.throws(()=>workflow.landNodeSubmission(scene,flow,node.id,'admin',draft),/指定办理人/)

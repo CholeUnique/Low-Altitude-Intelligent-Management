@@ -93,7 +93,7 @@ export async function createLandRecognitionTask(deptId:string,scene:LandSceneCod
   if(taskName!==undefined&&(!taskName.trim()||taskName.trim().length>200))throw new Error('任务名称不能为空，且不能超过 200 字。')
   const spot=await getLandRecognitionDetail({deptId,id});assertScene(spot,scene)
   if(spot.geometryIssue)throw new Error(spot.geometryIssue)
-  if(spot.auditStatus===0||spot.auditStatus===2)throw new Error('请先通过预警专题对象审核后再生成任务。')
+  if(spot.auditStatus===2)throw new Error('此图斑已被驳回，不能生成任务。')
   const geometry=landPolygons(spot.boundaryGeoJson)
   if(!geometry)throw new Error('专题对象没有有效面几何，不能生成任务。')
   const found=await findTask(deptId,scene,spot)

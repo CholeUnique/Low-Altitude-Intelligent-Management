@@ -54,13 +54,14 @@ assert.equal(comparison.vm.before,'updated-before');assert.equal(comparison.vm.a
 comparison.app.unmount()
 
 const patch={id:'patch',title:'疑似图斑',sceneCode:scene,spotNo:'TO-1',mapServices:[],regionIds:[],handleStatus:0,auditStatus:1,taskId:'new-task'}
-const recognition=mount('src/views/LandRecognitionView.vue',{...base,'@/components/TaskLocationPreview.vue':{},'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},'@/api/scene':{getBizSceneAssignees:async()=>[]},'@/api/recognition-spot':{getRecognitionSpotTypes:async()=>[]},'@/api/land-recognition':{getLandRecognitionPage:async()=>({records:[patch],total:1}),createLandRecognitionTask:async(...args)=>{assert.equal(args[4],'自定义核查任务');return {id:'new-task'}}},'@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/land-supervision-adapter':{landPolygons:()=>shape},'@/styles/land-recognition.scss':{}},'active,taskName,createTask,openTask,message',{sceneCode:scene})
+const recognition=mount('src/views/LandRecognitionView.vue',{...base,'@/components/TaskLocationPreview.vue':{},'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},'@/api/scene':{getBizSceneAssignees:async()=>[]},'@/api/recognition-spot':{getRecognitionSpotTypes:async()=>[]},'@/api/land-recognition':{getLandRecognitionDetail:async()=>patch,getLandRecognitionPage:async()=>({records:[patch],total:1}),createLandRecognitionTask:async(...args)=>{assert.equal(args[4],'自定义核查任务');return {id:'new-task'}}},'@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/land-supervision-adapter':{landPolygons:()=>shape},'@/styles/land-recognition.scss':{}},'active,taskName,createTask,openTask,message,start,drawing,draft,afterId,drawn',{sceneCode:scene})
 await flush()
 recognition.vm.active=patch;recognition.vm.taskName='自定义核查任务'
 await recognition.vm.createTask()
 assert.equal(routes.length,0,'Successful task creation must stay on the recognition page')
 assert.equal(recognition.vm.active.taskId,'new-task');assert.match(recognition.vm.message,/已创建/)
 await flush();recognition.vm.openTask();assert.equal(routes.length,1);assert.equal(routes[0].params.taskId,'new-task','Only an explicit user click opens the workbench')
+recognition.vm.afterId='selected-after';recognition.vm.start('plot');assert.equal(recognition.vm.active,undefined,'Starting a new task clears the existing patch immediately');assert.equal(recognition.vm.drawing,true);recognition.vm.drawn('plot',shape);assert.deepEqual(recognition.vm.draft,shape);assert.equal(recognition.vm.drawing,false)
 recognition.app.unmount()
 const rectifyRows=rows.map(row=>({...row,sceneCode:types.LAND_RECTIFICATION_SCENE}))
 store.page=async(_scene,_regions,_keyword,_stage,page=1)=>({records:rectifyRows.slice((page-1)*10,page*10),total:rectifyRows.length})
@@ -70,8 +71,8 @@ await flush();assert.equal(rectifyOverview.vm.allTasks.length,25,'Rectification 
 await rectifyOverview.vm.chooseMapTask('25');await flush();assert.equal(rectifyOverview.vm.pageNum,3);assert.equal(rectifyOverview.vm.selected.id,'25')
 rectifyOverview.app.unmount()
 const confirmed={...patch,sceneCode:types.LAND_RECTIFICATION_SCENE,sourceType:'UPLOAD'};let drawCalls=0,created=0
-const rectifyRecognition=mount('src/views/LandRecognitionView.vue',{...base,'@/components/TaskLocationPreview.vue':{},'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},'@/api/scene':{getBizSceneAssignees:async()=>[]},'@/api/recognition-spot':{getRecognitionSpotTypes:async()=>[]},'@/api/land-recognition':{getLandRecognitionPage:async()=>({records:[confirmed],total:1}),createLandRecognitionTask:async()=>{created++;return {id:'rectify-task'}}},'@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/land-supervision-adapter':{landPolygons:()=>shape},'@/styles/land-recognition.scss':{}},'active,taskName,createTask,start,drawn,draft,map,afterId,canSave',{sceneCode:types.LAND_RECTIFICATION_SCENE})
-await flush();rectifyRecognition.vm.map={start(){drawCalls++}};rectifyRecognition.vm.afterId='after'
+const rectifyRecognition=mount('src/views/LandRecognitionView.vue',{...base,'@/components/TaskLocationPreview.vue':{},'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},'@/api/scene':{getBizSceneAssignees:async()=>[]},'@/api/recognition-spot':{getRecognitionSpotTypes:async()=>[]},'@/api/land-recognition':{getLandRecognitionDetail:async()=>confirmed,getLandRecognitionPage:async()=>({records:[confirmed],total:1}),createLandRecognitionTask:async()=>{created++;return {id:'rectify-task'}}},'@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/land-supervision-adapter':{landPolygons:()=>shape},'@/styles/land-recognition.scss':{}},'active,taskName,createTask,start,drawn,draft,map,afterId,canSave',{sceneCode:types.LAND_RECTIFICATION_SCENE})
+await flush();assert.equal(rectifyRecognition.vm.active.id,'patch','The first confirmed patch is selected too');rectifyRecognition.vm.map={start(){drawCalls++}};rectifyRecognition.vm.afterId='after'
 rectifyRecognition.vm.start('region');rectifyRecognition.vm.start('plot');rectifyRecognition.vm.drawn('plot',shape)
 assert.equal(drawCalls,0,'Rectification has no boundary or patch drawing entry')
 assert.equal(rectifyRecognition.vm.draft,undefined);assert.equal(rectifyRecognition.vm.canSave,false)

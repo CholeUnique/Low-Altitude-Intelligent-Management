@@ -43,10 +43,10 @@ const spotFields = computed<Array<[string, unknown]>>(() => [
 const detailFields = computed(() => {
   const source=props.topicObject
   const fields = [...(source?[
-    ['专题对象编号',source.objectNo],['专题对象名称',source.name],['对象类型',source.objectType==='SUSPECT'?'疑似违规用地':'确认违规用地'],
+    ['专题对象编号',source.objectNo],['专题对象名称',source.name],['来源图斑类型',source.objectType==='SUSPECT'?'疑似违规用地':'确认违规用地'],
     ['违法类型',source.abnormalType],['发现时间',source.foundTime],['判读说明',source.description],
   ] as Array<[string,unknown]>:spotFields.value), ...basics.value]
-  return fields.filter(([label], index) => fields.findIndex(([name]) => name === label) === index)
+  return fields.filter(([label,value], index) => fields.findIndex(([name]) => name === label) === index && (!source || (value!=null&&value!=='')))
 })
 </script>
 

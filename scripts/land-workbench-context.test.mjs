@@ -25,10 +25,10 @@ const mockLogs=[],navigations=[]
 const route={query:{returnTo:'/tasks/todo?status=pending'}}
 const store={demo:false,detail:async()=>currentTask}
 const user={currentUser:{id:'viewer'},activeDeptId:'viewer-dept',hasPermission:()=>false}
-const deps={vue:Vue,'vue-router':{useRouter:()=>({push:value=>navigations.push(value)}),useRoute:()=>route},'@/utils/workspace-navigation':load(readFileSync('src/utils/workspace-navigation.ts','utf8'),{}),'@/stores/user':{useUserStore:()=>user},'@/stores/land-supervision':{useLandSupervisionStore:()=>store},'@/types/land-supervision':types,'@/utils/land-workflow':workflow,'@/utils/land-supervision':{landGeometryCenter:()=>[119.9,32.5],landActions:()=>[],landWorkflow:()=>[]},'@/api/my-workflow-tasks':{},'@/api/map-service':{listEnabledMapServices:async()=>[{id:'new',name:'后期',status:1},{id:'unrelated',name:'无关影像',status:1},{id:'old',name:'前期',status:1}]},'@/utils/geographic-topic':{topicRole:()=> 'imagery'},'@/utils/inspection-files':{},'@/api/governance-task':{getGovernanceTaskOperateLogs:async(id,dept)=>{mockLogs.push({id,dept});if(id==='first')return new Promise(resolve=>completeLogs=resolve);return [{id:'current-log'}]}},'@/styles/land-supervision.scss':{},'@/workspace-components/non-grain/workspace.scss':{}}
+const deps={'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},vue:Vue,'vue-router':{useRouter:()=>({push:value=>navigations.push(value)}),useRoute:()=>route},'@/utils/workspace-navigation':load(readFileSync('src/utils/workspace-navigation.ts','utf8'),{}),'@/stores/user':{useUserStore:()=>user},'@/stores/land-supervision':{useLandSupervisionStore:()=>store},'@/types/land-supervision':types,'@/utils/land-workflow':workflow,'@/utils/land-supervision':{landGeometryCenter:()=>[119.9,32.5],landActions:()=>[],landWorkflow:()=>[]},'@/api/my-workflow-tasks':{},'@/api/map-service':{listEnabledMapServices:async()=>[{id:'new',name:'后期',status:1},{id:'unrelated',name:'无关影像',status:1},{id:'old',name:'前期',status:1}]},'@/utils/geographic-topic':{topicRole:()=> 'imagery'},'@/utils/inspection-files':{},'@/api/governance-task':{getGovernanceTaskOperateLogs:async(id,dept)=>{mockLogs.push({id,dept});if(id==='first')return new Promise(resolve=>completeLogs=resolve);return [{id:'current-log'}]}},'@/styles/land-supervision.scss':{},'@/workspace-components/non-grain/workspace.scss':{}}
 for(const key of ['./LandWorkflowNodePanel.vue','@/workspace-components/shared/WorkbenchHeader.vue','@/workspace-components/shared/TaskAcceptancePanel.vue','@/workspace-components/non-grain/NonGrainImageryComparison.vue','@/components/TaskRangeThumbnail.vue','@/components/task-center/TaskHistory.vue','@/workspace-components/shared/WorkflowAssigneePicker.vue','@/workspace-components/non-grain/UavReviewPhotoPicker.vue','@/workspace-components/non-grain/ReviewPhotoViewport.vue'])deps[key]={}
 const props=Vue.reactive({sceneCode:types.LAND_WARNING_SCENE,taskId:'first'})
-const workspace=mount('src/workspace-components/land-supervision/LandSupervisionWorkspace.vue',deps,'geometry,patch,comparisonImages,selectedKey,visit,canOperate,logs,historyLoading,returnToPrevious',props)
+const workspace=mount('src/workspace-components/land-supervision/LandSupervisionWorkspace.vue',deps,'geometry,patch,comparisonImages,selectedKey,visit,canOperate,logs,historyLoading,returnToPrevious,afterSubmitted,linked,closed,task',props)
 await flush()
 workspace.vm.returnToPrevious();assert.equal(navigations.at(-1),'/tasks/todo?status=pending')
 route.query.returnTo='/recognition/topics?topic=ILLEGAL_LAND_EARLY_WARN';workspace.vm.returnToPrevious();assert.equal(navigations.at(-1),route.query.returnTo)
@@ -41,6 +41,12 @@ currentTask={...task,id:'second',geometry:undefined,beforeImageId:'unavailable',
 assert.equal(workspace.vm.geometry.features.length,0,'Missing geometry must remain empty instead of showing a fabricated patch')
 assert.equal(workspace.vm.comparisonImages[0].mapService,undefined,'Unavailable saved imagery must not be replaced by an unrelated service')
 completeLogs([{id:'stale-log'}]);await flush();assert.deepEqual(workspace.vm.logs,[{id:'current-log'}],'A late former-task history response cannot overwrite the current task')
+currentTask={...currentTask,stage:'TRANSFERRED',statusLabel:'已转整改',linkedTaskId:'9223372036854775804',currentNode:{...node,canOperate:false}}
+await workspace.vm.afterSubmitted()
+assert.equal(workspace.vm.selectedKey,'CLOSED');assert.equal(workspace.vm.closed,true);assert.equal(workspace.vm.canOperate,false)
+assert.equal(workspace.vm.task.linkedTaskId,'9223372036854775804','After submit, reload the real backend association rather than creating a second task')
+workspace.vm.linked(workspace.vm.task.linkedTaskId,types.LAND_RECTIFICATION_SCENE)
+assert.equal(navigations.at(-1).params.taskId,'9223372036854775804');assert.equal(navigations.at(-1).params.sceneId,types.LAND_RECTIFICATION_SCENE)
 workspace.app.unmount()
 
 const noop=Vue.defineComponent({render:()=>null})
@@ -48,13 +54,16 @@ const header=load(compileScript(parse(readFileSync('src/workspace-components/sha
 const html=await renderToString(Vue.createSSRApp(header,{title:'规范工作台',taskName:'不应显示的副标题',userId:'viewer'}))
 assert(html.includes('规范工作台'));assert(!html.includes('不应显示的副标题'),'The common header removes the task subtitle for every workbench')
 const mark=Vue.defineComponent({render:()=>Vue.h('span',{class:'workbench-required-mark'},'*')})
-const formDeps={vue:Vue,'@/stores/user':{useUserStore:()=>user},'@/stores/land-supervision':{useLandSupervisionStore:()=>store},'@/api/task-workflow':{},'@/utils/land-workflow':workflow,'@/utils/inspection-files':{},'@/utils/land-supervision':{landGeometryCenter:()=>[119.9,32.5],formatLandTime:value=>value||'未记录'},'@/workspace-components/shared/WorkbenchRequiredMark.vue':{default:mark}}
+const formDeps={'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{default:Vue.defineComponent({props:{required:Boolean,dateOnly:Boolean},render(){return Vue.h('input',{type:this.dateOnly?'date':'datetime-local',required:this.required})}})},vue:Vue,'@/stores/user':{useUserStore:()=>user},'@/stores/land-supervision':{useLandSupervisionStore:()=>store},'@/api/task-workflow':{},'@/utils/land-workflow':workflow,'@/utils/inspection-files':{},'@/utils/land-supervision':{landGeometryCenter:()=>[119.9,32.5],formatLandTime:value=>value||'未记录'},'@/workspace-components/shared/WorkbenchRequiredMark.vue':{default:mark}}
+formDeps['@/api/scene']={}
 for(const key of ['@/workspace-components/shared/WorkflowAssigneePicker.vue','@/workspace-components/non-grain/UavReviewPhotoPicker.vue','@/workspace-components/non-grain/ReviewPhotoViewport.vue'])formDeps[key]={default:noop}
+formDeps['@/workspace-components/shared/WorkflowAssigneePicker.vue']={default:Vue.defineComponent({render:()=>Vue.h('span',{'data-assignee-picker':true})})}
 const form=load(compileScript(parse(readFileSync('src/workspace-components/land-supervision/LandWorkflowNodePanel.vue','utf8')).descriptor,{id:'node-form',inlineTemplate:true}).content,formDeps).default
-function formTask(key,editable=true){const actual={...node,nodeKey:key};return {...task,stage:key,currentNode:{...actual,key,canOperate:editable},workflowNodes:[{key,instance:actual}]}}
+function formTask(key,editable=true){const dispatcher={id:'dispatcher',nodeKey:'SECTION_DISPATCH',status:'COMPLETED',assigneeId:'reviewer',assigneeName:'科室派发人甲'};const actual={...node,nodeKey:key,prevNodeInstId:dispatcher.id};return {...task,stage:key,currentNode:{...actual,key,canOperate:editable},workflowNodes:[{key,instance:actual}],workflow:{...task.workflow,currentNode:actual,timeline:[dispatcher,actual]}}}
 const fieldHtml=await renderToString(Vue.createSSRApp(form,{task:formTask('FIELD_COLLECT'),nodeKey:'FIELD_COLLECT'}))
 assert.match(fieldHtml,/<input[^>]+type="date"[^>]+required/)
 assert.match(fieldHtml,/<textarea[^>]+required/)
+assert(fieldHtml.includes('提交审核'));assert(fieldHtml.includes('科室派发人甲'));assert(!fieldHtml.includes('data-assignee-picker'),'实地采集不再要求选择审核人或下发期限')
 assert.match(fieldHtml,/<span><span class="workbench-required-mark">\*<\/span>采集日期<\/span>/,'The required mark and label stay in the same row')
 const auditHtml=await renderToString(Vue.createSSRApp(form,{task:formTask('SECTION_AUDIT'),nodeKey:'SECTION_AUDIT'}))
 assert.match(auditHtml,/type="radio"[^>]+value="NO_PROBLEM"[^>]+required/)
