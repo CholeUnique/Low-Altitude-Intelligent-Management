@@ -19,6 +19,7 @@ const deps = {
   '@/api/scene': { getSceneDictionary: async () => [] },
   '@/utils/map-service-layer': {},
   '@/composables/useSpotAddress': { useSpotAddress: () => ({ spotAddress: Vue.ref(''), spotAddressLoading: Vue.ref(false), spotAddressError: Vue.ref('') }) },
+  '@/composables/useTaskWorkbenchAccess': { useTaskWorkbenchAccess: () => Vue.computed(() => false) },
   './SpotDistributionMap.vue': {}, './ManualSpotCreatePanel.vue': {}, './SpotUploadDialog.vue': {}, '@/components/TaskLocationPreview.vue': {}, '@/styles/land-supervision.scss': {}, '@/styles/land-recognition.scss': {}, '@/workspace-components/shared/WorkbenchRequiredMark.vue': {},
 }
 const source = readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8').replace('</script>', 'defineExpose({ records, filtered })\n</script>')

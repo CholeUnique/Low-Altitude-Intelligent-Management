@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Picture } from '@element-plus/icons-vue'
 import LandSceneMap from '@/components/land-supervision/LandSceneMap.vue'
+import LandImageComparison from '@/components/land-supervision/LandImageComparison.vue'
 import { getGovernanceTaskGeometry, getGovernanceTaskPage } from '@/api/governance-task'
 import { monitorPage } from '@/api/monitor'
 import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
@@ -10,6 +11,7 @@ import { topicRole } from '@/utils/geographic-topic'
 import { landPolygons } from '@/utils/land-supervision-adapter'
 import type { LandGeometry, LandStage } from '@/types/land-supervision'
 import { useUserStore } from '@/stores/user'
+import { useTaskWorkbenchAccess } from '@/composables/useTaskWorkbenchAccess'
 import '@/styles/land-supervision.scss'
 
 const props = defineProps<{ sceneCode: string }>()
@@ -18,6 +20,8 @@ const user = useUserStore(), router = useRouter()
 const supply = computed(() => props.sceneCode === 'LAND_SUPPLY_POST_SUPERVISE')
 type Item = { id:string; name:string; taskNo?:string; status?:number; statusName?:string; description?:string; geometry?:LandGeometry; geometryError?:string; stage:LandStage }
 const tasks=ref<Item[]>([]), services=ref<MapServiceItem[]>([]), imageryId=ref(''), selected=ref<Item>(), focus=ref<LandGeometry>()
+const comparison=ref(false), beforeId=ref(''), afterId=ref('')
+const canOpenTask=useTaskWorkbenchAccess(computed(()=>selected.value?.id))
 const keyword=ref(''), status=ref(''), page=ref(1), busy=ref(false), error=ref(''), geometryWarning=ref(''), imageError=ref('')
 const statsCollapsed=ref(false), tasksCollapsed=ref(false)
 const imagery=computed(()=>services.value.find(item=>String(item.id)===imageryId.value))
@@ -29,7 +33,7 @@ let version=0
 watch([keyword,status],()=>{page.value=1})
 async function load(){
   const request=++version, deptId=user.activeDeptId, scene=props.sceneCode
-  busy.value=true;error.value='';geometryWarning.value='';imageError.value='';selected.value=undefined;focus.value=undefined;tasks.value=[]
+  busy.value=true;error.value='';geometryWarning.value='';imageError.value='';selected.value=undefined;focus.value=undefined;tasks.value=[];comparison.value=false;beforeId.value='';afterId.value='';services.value=[]
   const imageJob=listEnabledMapServices(deptId).then(items=>{if(request===version)services.value=items.filter(item=>topicRole(item,[])==='imagery')}).catch(reason=>{if(request===version)imageError.value=reason instanceof Error?reason.message:'影像读取失败'})
   try {
     const rows:Item[]=[];let number=1, received=0, excluded=0
@@ -57,12 +61,17 @@ async function load(){
     }}))
     if(request!==version)return
     tasks.value=[...rows]
+    if(selected.value){
+      const current=tasks.value.find(item=>item.id===selected.value?.id)
+      if(current){selected.value=current;focus.value=current.geometry?{...current.geometry}:undefined}
+    }
     geometryWarning.value=[excluded?`${excluded} 条任务的场景不匹配或未返回场景编码，未显示；请核对后端分页接口。`:'',failures?`${failures} 个任务的范围读取失败，地图可能不完整。`:''].filter(Boolean).join(' ')
   } catch(reason){if(request===version)error.value=reason instanceof Error?reason.message:'任务读取失败'}
   finally{await imageJob;if(request===version)busy.value=false}
 }
-function choose(id:string){const item=tasks.value.find(row=>row.id===id);if(!item)return;selected.value=item;focus.value=item.geometry}
-function openTask(item:Item){void router.push({name:'workspace',params:{sceneId:props.sceneCode,taskId:item.id}})}
+function choose(id:string){const item=tasks.value.find(row=>row.id===id);if(!item)return;if(selected.value?.id!==id){comparison.value=false;beforeId.value='';afterId.value=''}selected.value=item;focus.value=item.geometry?{...item.geometry}:undefined}
+function compareChosen(before:string,after:string){beforeId.value=before;afterId.value=after;comparison.value=false}
+function openTask(item:Item){if(canOpenTask.value&&selected.value?.id===item.id)void router.push({name:'workspace',params:{sceneId:props.sceneCode,taskId:item.id}})}
 watch([()=>props.sceneCode,()=>user.activeDeptId],()=>void load(),{immediate:true})
 onBeforeUnmount(()=>{version++})
 </script>
@@ -74,12 +83,13 @@ onBeforeUnmount(()=>{version++})
         <LandSceneMap :regions="[]" :tasks="tasks" all-tasks :selected-id="selected?.id" :focus="focus" :imagery="imagery" @select="choose" />
         <nav class="land-map-toolbar" aria-label="场景地图操作"><label><Picture />背景影像<ElSelect v-model="imageryId" :empty-values="[null,undefined]" class="system-select land-imagery-select" popper-class="system-select-options" aria-label="背景影像"><ElOption value="" label="天地图底图"/><ElOption v-for="service in services" :key="String(service.id)" :value="String(service.id)" :label="service.name"/></ElSelect></label><button v-if="supply" class="primary" @click="emit('monitor')">监测任务</button></nav>
         <div v-if="error||geometryWarning" class="land-map-notice" role="alert">{{ error||geometryWarning }}<button v-if="error" @click="load">重试</button></div><div v-if="imageError" class="land-image-error">影像目录：{{ imageError }}</div>
-        <article v-if="selected" class="land-selected-card"><header><h2>{{ selected.name }}</h2><button aria-label="关闭选中任务" @click="selected=undefined">×</button></header><p>{{ selected.taskNo||'暂无编号' }} · {{ selected.statusName||'状态未返回' }}</p><p v-if="selected.description">{{ selected.description }}</p><p v-if="!selected.geometry">{{ selected.geometryError||'暂无可显示的任务范围。' }}</p><footer><button class="primary" @click="openTask(selected)">进入工作台 →</button></footer></article>
+        <article v-if="selected" class="land-selected-card"><header><h2>{{ selected.name }}</h2><button aria-label="关闭选中任务" @click="selected=undefined;comparison=false">×</button></header><p>{{ selected.taskNo||'暂无编号' }} · {{ selected.statusName||'状态未返回' }}</p><p v-if="selected.description">{{ selected.description }}</p><p v-if="!selected.geometry">{{ selected.geometryError||'暂无可显示的任务范围。' }}</p><footer><button :disabled="!selected.geometry" @click="comparison=true"><Picture />历史影像对比</button><button v-if="canOpenTask" class="primary" @click="openTask(selected)">进入工作台 →</button></footer></article>
       </main>
       <aside class="land-right-panel" :class="{'statistics-collapsed':statsCollapsed,'tasks-collapsed':tasksCollapsed}">
         <section class="land-statistics land-panel" :class="{'panel-collapsed':statsCollapsed}"><header><button class="land-panel-toggle" :aria-expanded="!statsCollapsed" @click="statsCollapsed=!statsCollapsed"><h2>场景统计</h2><span>{{ statsCollapsed?'＋':'−' }}</span></button></header><div class="land-stat-grid"><div><span>{{ supply?'监测任务数':'执法任务数' }}</span><div class="land-stat-value"><b>{{ error||busy?'—':tasks.length }}</b><small>个</small></div></div><div><span>已显示范围</span><div class="land-stat-value"><b>{{ error||busy?'—':tasks.filter(item=>item.geometry).length }}</b><small>个</small></div></div></div><p v-if="geometryWarning">范围数量可能不完整。</p></section>
         <section class="land-task-panel land-panel" :class="{'panel-collapsed':tasksCollapsed}"><header><button class="land-panel-toggle" :aria-expanded="!tasksCollapsed" @click="tasksCollapsed=!tasksCollapsed"><h2>{{ supply?'监测任务':'执法任务' }}</h2><span>{{ tasksCollapsed?'＋':'−' }}</span></button></header><div class="land-task-filters"><input v-model="keyword" placeholder="搜索任务名称、编号" aria-label="搜索场景任务"/><ElSelect v-model="status" :empty-values="[null,undefined]" class="system-select" popper-class="system-select-options" aria-label="筛选任务状态"><ElOption value="" label="全部状态"/><ElOption v-for="[value,label] in statuses" :key="value" :value="value" :label="label"/></ElSelect></div><div class="land-task-items" :aria-busy="busy"><p v-if="busy">正在加载任务及范围…</p><p v-else-if="!visible.length">当前条件下暂无任务</p><button v-for="item in visible" :key="item.id" class="land-task-item" :class="{selected:selected?.id===item.id}" @click="choose(item.id)"><span class="land-task-title">{{ item.name }}</span><span class="land-task-stage">{{ item.statusName||'状态未返回' }}</span><small>{{ item.taskNo||'暂无编号' }}</small></button></div><footer class="land-pagination"><button :disabled="page<=1||busy" @click="page--">上一页</button><span>{{ page }} / {{ pages }}</span><button :disabled="page>=pages||busy" @click="page++">下一页</button></footer></section>
       </aside>
     </div>
+    <LandImageComparison v-if="comparison&&selected?.geometry" :geometry="selected.geometry" :services="services" :before-id="beforeId" :after-id="afterId" @close="comparison=false" @choose="compareChosen" />
   </section>
 </template>

@@ -49,6 +49,8 @@ const html=await renderToString(Vue.createSSRApp(header,{title:'规范工作台'
 assert(html.includes('规范工作台'));assert(!html.includes('不应显示的副标题'),'The common header removes the task subtitle for every workbench')
 const mark=Vue.defineComponent({render:()=>Vue.h('span',{class:'workbench-required-mark'},'*')})
 const formDeps={vue:Vue,'@/stores/user':{useUserStore:()=>user},'@/stores/land-supervision':{useLandSupervisionStore:()=>store},'@/api/task-workflow':{},'@/utils/land-workflow':workflow,'@/utils/inspection-files':{},'@/utils/land-supervision':{landGeometryCenter:()=>[119.9,32.5],formatLandTime:value=>value||'未记录'},'@/workspace-components/shared/WorkbenchRequiredMark.vue':{default:mark}}
+formDeps['@/api/workbench-users']={getWorkbenchUsers:async()=>({users:[]})}
+formDeps['@/utils/forestry-workflow']={forestrySectionDispatcher:()=>undefined}
 for(const key of ['@/workspace-components/shared/WorkflowAssigneePicker.vue','@/workspace-components/non-grain/UavReviewPhotoPicker.vue','@/workspace-components/non-grain/ReviewPhotoViewport.vue'])formDeps[key]={default:noop}
 const form=load(compileScript(parse(readFileSync('src/workspace-components/land-supervision/LandWorkflowNodePanel.vue','utf8')).descriptor,{id:'node-form',inlineTemplate:true}).content,formDeps).default
 function formTask(key,editable=true){const actual={...node,nodeKey:key};return {...task,stage:key,currentNode:{...actual,key,canOperate:editable},workflowNodes:[{key,instance:actual}]}}
@@ -56,6 +58,7 @@ const fieldHtml=await renderToString(Vue.createSSRApp(form,{task:formTask('FIELD
 assert.match(fieldHtml,/<input[^>]+type="date"[^>]+required/)
 assert.match(fieldHtml,/<textarea[^>]+required/)
 assert.match(fieldHtml,/<span><span class="workbench-required-mark">\*<\/span>采集日期<\/span>/,'The required mark and label stay in the same row')
+assert.match(fieldHtml,/科室审核办理人/)
 const auditHtml=await renderToString(Vue.createSSRApp(form,{task:formTask('SECTION_AUDIT'),nodeKey:'SECTION_AUDIT'}))
 assert.match(auditHtml,/type="radio"[^>]+value="NO_PROBLEM"[^>]+required/)
 assert.match(auditHtml,/type="radio"[^>]+value="PROBLEM"[^>]+required/)

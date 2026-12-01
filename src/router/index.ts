@@ -85,6 +85,7 @@ router.beforeEach(async (to, from) => {
     if(topicRequest&&to.params.tab==='data')return {name:'recognition',params:{tab:'topics'},query:{topic:to.query.topic}}
   }
   if(to.name==='workspace'&&['new-illegal-land-warning','existing-illegal-land-rectification'].includes(resolveWorkspaceSceneId(String(to.params.sceneId||'')))&&!isNaturalResourcesTopicDepartment(user))return {name:'forbidden',query:{from:to.fullPath}}
+  if(to.name==='workspace'&&user.currentUser?.role==='ADMIN'&&['new-illegal-land-warning','existing-illegal-land-rectification','forestry-enforcement','land-supply-inspection'].includes(resolveWorkspaceSceneId(String(to.params.sceneId||''))))return {name:'forbidden',query:{from:to.fullPath}}
   if (to.name === 'login') return firstAccessiblePath(user.hasPermission)
   const redirectedSection = to.redirectedFrom?.path
   if (redirectedSection === '/uav-tasks') {
