@@ -21,6 +21,26 @@ const FORESTRY_CURRENT_KEYS: Record<string, string> = {
   RECTIFY_FOREST: 'forest-rectify', SECTION_RECHECK: 'section-recheck', FINISH_FOREST: 'forest-finish',
 }
 
+/** 沿审核实例的前驱链查找本轮实地采集，链断裂时不借用其他轮次。 */
+export function forestryFieldForAudit(flow: TaskWorkflow | undefined, auditId: string): WorkflowNode | undefined {
+  if (!flow || !auditId) return undefined
+  const nodes = [...flow.timeline, ...(flow.currentNode ? [flow.currentNode] : [])]
+  const audit = nodes.find(item => String(item.id) === auditId && item.prevNodeInstId != null) || nodes.find(item => String(item.id) === auditId)
+  if (!audit || audit.nodeKey !== 'SECTION_AUDIT') return undefined
+  let current: WorkflowNode = audit
+  const visited = new Set([auditId])
+  while (current.prevNodeInstId != null) {
+    const id: string = String(current.prevNodeInstId)
+    if (visited.has(id)) return undefined
+    visited.add(id)
+    const previous: WorkflowNode | undefined = nodes.find(item => String(item.id) === id)
+    if (!previous) return undefined
+    if (previous.nodeKey === 'FIELD_COLLECT') return previous.status === 'COMPLETED' ? previous : undefined
+    current = previous
+  }
+  return undefined
+}
+
 /** Locate the completed section dispatch preceding this field-node instance. */
 export function forestrySectionDispatcher(flow: TaskWorkflow | undefined, fieldNodeId: string): WorkflowNode | undefined {
   if (!flow || !fieldNodeId) return undefined

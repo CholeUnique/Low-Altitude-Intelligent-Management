@@ -4,6 +4,8 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { TaskAbnormal } from '@/api/governance-task'
 import type { MapServiceItem } from '@/api/map-service'
+import type { LandGeometry } from '@/types/land-supervision'
+import { moveBoundaryVertex } from '@/utils/spot-boundary-edit'
 import SpotLocationPanel from './SpotLocationPanel.vue'
 import {
   createMapServiceLayer,
@@ -44,6 +46,8 @@ const props = withDefaults(defineProps<{
   /** 新增图斑时复用当前地理影像窗口进行圈画。 */
   drawingMode?: SpotDrawingMode
   draftCoordinates?: Array<[number, number]>
+  editGeometry?: LandGeometry
+  editDisabled?: boolean
 }>(), { drawingMode: 'off', draftCoordinates: () => [] })
 
 const emit = defineEmits<{
@@ -51,6 +55,7 @@ const emit = defineEmits<{
   'view-change': [view: SynchronizedMapView]
   'draw-point': [period: number, coordinate: [number, number], mapServiceId?: string | number]
   'finish-drawing': []
+  'update:edit-geometry': [geometry: LandGeometry]
 }>()
 const container = ref<HTMLElement>()
 const locationOpen = ref(false)
@@ -66,6 +71,9 @@ let spotBoundaryLayer: L.Layer | undefined
 let draftShapeLayer: L.Layer | undefined
 let draftVertexLayer: L.LayerGroup | undefined
 let draftHoverLayer: L.Layer | undefined
+let editShapeLayer: L.GeoJSON | undefined
+let editVertexLayer: L.LayerGroup | undefined
+let draggingVertex = false
 let applyingSynchronizedView = false
 let imageReady = false
 const synchronizationSource = Symbol('spot-map')
@@ -176,7 +184,7 @@ function renderDraftHover(latlng: L.LatLng) {
 }
 
 function updateDrawingMode() {
-  const hideOriginalBoundary = ['available', 'active', 'blocked'].includes(props.drawingMode)
+  const hideOriginalBoundary = Boolean(props.editGeometry) || ['available', 'active', 'blocked'].includes(props.drawingMode)
   const canvas = container.value
   if (canvas) canvas.style.cursor = isDrawingOnThisMap() ? drawingCursor : ''
   if (!isDrawingOnThisMap()) clearDraftHover()
@@ -185,6 +193,31 @@ function updateDrawingMode() {
     else if (!hideOriginalBoundary && map && !map.hasLayer(spotBoundaryLayer)) spotBoundaryLayer.addTo(map)
   }
   renderDraftBoundary()
+}
+
+function renderEditGeometry() {
+  editShapeLayer?.remove(); editShapeLayer = undefined
+  if (!map || props.thumbnail || !props.editGeometry || !(props.period.kind === 'map-service' || props.period.bounds)) {
+    editVertexLayer?.remove(); editVertexLayer = undefined
+    updateDrawingMode(); return
+  }
+  editShapeLayer = L.geoJSON(props.editGeometry, { pane: 'spot-drawing', style: { color: '#ff836f', weight: 3, fillOpacity: .24, interactive: false } }).addTo(map)
+  if (!draggingVertex) {
+    editVertexLayer?.remove()
+    editVertexLayer = L.layerGroup().addTo(map)
+    const polygons = props.editGeometry.type === 'Polygon' ? [props.editGeometry.coordinates] : props.editGeometry.coordinates
+    polygons.forEach((polygon, pi) => polygon.forEach((ring, ri) => ring.slice(0, -1).forEach((point, vi) => {
+      const marker = L.marker([point[1]!, point[0]!], { pane: 'spot-drawing', draggable: !props.editDisabled, icon: L.divIcon({ className: 'spot-edit-vertex', iconSize: [12, 12] }) }).addTo(editVertexLayer!)
+      marker.on('dragstart', () => { draggingVertex = true })
+      marker.on('drag', () => {
+        if (!props.editGeometry) return
+        const position = marker.getLatLng()
+        emit('update:edit-geometry', moveBoundaryVertex(props.editGeometry, pi, ri, vi, position.lng, position.lat))
+      })
+      marker.on('dragend', () => { void nextTick(() => { draggingVertex = false; renderEditGeometry() }) })
+    })))
+  }
+  updateDrawingMode()
 }
 
 function handleMapClick(event: L.LeafletMouseEvent) {
@@ -324,6 +357,7 @@ onMounted(async () => {
   map.on('mousemove', handleMapMouseMove)
   map.on('mouseout', handleMapMouseOut)
   updateDrawingMode()
+  renderEditGeometry()
   if (props.period.kind !== 'image' || props.period.bounds) enableViewSynchronization()
   resizeObserver = new ResizeObserver(() => {
     if (resizeFrame !== undefined) window.cancelAnimationFrame(resizeFrame)
@@ -335,6 +369,7 @@ onMounted(async () => {
 watch(() => props.synchronizedView, (view) => applySynchronizedView(view))
 watch(() => props.drawingMode, updateDrawingMode)
 watch(() => props.draftCoordinates, renderDraftBoundary, { deep: true })
+watch(() => [props.editGeometry, props.editDisabled], renderEditGeometry, { deep: true })
 
 onBeforeUnmount(() => {
   if (resizeFrame !== undefined) window.cancelAnimationFrame(resizeFrame)
@@ -346,6 +381,8 @@ onBeforeUnmount(() => {
   spotBoundaryLayer = undefined
   draftShapeLayer?.remove()
   draftVertexLayer?.remove()
+  editShapeLayer?.remove()
+  editVertexLayer?.remove()
   clearDraftHover()
   map?.off('move', scheduleMapViewPublish)
   map?.off('click', handleMapClick)
@@ -370,13 +407,15 @@ onBeforeUnmount(() => {
     <div v-if="!thumbnail && period.kind === 'map-service' && referenceImageryError" class="imagery-layer-error">{{ referenceImageryError }}</div>
     <div v-if="!thumbnail && period.kind === 'empty'" class="empty-imagery">暂无多期影像</div>
     <div v-else-if="!thumbnail && period.kind === 'image' && imageError" class="empty-imagery empty-imagery--error">关联影像加载失败</div>
-    <div v-if="!thumbnail && drawingMode === 'available'" class="drawing-prompt">在此窗口点选第一个边界点</div>
+    <div v-if="!thumbnail && editGeometry && (period.kind === 'map-service' || period.bounds)" class="drawing-prompt drawing-prompt--preview">拖动顶点调整图斑边界</div>
+    <div v-else-if="!thumbnail && drawingMode === 'available'" class="drawing-prompt">在此窗口点选第一个边界点</div>
     <div v-else-if="!thumbnail && drawingMode === 'preview'" class="drawing-prompt drawing-prompt--preview">新增图斑边界预览</div>
     <div v-if="!thumbnail && drawingMode === 'blocked'" class="drawing-blocked"></div>
   </div>
 </template>
 
 <style scoped>
+.spot-map :deep(.spot-edit-vertex) { background:#ffdc55; border:2px solid #fff; border-radius:50%; box-shadow:0 1px 5px #001b2f; cursor:move; }
 .spot-map { position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden; background: #dce8ee; }
 .spot-map--empty { background: #d2d9de; }
 .spot-map__canvas { position: absolute; inset: 0; }

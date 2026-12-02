@@ -25,9 +25,9 @@ const deps = {
   '@/utils/task-workflow-state': { canOperateWorkflowNode: (node, id) => node?.status === 'PROCESSING' && node.assigneeId === id },
   '@/utils/geometry-location': load(readFileSync('src/utils/geometry-location.ts', 'utf8'), {}),
   '@/api/workbench-users': { getWorkbenchUsers: async () => ({ users: [{ id: 'u2', deptId: '2', username: 'handler' }] }) },
-  '@/utils/forestry-workflow': { forestrySectionDispatcher: value => value?.timeline?.find(node => node.nodeKey === 'SECTION_DISPATCH') },
+  '@/utils/forestry-workflow': { forestrySectionDispatcher: value => value?.timeline?.find(node => node.nodeKey === 'SECTION_DISPATCH'), forestryFieldForAudit: () => undefined },
   '@/stores/user': { useUserStore: () => user },
-  ...Object.fromEntries(['@/workspace-components/shared/WorkflowAssigneePicker.vue','@/workspace-components/shared/WorkbenchRequiredMark.vue','@/workspace-components/shared/DeadlinePicker.vue','@/components/task-center/TaskHistory.vue','@/workspace-components/non-grain/UavReviewPhotoPicker.vue'].map(id => [id, {}])),
+  ...Object.fromEntries(['@/workspace-components/shared/WorkflowAssigneePicker.vue','@/workspace-components/shared/WorkbenchRequiredMark.vue','@/workspace-components/shared/DeadlinePicker.vue','@/components/task-center/TaskHistory.vue','@/workspace-components/non-grain/UavReviewPhotoPicker.vue','@/workspace-components/spot-identification/SpotDateTimePicker.vue','./ForestryFieldMaterials.vue'].map(id => [id, {}])),
 }
 const source = readFileSync('src/workspace-components/forestry/ForestryWorkflowPanel.vue', 'utf8').replace('</script>', 'defineExpose({ spotCenter, openMediaMatch, useMatchedPhoto, pendingMatch, matchError, submit, recipient, description, checker, checkTime, spotResults })\n</script>')
 const component = load(compileScript(parse(source).descriptor, { id: 'forestry-photo-test' }).content, deps).default

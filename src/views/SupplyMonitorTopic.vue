@@ -7,6 +7,7 @@ import { monitorPage, monitorCreate, monitorRanges, saveMonitorRange, type Monit
 import { getTaskWorkflow } from '@/api/task-workflow'
 import { myTaskWorkState } from '@/utils/task-workflow-state'
 import { defaultMonitorNodes } from '@/utils/monitor-node-defaults'
+import { monitorErrorMessage, monitorNodeTime } from '@/utils/monitor-time'
 import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 
 const router = useRouter(), user = useUserStore()
@@ -42,7 +43,7 @@ async function load() {
 function newTask() { creating.value = true; name.value = ''; rangeId.value = ''; rangeName.value = ''; coordinates.value = []; drawing.value = false; nodes.value = defaultMonitorNodes(props.sceneCode); error.value = '' }
 async function create() {
   if (busy.value) return
-  if (!name.value.trim() || !nodes.value.length || nodes.value.some(n => !n.name.trim() || !n.time) || intervalInvalid.value) { error.value = '请填写任务名称和所有节点名称、时间，并确保相邻节点间隔超过 7 天。'; return }
+  if (!name.value.trim() || !nodes.value.length || nodes.value.some(n => !n.name.trim() || !monitorNodeTime(n.time)) || intervalInvalid.value) { error.value = '请填写任务名称和所有节点名称、有效时间，并确保相邻节点间隔超过 7 天。'; return }
   if (!rangeId.value && (!drawing.value || !rangeName.value.trim() || coordinates.value.length < 3)) { error.value = '请选择已有范围，或绘制至少三个点并填写范围名称。'; return }
   if (drawing.value && !rangeId.value && !canDraw.value) { error.value = '绘制范围需要管理员或部门管理员权限。'; return }
   busy.value = true; error.value = ''
@@ -52,10 +53,10 @@ async function create() {
       const range = await saveMonitorRange(rangeName.value.trim(), JSON.stringify({ type: 'Polygon', coordinates: [ring] }), user.activeDeptId, props.sceneCode)
       rangeId.value = String(range.id); ranges.value.push({ id: range.id, name: rangeName.value.trim() }); drawing.value = false
     }
-    await monitorCreate({ deptId: user.activeDeptId, sceneCode: props.sceneCode, name: name.value.trim(), topicObjectId: rangeId.value, nodes: nodes.value.map(n => ({ name: n.name.trim(), nodeTime: `${n.time}:00` })) })
+    await monitorCreate({ deptId: user.activeDeptId, sceneCode: props.sceneCode, name: name.value.trim(), topicObjectId: rangeId.value, nodes: nodes.value.map(n => ({ name: n.name.trim(), nodeTime: monitorNodeTime(n.time)! })) })
     creating.value = false; page.value = 1
     await load()
-  } catch (e) { error.value = e instanceof Error ? e.message : '创建失败，请重试'; if (rangeId.value) error.value += '；范围已保存，可直接重试创建任务。' } finally { busy.value = false }
+  } catch (e) { error.value = monitorErrorMessage(e, '创建失败，请重试'); if (rangeId.value) error.value += '；范围已保存，可直接重试创建任务。' } finally { busy.value = false }
 }
 function open(task: MonitorTask) { if (user.currentUser?.role !== 'ADMIN' && accessibleTasks.value.has(String(task.id))) void router.push({ name: 'workspace', params: { sceneId: props.sceneCode, taskId: String(task.id) } }) }
 async function changePage(delta: number) { page.value += delta; await load() }
