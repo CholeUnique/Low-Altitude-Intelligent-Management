@@ -12,6 +12,7 @@ import LandSupervisionTopicView from '@/views/LandSupervisionTopicView.vue'
 import LandRecognitionView from '@/views/LandRecognitionView.vue'
 import SupplyMonitorTopic from '@/views/SupplyMonitorTopic.vue'
 import SceneTaskMapView from '@/views/SceneTaskMapView.vue'
+import ForestryScopeView from '@/views/ForestryScopeView.vue'
 import EngineeringFacilitiesOverview from '@/views/EngineeringFacilitiesOverview.vue'
 import EngineeringFacilitiesDashboard from '@/views/EngineeringFacilitiesDashboard.vue'
 import EngineeringFacilityLedger from '@/views/EngineeringFacilityLedger.vue'
@@ -187,7 +188,8 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
                   <button :class="{selected:facilityPage==='ledger'}" :aria-current="facilityPage==='ledger'?'page':undefined" @click="selectTopic(topic.id,'ledger')">设施台账</button>
                 </div>
                 <div v-if="(isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id))&&selectedTopic?.id===topic.id" class="topic-scene-menu" aria-label="专题页面">
-                  <button :class="{selected:route.query.view!=='recognition'}" @click="selectLandPage(topic.id)">专题总览</button>
+                  <button :class="{selected:route.query.view!=='recognition'&&route.query.view!=='objects'}" @click="selectLandPage(topic.id)">专题总览</button>
+                  <button v-if="topic.id==='FOREST_LAW_ENFORCE'" :class="{selected:route.query.view==='objects'}" @click="router.push({name:'recognition',params:{tab:'topics'},query:{topic:topic.id,view:'objects'}})">监管对象</button>
                   <button :class="{selected:route.query.view==='recognition'}" @click="selectLandPage(topic.id,true)">分析管理</button>
                 </div>
               </template>
@@ -218,6 +220,7 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
         <EngineeringFacilityLedger v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='ledger'" />
         <SupplyMonitorTopic v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isMonitorTopic(selectedTopic.id)&&route.query.view==='monitor'" :key="`monitor:${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as 'LAND_RECLAMATION_SUPERVISE' | 'LAND_SUPPLY_POST_SUPERVISE'" @back="selectLandPage(selectedTopic.id)" />
         <SpotIdentificationPanel v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isSceneMapTopic(selectedTopic.id)&&route.query.view==='recognition'" :key="`scene-spots:${user.activeDeptId}:${selectedTopic.id}`" :scoped-scene-code="selectedTopic.id" :tasks="governanceTasks.filter(task => task.sceneCode === selectedTopic?.id)" :task-loading="loading" :task-error="error" />
+        <ForestryScopeView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic?.id==='FOREST_LAW_ENFORCE'&&route.query.view==='objects'" :key="`forest-scopes:${user.activeDeptId}`" />
         <SceneTaskMapView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isSceneMapTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id" @monitor="router.push({name:'recognition',params:{tab:'topics'},query:{topic:selectedTopic.id,view:'monitor'}})" />
         <LandRecognitionView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isLandSupervisionTopic(selectedTopic.id)&&route.query.view==='recognition'" :key="`recognition:${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as LandSceneCode" />
         <LandSupervisionTopicView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isLandSupervisionTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as LandSceneCode" />

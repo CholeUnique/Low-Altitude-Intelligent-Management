@@ -13,7 +13,7 @@ import { useUserStore } from '@/stores/user'
 import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
 import { getBizSceneAssignees } from '@/api/scene'
 import { getRecognitionSpotTypes, type RecognitionAbnormalTypeOption } from '@/api/recognition-spot'
-import { saveLandRecognition, deleteUploadedLandObject, createLandRecognitionTask, getLandRecognitionPage, getLandRecognitionDetail, type LandRecognitionItem } from '@/api/land-recognition'
+import { updateLandRecognition, saveLandRecognition, deleteUploadedLandObject, createLandRecognitionTask, getLandRecognitionPage, getLandRecognitionDetail, type LandRecognitionItem } from '@/api/land-recognition'
 import { ApiBusinessError } from '@/api/client'
 import { landPolygons } from '@/utils/land-supervision-adapter'
 import { formatLandTime } from '@/utils/land-supervision'
@@ -39,12 +39,13 @@ watch(()=>[active.value?.taskId,user.currentUser?.id,user.activeDeptId],async()=
   if(!id)return
   try{const flow=await getTaskWorkflow(id);if(request===flowVersion&&alive)taskFlow.value=flow}catch{/* 无法验证参与身份时不显示工作台入口。 */}
 })
-const taskName=ref('')
+const taskName=ref(''),taskSource=ref<LandRecognitionItem>()
+const imagePickerOpen=ref(false),pendingBeforeId=ref(''),pendingAfterId=ref('')
 const taskNameSource=ref('')
 const sceneName=computed(()=>warning.value?'新增违法违规用地智能预警':'全程监测违法违规用地整改')
 const executingDeptName=computed(()=>user.currentUser?.deptList?.find(item=>String(item.deptId)===String(user.activeDeptId))?.deptName||user.currentUser?.deptName||user.organization.name)
 const sourceLabel=(item:LandRecognitionItem)=>item.sourceType==='UPLOAD'?'SHP 上传':['DRAW','HAND_DRAW'].includes(item.sourceType||'')?'人工圈定':item.sourceType==='RECOGNITION'?'识别导入':'后台专题对象'
-const editingId=ref('')
+const editingId=ref(''),editingSource=ref<LandRecognitionItem>()
 const draft=ref<LandGeometry>(),drawing=ref(false),uncertain=ref(false),dispatchOpen=ref(false)
 const map=ref<InstanceType<typeof LandSceneMap>>(),focus=ref<LandGeometry>(),view=ref<{center:[number,number];zoom:number;source:symbol}>()
 let version=0,detailVersion=0,alive=true
@@ -53,12 +54,12 @@ const canCreateActive=computed(()=>warning.value||active.value?.sourceType==='UP
 const geometry=computed(()=>draft.value||landPolygons(active.value?.boundaryGeoJson))
 const featureCollection=computed(()=>geometry.value?{type:'FeatureCollection' as const,features:[{type:'Feature' as const,geometry:geometry.value,properties:{}}]}:undefined)
 const before=computed(()=>services.value.find(item=>String(item.id)===beforeId.value)),after=computed(()=>services.value.find(item=>String(item.id)===afterId.value))
-const canSave=computed(()=>!editingId.value&&warning.value&&canWrite.value&&!busy.value&&!drawing.value&&!uncertain.value&&draft.value&&title.value.trim()&&description.value.trim()&&abnormalType.value&&afterId.value)
+const canSave=computed(()=>warning.value&&(!editingId.value||Number.isInteger(editingSource.value?.version))&&canWrite.value&&!busy.value&&!drawing.value&&!uncertain.value&&draft.value&&title.value.trim()&&description.value.trim()&&abnormalType.value&&(editingId.value||beforeId.value&&afterId.value&&beforeId.value!==afterId.value))
 const statuses=[{value:-1,label:'待生成任务'},{value:0,label:'可生成任务'},{value:4,label:'审核驳回'}]
 const statusLabel=(spot:LandRecognitionItem)=>spot.taskId?'已生成任务':statuses.find(item=>item.value===spot.handleStatus)?.label||'未知状态'
 async function loadPage(){
   const request=++version;loading.value=true;error.value=''
-  try{const page=await getLandRecognitionPage({deptId:user.activeDeptId,sceneCode:props.sceneCode,keyword:keyword.value.trim()||undefined,handleStatus:status.value===''?undefined:status.value,pageNum:pageNum.value,pageSize:10});if(request!==version||!alive)return;records.value=page.records;total.value=page.total;if(active.value){const item=page.records.find(item=>item.id===active.value?.id);if(item)active.value={...active.value,...item,geometryIssue:item.geometryIssue||active.value.geometryIssue,boundaryGeoJson:item.boundaryGeoJson||active.value.boundaryGeoJson};else if(!draft.value&&!drawing.value&&!dispatchOpen.value)active.value=undefined}if(!active.value&&!draft.value&&!drawing.value&&page.records[0])await choose(page.records[0])}
+  try{const page=await getLandRecognitionPage({deptId:user.activeDeptId,sceneCode:props.sceneCode,keyword:keyword.value.trim()||undefined,handleStatus:status.value===''?undefined:status.value,pageNum:pageNum.value,pageSize:10});if(request!==version||!alive)return;records.value=page.records;total.value=page.total;if(active.value){const item=page.records.find(item=>item.id===active.value?.id);if(item)active.value={...active.value,...item,geometryIssue:item.geometryIssue||active.value.geometryIssue,boundaryGeoJson:item.boundaryGeoJson||active.value.boundaryGeoJson};else if(!draft.value&&!drawing.value&&!dispatchOpen.value&&!imagePickerOpen.value)active.value=undefined}if(!active.value&&!draft.value&&!drawing.value&&!imagePickerOpen.value&&page.records[0])await choose(page.records[0])}
   catch(reason){if(request===version)error.value=reason instanceof Error?reason.message:'图斑列表读取失败'}
   finally{if(request===version)loading.value=false}
 }
@@ -77,16 +78,24 @@ function search(){pageNum.value=1;void loadPage()}
 function start(kind:'plot'|'region'){
   if(busy.value||!warning.value||kind!=='plot')return
   error.value='';message.value=''
-  if(!beforeId.value&&!afterId.value){error.value='请先选择参考影像，再圈定图斑。';return}
-  if(uncertain.value){error.value='上次保存结果尚未确认，请先刷新列表核对已保存图斑。';return}
-  detailVersion++;active.value=undefined;focus.value=undefined;editingId.value='';draft.value=undefined;title.value='';description.value='';abnormalType.value='';foundTime.value='';drawing.value=true
+  if(uncertain.value){error.value='上次保存结果尚未确认，请先刷新图斑列表核对已保存图斑。';return}
+  detailVersion++;active.value=undefined;taskSource.value=undefined;taskNameSource.value='';focus.value=undefined;editingId.value='';editingSource.value=undefined;draft.value=undefined;title.value='';description.value='';abnormalType.value='';foundTime.value='';drawing.value=false;view.value=undefined
+  pendingBeforeId.value=beforeId.value;pendingAfterId.value=afterId.value;imagePickerOpen.value=true
+
 }
+function confirmImagery(){
+  if(!pendingBeforeId.value||!pendingAfterId.value||pendingBeforeId.value===pendingAfterId.value)return
+  if(![pendingBeforeId.value,pendingAfterId.value].every(id=>services.value.some(item=>String(item.id)===id))){error.value='所选影像已不可用，请刷新影像目录后重试。';return}
+  beforeId.value=pendingBeforeId.value;afterId.value=pendingAfterId.value;imagePickerOpen.value=false;drawing.value=true
+}
+function openTaskDialog(spot=active.value){if(!spot)return;taskSource.value={...spot};dispatchOpen.value=true}
+
 function drawn(kind:'region'|'plot',polygon:GeoJSON.Polygon){
   if(!warning.value||kind!=='plot')return
   detailVersion++;drawing.value=false;draft.value=polygon;error.value='';message.value=''
 }
 async function choose(item:LandRecognitionItem){
-  if(busy.value||draft.value||drawing.value)return
+  if(busy.value||draft.value||drawing.value||imagePickerOpen.value)return
   const request=++detailVersion;active.value=item;error.value='';message.value=''
   try{const detail=await getLandRecognitionDetail({deptId:user.activeDeptId,id:item.id});if(request!==detailVersion||!alive)return;if(detail.sceneCode!==props.sceneCode)throw new Error('图斑所属场景不一致');active.value={...detail,area:detail.area??item.area};const shape=landPolygons(detail.boundaryGeoJson);if(shape)focus.value=shape;const ids=detail.mapServices.map(item=>String(item.id));if(ids[0])beforeId.value=ids[0];if(ids[1]||ids[0])afterId.value=ids[1]||ids[0]!}
   catch(reason){if(request===detailVersion)error.value=reason instanceof Error?reason.message:'图斑详情读取失败'}
@@ -94,23 +103,25 @@ async function choose(item:LandRecognitionItem){
 async function save(){
   if(!canSave.value||!draft.value)return
   busy.value=true;error.value='';message.value=''
-  try{const spot=await saveLandRecognition({deptId:user.activeDeptId,sceneCode:props.sceneCode,title:title.value.trim(),description:description.value.trim(),abnormalType:abnormalType.value,abnormalTypeName:types.value.find(item=>item.code===abnormalType.value)?.name,regionIds:[],beforeImageId:beforeId.value||undefined,afterImageId:afterId.value,foundTime:foundTime.value||undefined,mapServiceIds:[...new Set([beforeId.value,afterId.value].filter(Boolean))],geometryGeojson:JSON.stringify(draft.value)});if(!alive)return;draft.value=undefined;active.value=spot;focus.value=landPolygons(spot.boundaryGeoJson);message.value='识别图斑已保存，可直接生成任务。';dispatchOpen.value=true;pageNum.value=1;await loadPage()}
-  catch(reason){if(!(reason instanceof ApiBusinessError))uncertain.value=true;error.value=(reason instanceof Error?reason.message:'保存失败')+(uncertain.value?' 请刷新图斑列表核对，勿重复保存。':'')}
+  try{const editing=!!editingId.value;const persist=editing?updateLandRecognition:saveLandRecognition;const spot=await persist({id:editingId.value,version:editingSource.value?.version ?? -1,rawRemark:editingSource.value?.rawRemark,deptId:user.activeDeptId,sceneCode:props.sceneCode,title:title.value.trim(),description:description.value.trim(),abnormalType:abnormalType.value,abnormalTypeName:types.value.find(item=>item.code===abnormalType.value)?.name,regionIds:editing?editingSource.value?.regionIds||[]:[],beforeImageId:beforeId.value||undefined,afterImageId:afterId.value,foundTime:foundTime.value||undefined,mapServiceIds:[...new Set([beforeId.value,afterId.value].filter(Boolean))],geometryGeojson:JSON.stringify(draft.value)});if(!alive)return;draft.value=undefined;editingId.value='';editingSource.value=undefined;active.value=spot;focus.value=landPolygons(spot.boundaryGeoJson);message.value=editing?'图斑已更新，关联任务范围同步生效。':'识别图斑已保存，可直接生成任务。';if(!editing)openTaskDialog(spot);pageNum.value=1;await loadPage()}
+  catch(reason){if(!(reason instanceof ApiBusinessError))uncertain.value=true;error.value=(reason instanceof ApiBusinessError&&reason.code==='10820'?'此图斑已被其他人修改，请取消编辑并重新读取后再调整。':reason instanceof Error?reason.message:'保存失败')+(uncertain.value?' 请刷新图斑列表核对，勿重复保存。':'')}
   finally{busy.value=false}
 }
 function editBoundary(){
   if(!warning.value||!active.value||busy.value||!canWrite.value)return
+  if(!Number.isInteger(active.value.version)){error.value='图斑缺少版本号，请刷新后重试。';return}
   const shape=landPolygons(active.value.boundaryGeoJson);if(!shape){error.value='当前图斑没有有效边界。';return}
-  editingId.value=active.value.id;draft.value=JSON.parse(JSON.stringify(shape));focus.value=shape
+  editingId.value=active.value.id;editingSource.value={...active.value};draft.value=JSON.parse(JSON.stringify(shape));focus.value=shape
   title.value=active.value.title;description.value=active.value.description;abnormalType.value=active.value.abnormalType;foundTime.value=active.value.foundTime||''
-  message.value='可拖动边界顶点或重新绘制预览；当前服务尚不支持覆盖保存，原图斑不会被改动。'
+  message.value='可拖动顶点或重绘边界；保存后覆盖原图斑，已关联任务的范围同步更新。'
 }
 async function createTask(){
-  if(!active.value||busy.value||!taskName.value.trim())return
-  if(!canCreateActive.value){error.value='整改任务仅接收预警转接任务或上传的已确认图斑。';return}
+  const source=taskSource.value||active.value
+  if(!source||busy.value||!taskName.value.trim())return
+  if(!warning.value&&source.sourceType!=='UPLOAD'){error.value='整改任务仅接收预警转接任务或上传的已确认图斑。';return}
   busy.value=true;error.value='';message.value=''
-  try{const task=await createLandRecognitionTask(user.activeDeptId||'',props.sceneCode,active.value.id,priority.value,taskName.value.trim(),{beforeImageId:beforeId.value||undefined,afterImageId:afterId.value||undefined});dispatchOpen.value=false;active.value={...active.value,taskId:task.id,handleStatus:1};message.value='任务已创建';await loadPage()}
-  catch(reason){error.value=reason instanceof Error?reason.message:'任务创建失败';dispatchOpen.value=false;try{active.value=await getLandRecognitionDetail({deptId:user.activeDeptId,id:active.value.id})}catch{/* Keep the known source ID for an explicit refresh. */}}finally{busy.value=false}
+  try{const task=await createLandRecognitionTask(user.activeDeptId||'',props.sceneCode,source.id,priority.value,taskName.value.trim(),{beforeImageId:beforeId.value||undefined,afterImageId:afterId.value||undefined});dispatchOpen.value=false;active.value={...source,taskId:task.id,handleStatus:1};message.value='任务已创建';await loadPage()}
+  catch(reason){error.value=reason instanceof Error?reason.message:'任务创建失败';try{active.value=await getLandRecognitionDetail({deptId:user.activeDeptId,id:source.id})}catch{/* Keep the known source ID for an explicit refresh. */}}finally{busy.value=false}
 }
 function openTask(){if(canOpenTask.value&&active.value?.taskId)void router.push({name:'workspace',params:{sceneId:props.sceneCode,taskId:active.value.taskId}})}
 async function afterImport(){await loadPage()}
@@ -121,9 +132,9 @@ async function deleteObject(){
   catch(reason){error.value=reason instanceof Error?reason.message:'删除失败'}finally{busy.value=false}
 }
 
-function discard(){drawing.value=false;map.value?.stop();draft.value=undefined;editingId.value='';uncertain.value=false;error.value='';message.value='';if(!active.value&&records.value[0])void choose(records.value[0])}
+function discard(){const edited=!!editingId.value;drawing.value=false;map.value?.stop();draft.value=undefined;editingId.value='';editingSource.value=undefined;uncertain.value=false;error.value='';message.value='';if(edited&&active.value)void choose(active.value);else if(!active.value&&records.value[0])void choose(records.value[0])}
 watch(status,search)
-watch(dispatchOpen,open=>{if(open&&active.value&&taskNameSource.value!==active.value.id){taskName.value=`${active.value.title.slice(0,140)} · ${active.value.spotNo}`;taskNameSource.value=active.value.id}})
+watch(dispatchOpen,open=>{const source=taskSource.value||active.value;if(open&&source&&taskNameSource.value!==source.id){taskName.value=`${source.title.slice(0,140)} · ${source.spotNo}`;taskNameSource.value=source.id}})
 void initialize()
 onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
 </script>
@@ -137,24 +148,25 @@ onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
         <nav class="land-recognition-tools" aria-label="违法用地识别操作">
           <button v-if="warning" class="primary" :disabled="busy||drawing||Boolean(draft)||!canWrite||uncertain" @click="start('plot')"><Plus/>新增违法违规用地任务</button>
           <button :disabled="busy||drawing||Boolean(draft)||!canWrite" @click="uploadOpen=true"><Upload/>上传{{ warning?'疑似':'已确认' }}图斑 SHP</button>
-          <button :disabled="loading||busy" @click="loadPage"><Refresh/>刷新</button>
+          <button :disabled="loading||busy||!!draft||drawing" @click="loadPage"><Refresh/>刷新</button>
           <button v-if="warning" disabled title="AI识别将在算法接入后开放">AI识别 · 待接入</button>
         </nav>
         <div class="land-recognition-maps"><section v-for="side in ['before','after']" :key="side" class="land-recognition-map"><header><b>{{ side==='before'?'前期影像':warning?'后期影像':'后期影像' }}</b><ElSelect v-if="side==='before'" v-model="beforeId" class="system-select" popper-class="system-select-options" placeholder="请选择前期影像" aria-label="识别前期影像" :disabled="busy||drawing"><ElOption v-for="item in services" :key="String(item.id)" :value="String(item.id)" :label="item.name"/></ElSelect><ElSelect v-else v-model="afterId" class="system-select" popper-class="system-select-options" placeholder="请选择后期影像" aria-label="识别后期影像" :disabled="busy||drawing"><ElOption v-for="item in services" :key="String(item.id)" :value="String(item.id)" :label="item.name"/></ElSelect></header><LandSceneMap :ref="side==='after'?setMap:undefined" :fit-imagery="true" :regions="[]" :objects="[]" :tasks="[]" :imagery="side==='before'?before:after" :focus="focus" :draft="geometry" :draw-mode="drawing" :editable="!!editingId&&!drawing" :view="view" @view-change="view=$event" @drawing="drawing=$event" @drawn="drawn" @update:draft="draft=$event"/></section></div>
         <footer v-if="warning" class="land-recognition-drawing"><span>{{ drawing?'正在圈定违法用地图斑':'两侧影像均可绘制图斑，右键完成。' }}</span><button v-if="drawing" @click="discard">取消绘制</button></footer>
       </main>
-      <aside class="land-panel land-recognition-details"><header><h2>{{ editingId?'编辑图斑边界':draft?'新建识别图斑':'图斑详情' }}</h2><button v-if="draft||uncertain" :disabled="busy" @click="discard">{{ uncertain?'结束本次保存':'取消新增' }}</button></header><p v-if="error" class="land-error" role="alert">{{ error }}</p><p v-if="message" class="land-recognition-success" role="status">{{ message }}</p>
-        <button v-if="editingId" type="button" :disabled="drawing" @click="drawing=true">重新绘制边界</button><form v-if="draft" class="land-recognition-form" @submit.prevent="save"><label><span>图斑名称 <em>*</em></span><input v-model="title" maxlength="200" required :disabled="busy||uncertain"/></label><label><span>违法类型 <em>*</em></span><ElSelect v-model="abnormalType" class="system-select" popper-class="system-select-options" placeholder="请选择违法类型" :disabled="busy||uncertain" aria-label="违法类型"><ElOption v-for="item in types" :key="item.code" :value="item.code" :label="item.name"/></ElSelect></label><label>发现时间<SpotDateTimePicker v-if="!busy&&!uncertain" v-model="foundTime"/><input v-else :value="foundTime" disabled/></label><label><span>{{ warning?'疑似问题描述':'确认违法情况及依据' }} <em>*</em></span><textarea v-model="description" rows="4" maxlength="1000" required :disabled="busy||uncertain"/></label><p>{{ warning?'保存后可直接生成核查任务，疑似问题由工作台核查确认。':'此处录入已确认的违规用地对象，保存后生成整改任务。' }}</p><button class="primary" :disabled="!canSave"><Plus/>{{ busy?'正在保存…':editingId?'暂不可保存边界修改':'保存识别图斑' }}</button></form>
-        <template v-else-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area==null?'—':(active.area/(2000/3)).toFixed(2)+' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatLandTime(active.foundTime) }}</dd></div></dl><p>{{ active.description||'暂无描述' }}</p><p v-if="active.geometryIssue" class="land-error" role="alert">{{ active.geometryIssue }}</p><div class="land-recognition-buttons"><button v-if="warning&&canWrite" :disabled="busy||!!active.geometryIssue" @click="editBoundary">编辑</button><button v-if="active.sourceType==='UPLOAD'&&!active.taskId" :disabled="busy||!canWrite" @click="deleteOpen=true">删除该上传图斑</button><button v-if="canOpenTask" class="primary" @click="openTask">进入工作台 →</button><button v-else-if="!active.taskId&&[-1,0].includes(active.handleStatus)&&canCreateActive" class="primary" :disabled="busy||!canWrite||!!active.geometryIssue" @click="dispatchOpen=true">生成{{ warning?'核查':'整改' }}任务</button></div></template><TaskLocationPreview v-if="featureCollection" :geo-json="featureCollection" title="图斑位置"/>
+      <aside class="land-panel land-recognition-details"><header><h2>{{ editingId?'编辑图斑边界':draft?'新建识别图斑':'图斑详情' }}</h2><button v-if="draft||uncertain" :disabled="busy" @click="discard">{{ uncertain?'结束本次保存':editingId?'取消编辑':'取消新增' }}</button></header><p v-if="error" class="land-error" role="alert">{{ error }}</p><p v-if="message" class="land-recognition-success" role="status">{{ message }}</p>
+        <button v-if="editingId" type="button" :disabled="drawing" @click="drawing=true">重新绘制边界</button><form v-if="draft" class="land-recognition-form" @submit.prevent="save"><label><span>图斑名称 <em>*</em></span><input v-model="title" maxlength="200" required :disabled="busy||uncertain"/></label><label><span>违法类型 <em>*</em></span><ElSelect v-model="abnormalType" class="system-select" popper-class="system-select-options" placeholder="请选择违法类型" :disabled="busy||uncertain" aria-label="违法类型"><ElOption v-for="item in types" :key="item.code" :value="item.code" :label="item.name"/></ElSelect></label><label>发现时间<SpotDateTimePicker v-if="!busy&&!uncertain" v-model="foundTime"/><input v-else :value="foundTime" disabled/></label><label><span>{{ warning?'疑似问题描述':'确认违法情况及依据' }} <em>*</em></span><textarea v-model="description" rows="4" maxlength="1000" required :disabled="busy||uncertain"/></label><p>{{ editingId?'保存后更新原图斑，关联任务按新范围显示。':warning?'保存后可直接生成核查任务，疑似问题由工作台核查确认。':'此处录入已确认的违规用地对象，保存后生成整改任务。' }}</p><button class="primary" :disabled="!canSave"><Plus/>{{ busy?'正在保存…':editingId?'保存图斑修改':'保存识别图斑' }}</button></form>
+        <template v-else-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area==null?'—':(active.area/(2000/3)).toFixed(2)+' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatLandTime(active.foundTime) }}</dd></div></dl><p>{{ active.description||'暂无描述' }}</p><p v-if="active.geometryIssue" class="land-error" role="alert">{{ active.geometryIssue }}</p><div class="land-recognition-buttons"><button v-if="warning&&canWrite" :disabled="busy||!!active.geometryIssue" @click="editBoundary">编辑</button><button v-if="active.sourceType==='UPLOAD'&&!active.taskId" :disabled="busy||!canWrite" @click="deleteOpen=true">删除该上传图斑</button><button v-if="canOpenTask" class="primary" @click="openTask">进入工作台 →</button><button v-else-if="!active.taskId&&[-1,0].includes(active.handleStatus)&&canCreateActive" class="primary" :disabled="busy||!canWrite||!!active.geometryIssue" @click="openTaskDialog()">生成{{ warning?'核查':'整改' }}任务</button></div></template><TaskLocationPreview v-if="featureCollection" :geo-json="featureCollection" title="图斑位置"/>
       </aside>
     </div>
+    <Teleport to="body"><div v-if="imagePickerOpen" class="land-dialog-mask"><form class="land-dialog land-image-picker" role="dialog" aria-modal="true" aria-label="选择两期对比影像" @submit.prevent="confirmImagery"><header><h2>选择两期对比影像</h2><button type="button" aria-label="关闭影像选择" @click="imagePickerOpen=false">×</button></header><p>先选择前、后两期影像，再在任一侧绘制疑似图斑。</p><label><span>前期影像 <em>*</em></span><ElSelect v-model="pendingBeforeId" class="system-select" popper-class="system-select-options" aria-label="新建任务前期影像" placeholder="请选择前期影像"><ElOption v-for="item in services" :key="String(item.id)" :value="String(item.id)" :label="item.name"/></ElSelect></label><label><span>后期影像 <em>*</em></span><ElSelect v-model="pendingAfterId" class="system-select" popper-class="system-select-options" aria-label="新建任务后期影像" placeholder="请选择后期影像"><ElOption v-for="item in services" :key="String(item.id)" :value="String(item.id)" :label="item.name"/></ElSelect></label><p v-if="!services.length" class="land-error">暂无可用影像，请先配置有权限的影像服务。</p><p v-else-if="pendingBeforeId&&pendingBeforeId===pendingAfterId" class="land-error">请选择两期不同的影像。</p><footer><button type="button" @click="imagePickerOpen=false">取消</button><button class="primary" :disabled="!pendingBeforeId||!pendingAfterId||pendingBeforeId===pendingAfterId">确认并开始绘制</button></footer></form></div></Teleport>
     <LandShpUploadDialog :open="uploadOpen" :scene-code="sceneCode" @close="uploadOpen=false" @imported="afterImport" />
     <Teleport to="body"><div v-if="deleteOpen&&active" class="land-dialog-mask"><section class="land-dialog" role="dialog" aria-modal="true" aria-label="删除上传图斑"><header><h2>删除上传图斑</h2></header><p>确认删除“{{ active.title }}”（{{ active.spotNo }}）？该专题对象将被逻辑删除，上传数据集保留；已有任务的图斑不能直接删除。</p><footer><button type="button" :disabled="busy" @click="deleteOpen=false">取消</button><button type="button" :disabled="busy" @click="deleteObject">确认删除图斑</button></footer><p v-if="error" class="land-error" role="alert">{{ error }}</p></section></div></Teleport>
-    <Teleport to="body"><div v-if="dispatchOpen&&active" class="land-dialog-mask">
+    <Teleport to="body"><div v-if="dispatchOpen&&taskSource" class="land-dialog-mask">
       <form class="land-dialog land-task-create-dialog" role="dialog" aria-modal="true" :aria-label="warning?'创建核查任务':'创建整改任务'" @submit.prevent="createTask">
-        <header><div><h2>创建{{ warning?'核查':'整改' }}任务</h2><p>系统将按“一图斑一任务”生成 1 个任务</p></div><button type="button" :disabled="busy" aria-label="关闭生成任务" @click="dispatchOpen=false">×</button></header>
-        <div class="land-create-summary"><article><span>已选图斑</span><strong>1 <small>处</small></strong></article><article><span>所属场景 · 由图斑确定</span><b>{{ sceneName }}</b></article><article><span>执行部门 · 当前场景</span><b>{{ executingDeptName }}</b></article></div>
-        <section class="land-create-source"><header><b>任务来源图斑</b><span>可自定义任务名称</span></header><article><i>1</i><div><b>{{ active.title }}</b><p>{{ active.spotNo }} · {{ active.abnormalTypeDesc }}</p><label>任务名称 <em>*</em><input v-model="taskName" type="text" maxlength="200" required :disabled="busy" aria-label="任务名称" placeholder="请输入任务名称" /></label></div><small>{{ statusLabel(active) }}</small></article></section>
+        <header><div><h2>生成{{ warning?'核查':'整改' }}任务</h2><p>系统将按“一图斑一任务”生成 1 个任务</p></div><button type="button" :disabled="busy" aria-label="关闭生成任务" @click="dispatchOpen=false">×</button></header>
+        <p v-if="error" class="land-error" role="alert">{{ error }}</p><div class="land-create-summary"><article><span>已选图斑</span><strong>1 <small>处</small></strong></article><article><span>所属场景 · 由图斑确定</span><b>{{ sceneName }}</b></article><article><span>执行部门 · 当前场景</span><b>{{ executingDeptName }}</b></article></div>
+        <section class="land-create-source"><header><b>任务来源图斑</b><span>可自定义任务名称</span></header><article><i>1</i><div><b>{{ taskSource.title }}</b><p>{{ taskSource.spotNo }} · {{ taskSource.abnormalTypeDesc }}</p><label>任务名称 <em>*</em><input v-model="taskName" type="text" maxlength="200" required :disabled="busy" aria-label="任务名称" placeholder="请输入任务名称" /></label></div><small>{{ statusLabel(taskSource) }}</small></article></section>
         <section class="land-create-priority"><div><b>任务优先级</b><p>应用于本次创建的任务</p></div><div class="land-priority-options"><button v-for="item in [{value:0,label:'低'},{value:1,label:'中'},{value:2,label:'高'}]" :key="item.value" type="button" :class="{active:priority===item.value}" :aria-pressed="priority===item.value" :disabled="busy" @click="priority=item.value">{{ item.label }}</button></div></section>
         <p class="land-create-rule"><b>创建规则</b> 一图斑一任务，保留来源图斑与范围，按上方名称创建，由后台最新配置的场景负责人受理并派发。</p>
         <p>当前场景负责人：<b>{{ owner||'未读取到负责人，请先在后台配置' }}</b></p>

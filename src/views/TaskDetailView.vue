@@ -11,6 +11,7 @@ import { getTaskWorkflow, type TaskWorkflow } from '@/api/task-workflow'
 import { taskImageryService } from '@/utils/task-imagery'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { workspaceReturnPath } from '@/utils/workspace-navigation'
 import { useUserStore } from '@/stores/user'
 import CockpitPageLayout from '@/layouts/CockpitPageLayout.vue'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
@@ -23,6 +24,7 @@ import type { GovernanceTaskDetail, GovernanceTaskOperateLog, TaskAbnormal, Task
 const route = useRoute()
 const router = useRouter()
 const user = useUserStore()
+function returnToPrevious(){void router.push(workspaceReturnPath(route.query.returnTo,'/tasks/list'))}
 const detail = ref<GovernanceTaskDetail>()
 const geometry = ref<TaskGeometryFeatureCollection>({ type: 'FeatureCollection', features: [] })
 const loading = ref(false)
@@ -186,11 +188,11 @@ onMounted(() => void loadTask())
 <template>
   <CockpitPageLayout title="任务详情">
     <div v-if="loading" class="task-not-found"><h2>正在加载真实任务详情…</h2></div>
-    <div v-else-if="error || !task" class="task-not-found"><h2>{{ error || '未找到任务' }}</h2><button @click="router.push('/tasks/list')">返回任务列表</button></div>
+    <div v-else-if="error || !task" class="task-not-found"><h2>{{ error || '未找到任务' }}</h2><button @click="returnToPrevious">返回</button></div>
     <div v-else class="detail-layout">
       <aside class="detail-left">
         <section class="detail-panel basic-info">
-          <div class="detail-title"><span class="detail-heading">任务基本信息</span><button class="detail-back" type="button" aria-label="返回任务列表" @click="router.push('/tasks/list')"><span aria-hidden="true">←</span> 返回列表</button></div>
+          <div class="detail-title"><span class="detail-heading">任务基本信息</span><button class="detail-back" type="button" aria-label="返回" @click="returnToPrevious"><span aria-hidden="true">←</span> 返回</button></div>
           <div class="basic-scroll" tabindex="0" aria-label="任务基本信息，可滚动查看"><h2>{{ task.name }}</h2><div class="basic-badges"><em>{{ taskPriorityLabel(task.priority) }}优先级</em></div>
           <button v-if="canOpenWorkspace" class="detail-workspace-button" type="button" @click="openWorkspace">进入工作台 <span aria-hidden="true">→</span></button>
           <div class="basic-key-fields"><article v-for="field in keyFields" :key="field.label" :class="field.kind"><span>{{ field.label }}</span><strong>{{ field.value||'未填写' }}</strong></article></div>
@@ -247,7 +249,7 @@ onMounted(() => void loadTask())
 @media(max-width:900px){.detail-layout{height:auto;grid-template-columns:minmax(0,1fr);overflow:visible}.detail-left{height:360px}.detail-main{grid-template-rows:auto 360px auto}.detail-bottom{grid-template-columns:minmax(0,1fr)}.abnormal-panel,.records-panel{height:360px}.detail-summary-row{grid-template-columns:minmax(0,1fr)}}
 
 .detail-title .detail-heading { color: inherit; font-size: inherit; }
-.detail-title .detail-back { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; border: 0; border-radius: 4px; background: transparent; color: var(--ui-link, #74dcef); cursor: pointer; font-size: 12px; font-weight: 400; }
+.detail-title .detail-back { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 7px 13px; border: 1px solid #35bdd4; border-radius: 6px; background: #0a576f; color: #e0fbff; cursor: pointer; font-size: 13px; font-weight: 600; box-shadow: 0 2px 8px #001d3b30; }
 .detail-back:hover { background: var(--ui-hover, #075177); }
 .detail-back:focus-visible { outline: 2px solid var(--ui-accent, #74dcef); outline-offset: 2px; }
 .detail-title .detail-back span { color: inherit; font-size: 16px; }

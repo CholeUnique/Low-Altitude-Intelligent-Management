@@ -2,6 +2,7 @@ import { apiClient } from './client'
 import { LAND_WARNING_SCENE, LAND_RECTIFICATION_SCENE, type LandSceneCode } from '@/types/land-supervision'
 import { geometryLocation } from '@/utils/geometry-location'
 import hailing from '@/assets/geo/hailing-township-labels.json'
+export type LandShpSceneCode=LandSceneCode|'FOREST_LAW_ENFORCE'
 const topicBounds=geometryLocation({type:'GeometryCollection',geometries:hailing.regions.map(item=>item.geometry)})
 export function uploadedLandGeometryIssue(geometry:unknown) {
   const actual=geometryLocation(geometry)
@@ -15,7 +16,8 @@ export interface LandUploadDataset {
   shareScope?:string;convertTime?:string;convertTarget?:string;uploadTime?:string
   hasTopicObjects?:boolean;importStateUnknown?:boolean
 }
-export function landObjectType(scene:LandSceneCode, purpose?:'SCOPE') {
+export function landObjectType(scene:LandShpSceneCode, purpose?:'SCOPE') {
+  if(scene==='FOREST_LAW_ENFORCE')return 'SCOPE'
   if(purpose==='SCOPE'&&(scene===LAND_WARNING_SCENE||scene===LAND_RECTIFICATION_SCENE))return 'SCOPE'
   if(scene===LAND_WARNING_SCENE)return 'SUSPECT'
   if(scene===LAND_RECTIFICATION_SCENE)return 'CONFIRMED'
@@ -34,7 +36,7 @@ export function landShpFiles(files:File[]) {
   if(files.reduce((sum,file)=>sum+file.size,0)>50*1024*1024)throw new Error('文件组总大小不能超过 50MB。')
   return parts
 }
-export async function uploadLandShp(deptId:string,scene:LandSceneCode,files:File[],datasetName:string):Promise<LandUploadDataset> {
+export async function uploadLandShp(deptId:string,scene:LandShpSceneCode,files:File[],datasetName:string):Promise<LandUploadDataset> {
   landObjectType(scene);landShpFiles(files)
   const form=new FormData()
   files.forEach(file=>form.append('files',file))
@@ -46,7 +48,7 @@ export async function uploadLandShp(deptId:string,scene:LandSceneCode,files:File
   if(result.topicCode&&result.topicCode!==scene)throw new Error('数据已保存，但返回的专题不一致，已停止导入，请联系后端核对。')
   return {...result,id:String(result.id)}
 }
-export async function importLandDataset(deptId:string,scene:LandSceneCode,datasetId:string,nameField?:string,purpose?:'SCOPE') {
+export async function importLandDataset(deptId:string,scene:LandShpSceneCode,datasetId:string,nameField?:string,purpose?:'SCOPE') {
   if(!/^\d+$/.test(datasetId))throw new Error('无效的数据集编号。')
   // Topic import does not reliably set the generic upload convertTime. Check actual source references.
   let read=0
@@ -59,7 +61,7 @@ export async function importLandDataset(deptId:string,scene:LandSceneCode,datase
   }
   return apiClient.post<never,number>('/v1/biz/topic/object/import-from-dataset',{deptId,datasetId,topicCode:scene,objectType:landObjectType(scene,purpose),nameField:nameField||undefined},{timeout:120000})
 }
-export async function savedLandDatasets(deptId:string,scene:LandSceneCode) {
+export async function savedLandDatasets(deptId:string,scene:LandShpSceneCode) {
   landObjectType(scene)
   const page=await apiClient.post<never,{records:LandUploadDataset[];total:number}>('/v1/biz/upload/page',{deptId,shareScope:'TOPIC',topicCode:scene,pageNum:1,pageSize:200})
   try{
@@ -73,7 +75,7 @@ export function deleteLandDataset(datasetId:string) {
   if(!/^\d+$/.test(datasetId))throw new Error('无效的数据集编号。')
   return apiClient.post('/v1/biz/upload/delete',{ids:[datasetId]})
 }
-export async function verifyLandDatasetPlacement(deptId:string,scene:LandSceneCode,datasetId:string,featureCount:number,expected?:ReturnType<typeof geometryLocation>,purpose?:'SCOPE') {
+export async function verifyLandDatasetPlacement(deptId:string,scene:LandShpSceneCode,datasetId:string,featureCount:number,expected?:ReturnType<typeof geometryLocation>,purpose?:'SCOPE') {
   const bounds=expected||topicBounds
   if(!bounds)throw new Error('无法取得位置核验范围。')
   const records:Array<{id:string;lng?:number;lat?:number}>=[]

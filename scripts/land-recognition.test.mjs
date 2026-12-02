@@ -3,11 +3,11 @@ import {readFileSync} from 'node:fs'
 import ts from 'typescript'
 const calls=[],scene='ILLEGAL_LAND_EARLY_WARN'
 const polygon={type:'Polygon',coordinates:[[[119,32],[119.1,32],[119.1,32.1],[119,32]]]}
-let raw={id:'9223372036854775801',topicCode:scene,objectNo:'TO-001',objectType:'SUSPECT',name:'演示',auditStatus:0,geometryJson:JSON.stringify(polygon),remark:JSON.stringify({landRecognition:{description:'演示说明',mapServiceIds:['1','6'],beforeImageId:'1',afterImageId:'6',regionIds:['scope']}})},linked=[],createCount=0,unknownSave=false
+let raw={version:0,id:'9223372036854775801',topicCode:scene,objectNo:'TO-001',objectType:'SUSPECT',name:'演示',auditStatus:0,geometryJson:JSON.stringify(polygon),remark:JSON.stringify({landRecognition:{description:'演示说明',mapServiceIds:['1','6'],beforeImageId:'1',afterImageId:'6',regionIds:['scope']}})},linked=[],createCount=0,unknownSave=false
 const module={exports:{}}
 const source=ts.transpileModule(readFileSync('src/api/land-recognition.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
 new Function('require','module','exports',source)(name=>({
-  './client':{apiClient:{post:async(path,body)=>{calls.push({path,body});if(path.endsWith('/object/delete'))return null;if(path.endsWith('/object/draw'))return unknownSave?{}:raw;if(path.endsWith('/object/detail'))return raw;if(path.endsWith('/object/page'))return {records:[raw],total:1};if(path.endsWith('/object/audit')){raw={...raw,auditStatus:1};return raw}if(path.endsWith('/task/page'))return {records:linked,total:linked.length};assert.fail(path)}}},
+  './client':{apiClient:{post:async(path,body)=>{calls.push({path,body});if(path.endsWith('/object/update')){assert.equal(body.id,String(raw.id));if(body.version!==raw.version)throw new Error('10820 版本冲突');raw={...raw,geometryJson:body.geometryGeojson,name:body.name,remark:body.remark,version:raw.version+1,area:500};return raw}if(path.endsWith('/object/delete'))return null;if(path.endsWith('/object/draw'))return unknownSave?{}:raw;if(path.endsWith('/object/detail'))return raw;if(path.endsWith('/object/page'))return {records:[raw],total:1};if(path.endsWith('/object/audit')){raw={...raw,auditStatus:1};return raw}if(path.endsWith('/task/page'))return {records:linked,total:linked.length};assert.fail(path)}}},
   './land-shp-upload':{uploadedLandGeometryIssue:()=>undefined},
   './land-supervision':{getLandTask:async(deptId,id)=>({id,sceneCode:scene}),createLandTask:async(deptId,input,existingId)=>{calls.push({path:'createLandTask',body:input,existingId});createCount++;return {id:existingId||'2660',sceneCode:scene}}},
   '@/utils/land-supervision-adapter':{landPolygons:value=>typeof value==='string'?JSON.parse(value):value},
@@ -56,3 +56,16 @@ raw={...raw,topicCode:scene,objectType:'SUSPECT',auditStatus:0};linked=[]
 const previousAuditCount=calls.filter(call=>call.path.endsWith('/audit')).length
 await api.createLandRecognitionTask('2',scene,saved.id,1,'无需额外人工审核的核查任务')
 assert.equal(calls.filter(call=>call.path.endsWith('/audit')).length,previousAuditCount,'A pending suspect may create a verification task without confirming a legal violation')
+
+const beforeUpdateDraws=calls.filter(call=>call.path.endsWith('/draw')).length
+raw={...raw,version:0,remark:JSON.stringify({other:{keep:true},landRecognition:{legacyField:'keep'}})}
+const updateInput={...input,id:String(raw.id),version:0,rawRemark:raw.remark,title:'编辑后的图斑',description:'新的说明',beforeImageId:'6',afterImageId:'1'}
+const updated=await api.updateLandRecognition(updateInput)
+assert.equal(updated.id,raw.id);assert.equal(updated.version,1);assert.equal(updated.area,500)
+assert.equal(updated.beforeImageId,'6');assert.equal(updated.afterImageId,'1')
+assert.equal(JSON.parse(raw.remark).other.keep,true);assert.equal(JSON.parse(raw.remark).landRecognition.legacyField,'keep')
+await assert.rejects(api.updateLandRecognition(updateInput),/版本冲突/,'Never refresh the version and overwrite a concurrent edit automatically')
+assert.equal(calls.filter(call=>call.path.endsWith('/draw')).length,beforeUpdateDraws,'Editing must never create a replacement object')
+linked=[{id:'rectified',sceneCode:scene,sourceTopicObjectId:raw.id,description:'no legacy marker',geometryAvailable:true}]
+assert.equal((await api.getLandRecognitionPage({deptId:'2',sceneCode:scene,pageNum:1,pageSize:10})).records[0].taskId,'rectified','Structured source IDs recover associations without parsing descriptions')
+console.log('PASS: in-place versioned editing, conflict protection, metadata preservation and structured task links')

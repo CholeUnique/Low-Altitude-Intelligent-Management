@@ -3,15 +3,15 @@ import { computed, ref, watch } from 'vue'
 import { Upload } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { ApiBusinessError } from '@/api/client'
-import { uploadLandShp,importLandDataset,savedLandDatasets,deleteLandDataset,verifyLandDatasetPlacement,landShpFiles,type LandUploadDataset } from '@/api/land-shp-upload'
+import { uploadLandShp,importLandDataset,savedLandDatasets,deleteLandDataset,verifyLandDatasetPlacement,landShpFiles,type LandShpSceneCode,type LandUploadDataset } from '@/api/land-shp-upload'
 import { geometryLocation } from '@/utils/geometry-location'
 import { parseTopicShapefile,assertTopicGeometry,uploadIsPolygon,type ParsedTopicUpload } from '@/utils/topic-upload'
 import { projectedLandShp } from '@/utils/land-shp-coordinate'
 import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
 import type { TaskGeometryFeatureCollection } from '@/api/governance-task'
-import { LAND_WARNING_SCENE,type LandSceneCode } from '@/types/land-supervision'
+import { LAND_WARNING_SCENE } from '@/types/land-supervision'
 
-const props=defineProps<{open:boolean;sceneCode:LandSceneCode;purpose?:'SCOPE'}>()
+const props=defineProps<{open:boolean;sceneCode:LandShpSceneCode;purpose?:'SCOPE'}>()
 const emit=defineEmits<{close:[];imported:[count:number]}>()
 const user=useUserStore(),warning=computed(()=>props.sceneCode===LAND_WARNING_SCENE)
 const scope=computed(()=>props.purpose==='SCOPE')
@@ -41,7 +41,7 @@ async function choose(event:Event){
     if(request!==version)return
     const preview=parseTopicShapefile({shp:shape,dbf:attributes,prj,cpg,crs:prj?'prj':'EPSG:4326',encoding:'auto'})
     assertTopicGeometry(preview.data,2000)
-    if(!uploadIsPolygon(preview.data))throw new Error('问题图斑必须是面或多面，不能上传点、线图层。')
+    if(!uploadIsPolygon(preview.data))throw new Error(scope.value?'监管范围必须是面或多面，不能上传点、线图层。':'问题图斑必须是面或多面，不能上传点、线图层。')
     if(preview.skippedCount)throw new Error('文件含空几何或已删除记录，请清理后上传，避免遗漏图斑。')
     const projected=projectedLandShp({shp:shape,dbf:attributes,prj,cpg,crs:prj?'prj':'EPSG:4326',encoding:'auto'})
     const stem=shp.name.replace(/\.shp$/i,'')
@@ -51,7 +51,10 @@ async function choose(event:Event){
   finally{if(request===version){busy.value=false;step.value=''}}
 }
 async function submit(){
-  if(busy.value||uncertain.value||datasetImported.value||(!dataset.value&&!parsed.value))return
+  if(busy.value)return
+  if(datasetImported.value){note.value='该数据集已导入当前专题，请点击“完成”返回地图。';return}
+  if(uncertain.value||dataset.value?.importStateUnknown){error.value='导入状态尚未确认，请先刷新已保存数据，避免重复导入。';return}
+  if(!dataset.value&&!parsed.value){error.value='请先选择 Shapefile 文件组。';return}
   busy.value=true;error.value='';note.value=''
   const captured=context.value,scene=props.sceneCode,dept=user.activeDeptId||''
   let sending:'upload'|'import'='upload'
@@ -67,7 +70,7 @@ async function submit(){
     step.value='已保存，正在核验后端返回的图斑位置…'
     await verifyLandDatasetPlacement(dept,scene,dataset.value.id,count,geometryLocation(parsed.value?.data),props.purpose)
     note.value=scope.value?`已导入 ${count} 个监管范围，不会生成疑似图斑或任务。`:`已导入 ${count} 个${warning.value?'疑似问题':'已确认问题'}图斑；尚未生成任务。`
-    dataset.value={...dataset.value,convertTime:new Date().toISOString()};emit('imported',count);await readSaved()
+    dataset.value={...dataset.value,hasTopicObjects:true,importStateUnknown:false};emit('imported',count);await readSaved()
   }catch(reason){
     if(captured!==context.value)return
     uncertain.value=!(reason instanceof ApiBusinessError)
@@ -93,7 +96,7 @@ async function removeDataset(){
     <p v-if="busy" class="land-shp-progress" role="status"><i/>{{ step }}</p><p v-if="error" class="land-error" role="alert">{{ error }}</p><p v-if="note" role="status">{{ note }}</p>
     <details class="land-shp-saved"><summary>已保存数据集（最近 200 条）</summary><button type="button" :disabled="busy" @click="readSaved">刷新已保存数据</button><p v-if="!saved.length">当前专题暂无已保存数据集。</p><article v-for="item in saved" :key="item.id"><span>{{ item.datasetName }} · {{ item.featureCount }} 个 · {{ item.datasetNo }}</span><button type="button" :disabled="busy||!!item.convertTime||item.hasTopicObjects||item.importStateUnknown||(uncertain&&!!dataset)" @click="resume(item)">{{ item.hasTopicObjects?'已有专题图斑':item.convertTime?'已有导入记录':item.importStateUnknown?'导入状态未确认':'继续导入' }}</button><button type="button" :disabled="busy" @click="deleteCandidate=item">删除数据集</button></article></details>
     <section v-if="deleteCandidate" class="land-error" role="alert"><p>删除“{{ deleteCandidate.datasetName }}”？上传数据集和其要素将被逻辑删除；已导入专题的对象不会据此自动清除，需单独删除。权限由后端校验。</p><button type="button" :disabled="busy" @click="deleteCandidate=undefined">取消</button><button type="button" :disabled="busy" @click="removeDataset">确认删除数据集</button></section>
-    <footer><button v-if="dataset&&!uncertain" type="button" :disabled="busy" @click="reset">上传另一组</button><button type="button" :disabled="busy" @click="emit('close')">{{ datasetImported?'完成':'关闭' }}</button><button v-if="!dataset?.convertTime" class="primary" :disabled="busy||uncertain||(!parsed&&!dataset)">{{ busy?'正在处理…':dataset?'导入当前专题':'保存并导入专题' }}</button></footer>
+    <footer><button v-if="dataset&&!uncertain" type="button" :disabled="busy" @click="reset">上传另一组</button><button type="button" :disabled="busy" @click="emit('close')">{{ datasetImported?'完成':'关闭' }}</button><button v-if="!datasetImported" type="submit" class="primary" :disabled="busy||uncertain||dataset?.importStateUnknown||(!parsed&&!dataset)">{{ busy?'正在处理…':dataset?'导入当前专题':'保存并导入专题' }}</button></footer>
   </form></div></Teleport>
 </template>
 <style scoped>

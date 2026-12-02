@@ -3,6 +3,7 @@ import type { TaskWorkflow, WorkflowNode, WorkflowFile } from '@/api/task-workfl
 import { LAND_SCENE_CONFIG, LAND_WARNING_SCENE, type LandSceneCode, type LandGeometry, type LandTask, type LandHistory, type LandEvidence, type LandStatistics, type LandTopicObject, type LandStage } from '@/types/land-supervision'
 
 export interface LandTaskDto {
+  sourceTopicObjectId?:string|number|null
   topicObjectId?:string
   id: string; taskNo: string; name: string; sceneCode: LandSceneCode; taskStatus: number; taskStatusDesc?: string
   description?: string; priority?: number; rangeArea?: number; geometryAvailable?: boolean
@@ -109,7 +110,7 @@ export function landTaskFromBackend(raw: LandTaskDto, options: {geometry?:unknow
       : !supported ? '后端流程或节点与当前场景的流程配置不一致，当前只读。' : undefined)
   return {
     id:String(raw.id),taskNo:raw.taskNo,name:raw.name,sceneCode:raw.sceneCode,geometry:landPolygons(range),
-    sourceTaskId,linkedTaskId,
+    sourceTaskId,linkedTaskId,sourceTopicObjectId:raw.sourceTopicObjectId==null?undefined:String(raw.sourceTopicObjectId),
     regionIds:Array.isArray(saved.regionIds) ? saved.regionIds.map(String) : [],
     description:raw.description || '',priority:raw.priority ?? 1,stage,version:Date.parse(raw.updateTime || raw.createTime || '') || 0,
     areaSqm:raw.rangeArea ?? NaN,createTime:raw.createTime || '',currentHandlerName:current?.assigneeName || '',deadline:raw.rectifyDeadline || current?.deadline,
