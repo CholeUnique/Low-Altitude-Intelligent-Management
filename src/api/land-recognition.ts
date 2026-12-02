@@ -7,12 +7,14 @@ import { landPolygons } from '@/utils/land-supervision-adapter'
 import { uploadedLandGeometryIssue } from './land-shp-upload'
 
 export interface LandRecognitionItem {
+  version?:number;rawRemark?:string
   sourceType?:string;sourceDatasetId?:string;geometryIssue?:string
   id:string;spotNo:string;sceneCode:string;title:string;description:string;abnormalType:string;abnormalTypeDesc:string
   area?:number;foundTime?:string;handleStatus:number;auditStatus:number;taskId?:string
   boundaryGeoJson?:unknown;mapServices:MapServiceItem[];regionIds:string[];beforeImageId?:string;afterImageId?:string
 }
 interface TopicObject {
+  version?:number
   sourceType?:string;sourceDatasetId?:string|number
   id:string|number;objectNo?:string;topicCode:string;objectType:string;name:string;remark?:string;geometryJson?:string
   area?:number;auditStatus:number;createTime?:string
@@ -24,7 +26,7 @@ function normalize(raw:TopicObject,deptId:string):LandRecognitionItem {
   let metadata:Record<string,unknown>={}
   try{metadata=JSON.parse(raw.remark||'{}').landRecognition||{}}catch{/* Legacy remarks remain plain text. */}
   const ids=Array.isArray(metadata.mapServiceIds)?metadata.mapServiceIds.map(String):[]
-  return {geometryIssue:raw.sourceType==='UPLOAD'&&raw.geometryJson?uploadedLandGeometryIssue(landPolygons(raw.geometryJson)):undefined,sourceType:raw.sourceType,sourceDatasetId:raw.sourceDatasetId==null?undefined:String(raw.sourceDatasetId),id:String(raw.id),spotNo:raw.objectNo||String(raw.id),sceneCode:raw.topicCode,title:raw.name,
+  return {version:raw.version,rawRemark:raw.remark,geometryIssue:raw.sourceType==='UPLOAD'&&raw.geometryJson?uploadedLandGeometryIssue(landPolygons(raw.geometryJson)):undefined,sourceType:raw.sourceType,sourceDatasetId:raw.sourceDatasetId==null?undefined:String(raw.sourceDatasetId),id:String(raw.id),spotNo:raw.objectNo||String(raw.id),sceneCode:raw.topicCode,title:raw.name,
     description:typeof metadata.description==='string'?metadata.description:raw.remark||'',
     abnormalType:String(metadata.abnormalType||''),abnormalTypeDesc:String(metadata.abnormalTypeName||metadata.abnormalType||(raw.objectType==='CONFIRMED'?'确认违规用地':'疑似违规用地')),
     area:raw.area,foundTime:String(metadata.foundTime||raw.createTime||''),auditStatus:raw.auditStatus,
@@ -65,13 +67,26 @@ export async function reviewLandRecognition(deptId:string,scene:LandSceneCode,id
   if(scene!=='ILLEGAL_LAND_EARLY_WARN'||spot.auditStatus!==0)throw new Error('只有待审核的预警专题对象可以审核。')
   await apiClient.post(`${prefix}/audit`,{deptId,id,pass:true,opinion:'人工判读通过，提交场景负责人后续核查。以工作台现场核查及负责人确认结论为准。'})
 }
+/** Update the same object with the version opened by the user, never a freshly fetched version. */
+export async function updateLandRecognition(input:RecognitionSpotAddInput & {id:string;version:number;rawRemark?:string;abnormalTypeName?:string;regionIds?:string[];beforeImageId?:string;afterImageId?:string}):Promise<LandRecognitionItem>{
+  if(input.sceneCode!=='ILLEGAL_LAND_EARLY_WARN')throw new Error('当前仅支持编辑预警图斑。')
+  if(!Number.isInteger(input.version)||input.version<0)throw new Error('缺少图斑版本，请重新读取后再编辑。')
+  if(!landPolygons(input.geometryGeojson))throw new Error('图斑边界必须是有效的经纬度面。')
+  let remark:Record<string,unknown>={}
+  try{const parsed=JSON.parse(input.rawRemark||'{}');if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))remark=parsed}catch{if(input.rawRemark)remark.originalRemark=input.rawRemark}
+  const old=remark.landRecognition
+  remark.landRecognition={...(old&&typeof old==='object'&&!Array.isArray(old)?old:{}),description:input.description,abnormalType:input.abnormalType,abnormalTypeName:input.abnormalTypeName,foundTime:input.foundTime,mapServiceIds:input.mapServiceIds,regionIds:input.regionIds,beforeImageId:input.beforeImageId,afterImageId:input.afterImageId}
+  const raw=await apiClient.post<never,TopicObject>(`${prefix}/update`,{deptId:input.deptId,id:input.id,topicCode:input.sceneCode,name:input.title,geometryGeojson:input.geometryGeojson,remark:JSON.stringify(remark),version:input.version})
+  if(String(raw?.id)!==input.id||raw.topicCode!==input.sceneCode||!landPolygons(raw.geometryJson)||!Number.isInteger(raw.version)||(raw.version??-1)<=input.version)throw new Error('图斑更新已受理，但返回结果不完整，请刷新核对。')
+  return normalize(raw,input.deptId||'')
+}
 export async function deleteUploadedLandObject(deptId:string,scene:LandSceneCode,id:string){
   const spot=await getLandRecognitionDetail({deptId,id});assertScene(spot,scene)
   if(spot.sourceType!=='UPLOAD')throw new Error('此入口仅删除上传的图斑。')
   if(await findTask(deptId,scene,spot))throw new Error('图斑已生成任务，请先在任务中心处理关联业务，不能直接删除。')
   return apiClient.post('/v1/biz/topic/object/delete',{ids:[id]})
 }
-interface TaskLink {id:string|number;sceneCode:string;description?:string;geometryAvailable?:boolean;rangeArea?:number}
+interface TaskLink {id:string|number;sceneCode:string;topicObjectId?:string|number;sourceTopicObjectId?:string|number;description?:string;geometryAvailable?:boolean;rangeArea?:number}
 async function listTaskLinks(deptId:string,scene:LandSceneCode):Promise<TaskLink[]>{
   // Task keyword searches names/numbers only; a custom title need not contain the source patch number.
   const records:TaskLink[]=[]
@@ -85,7 +100,7 @@ async function listTaskLinks(deptId:string,scene:LandSceneCode):Promise<TaskLink
   }
 }
 async function findTask(deptId:string,scene:LandSceneCode,spot:LandRecognitionItem,knownTasks?:TaskLink[]):Promise<TaskLink|undefined>{
-  const matches=(knownTasks||await listTaskLinks(deptId,scene)).filter(item=>item.sceneCode===scene&&item.description?.includes(`[专题对象:${spot.id}]`))
+  const matches=(knownTasks||await listTaskLinks(deptId,scene)).filter(item=>item.sceneCode===scene&&(item.sourceTopicObjectId!=null||item.topicObjectId!=null?String(item.sourceTopicObjectId??item.topicObjectId)===spot.id:item.description?.includes(`[专题对象:${spot.id}]`)))
   if(matches.length>1)throw new Error(`专题对象 ${spot.spotNo} 已关联多条任务，请由后台核对，停止再次创建。`)
   return matches[0]
 }

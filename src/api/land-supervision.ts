@@ -108,16 +108,31 @@ export async function getLandTask(deptId: string, taskId: string, userId?: strin
       task.sourceHistory=landTaskFromBackend(sourceTask,{flow:await getTaskWorkflow(task.sourceTaskId)}).history
     }catch(reason){task.topicObjectIssue=`来源预警信息读取失败：${message(reason)}`}
   }
-  const sourceId=detail.value.task.topicObjectId||sourceTask?.topicObjectId||(sourceTask?.description||detail.value.task.description)?.match(/\[专题对象:(\d+)\]/)?.[1]
-  if(sourceId){
+  const raw=detail.value.task
+  type SourceObject={id:string|number;topicCode:string;name:string;objectNo:string;objectType:string;remark?:string;createTime?:string;auditStatus:number;area?:number}
+  const metadata=(source:SourceObject):Record<string,unknown>=>{try{const value=JSON.parse(source.remark||'{}').landRecognition;return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return {}}}
+  const legacyId=(value?:LandTaskDto)=>value?.description?.match(/\[专题对象:(\d+)\]/)?.[1]
+  // The new structured ID belongs to the rectification scene, not to the original warning.
+  const ownId=raw.sourceTopicObjectId??raw.topicObjectId
+  const originId=sourceTask?.sourceTopicObjectId??sourceTask?.topicObjectId??legacyId(sourceTask)
+  const sourceId=ownId??originId??legacyId(raw)
+  if(sourceId!=null){
     try{
-      const source=await apiClient.post<never,{id:string|number;topicCode:string;name:string;objectNo:string;objectType:string;remark?:string;createTime?:string;auditStatus:number;area?:number}>(`${topic}/object/detail`,{deptId,id:sourceId})
-      if(source.topicCode!==(sourceTask?.sceneCode||task.sceneCode))throw new Error('任务来源专题对象所属场景不一致。')
-      let meta:Record<string,unknown>={}
-      try{meta=JSON.parse(source.remark||'{}').landRecognition||{}}catch{/* Legacy remarks are plain text. */}
-      task.topicObject={id:String(source.id),name:source.name,objectNo:source.objectNo,objectType:source.objectType,description:typeof meta.description==='string'?meta.description:source.remark||'',abnormalType:String(meta.abnormalTypeName||meta.abnormalType||source.objectType),foundTime:String(meta.foundTime||source.createTime||''),auditStatus:source.auditStatus,areaSqm:source.area??detail.value.task.rangeArea}
-      const taskImageIds=new Set((detail.value.task.mapServices||[]).map(item=>String(item.id)))
-      // Source metadata restores order, but must not overwrite different imagery selected for this task.
+      const source=await apiClient.post<never,SourceObject>(`${topic}/object/detail`,{deptId,id:String(sourceId)})
+      const expectedScene=ownId!=null?task.sceneCode:sourceTask?.sceneCode||task.sceneCode
+      if(String(source.id)!==String(sourceId)||source.topicCode!==expectedScene)throw new Error('任务来源专题对象编号或所属场景不一致。')
+      let meta=metadata(source)
+      // Older migrated CONFIRMED objects may still lack recognition metadata. Keep their
+      // identity and geometry, supplement only missing metadata from the validated warning.
+      if(ownId!=null&&originId!=null&&String(originId)!==String(ownId)){
+        try{
+          const origin=await apiClient.post<never,SourceObject>(`${topic}/object/detail`,{deptId,id:String(originId)})
+          if(String(origin.id)!==String(originId)||origin.topicCode!==sourceTask?.sceneCode)throw new Error('原始预警图斑不一致。')
+          meta={...metadata(origin),...meta}
+        }catch(reason){task.topicObjectIssue=`原始预警图斑补充信息读取失败：${message(reason)}`}
+      }
+      task.topicObject={id:String(source.id),name:source.name,objectNo:source.objectNo,objectType:source.objectType,description:typeof meta.description==='string'?meta.description:source.remark||'',abnormalType:String(meta.abnormalTypeName||meta.abnormalType||source.objectType),foundTime:String(meta.foundTime||source.createTime||''),auditStatus:source.auditStatus,areaSqm:source.area??raw.rangeArea}
+      const taskImageIds=new Set((raw.mapServices||[]).map(item=>String(item.id)))
       const matchesTaskImages=!taskImageIds.size||[meta.beforeImageId,meta.afterImageId].filter(Boolean).every(id=>taskImageIds.has(String(id)))
       if(matchesTaskImages){
         task.beforeImageId=meta.beforeImageId?String(meta.beforeImageId):task.beforeImageId

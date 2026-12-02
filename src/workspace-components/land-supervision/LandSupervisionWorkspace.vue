@@ -6,6 +6,7 @@ import { workspaceReturnPath } from '@/utils/workspace-navigation'
 import LandWorkflowNodePanel from './LandWorkflowNodePanel.vue'
 import WorkbenchHeader from '@/workspace-components/shared/WorkbenchHeader.vue'
 import TaskAcceptancePanel from '@/workspace-components/shared/TaskAcceptancePanel.vue'
+import ForestryFieldMaterials from '@/workspace-components/forestry/ForestryFieldMaterials.vue'
 import NonGrainImageryComparison from '@/workspace-components/non-grain/NonGrainImageryComparison.vue'
 import TaskRangeThumbnail from '@/components/TaskRangeThumbnail.vue'
 import TaskHistory from '@/components/task-center/TaskHistory.vue'
@@ -47,6 +48,7 @@ const canOperate=computed(()=>Boolean(task.value?.currentNode?.canOperate)&&sele
 const center=computed(()=>task.value?.geometry?landGeometryCenter(task.value.geometry):[0,0] as [number,number])
 const history=computed(()=>task.value?.history.filter(h=>h.nodeKey===selectedKey.value||(selectedKey.value==='CLOSED'&&['CONFIRM_CLOSE','CONFIRM_TRANSFER','APPROVE_CLOSE'].includes(h.action)))||[])
 const allEvidence=computed(()=>[...(task.value?.sourceHistory||[]),...(task.value?.history||[])].flatMap(entry=>entry.evidence))
+const historyFiles=computed(()=>[...new Map(allEvidence.value.map(item=>[item.id,{id:item.id,fileName:item.name}])).values()])
 const geometry=computed<TaskGeometryFeatureCollection>(()=>({type:'FeatureCollection',features:task.value?.geometry?[{type:'Feature',geometry:task.value.geometry,properties:{}}]:[]}))
 const selectedNode=computed(()=>task.value?.workflowNodes?.find(item=>item.key===selectedKey.value)?.instance)
 const selectedName=computed(()=>nodes.value.find(item=>item.key===selectedKey.value)?.name||'任务信息')
@@ -169,7 +171,7 @@ onBeforeUnmount(()=>{version++})
         </form>
         <p v-else-if="store.demo&&!closed&&selectedKey===task.stage" class="land-workspace-readonly">当前账号只能查看，办理权限以后台返回的当前节点授权为准。</p>
           </section>
-          <section v-if="allEvidence.length" class="land-workspace-card"><header><h2>历次图片凭证</h2></header><div class="land-evidence-grid"><button v-for="item in allEvidence" :key="item.id" :disabled="!item.url" @click="photo=item"><img v-if="item.url" :src="item.url" :alt="item.name" /><span>{{ item.name }}</span></button></div></section>
+          <section v-if="allEvidence.length" class="land-workspace-card"><header><h2>历次图片凭证</h2></header><ForestryFieldMaterials v-if="!store.demo" :files="historyFiles" :dept-id="user.activeDeptId" /><div v-else class="land-evidence-grid"><button v-for="item in allEvidence" :key="item.id" :disabled="!item.url" @click="photo=item"><img v-if="item.url" :src="item.url" :alt="item.name" /><span>{{ item.name }}</span></button></div></section>
         </div>
       </div>
     </main>

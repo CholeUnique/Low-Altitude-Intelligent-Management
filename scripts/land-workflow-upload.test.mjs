@@ -70,6 +70,7 @@ await api.importLandDataset('2',types.LAND_WARNING_SCENE,'9223372036854775801','
 assert.equal(calls.filter(call=>call.path.endsWith('/import-from-dataset')).at(-1).body.objectType,'SCOPE','Regulatory uploads must not become suspect patches')
 await api.deleteLandDataset('9223372036854775801')
 assert.deepEqual(calls.at(-1).body,{ids:['9223372036854775801']})
+assert.equal(api.landObjectType('FOREST_LAW_ENFORCE','SCOPE'),'SCOPE');await api.importLandDataset('2','FOREST_LAW_ENFORCE','9223372036854775801','名称','SCOPE');assert.equal(calls.filter(call=>call.path.endsWith('/import-from-dataset')).at(-1).body.topicCode,'FOREST_LAW_ENFORCE');assert.equal(calls.filter(call=>call.path.endsWith('/import-from-dataset')).at(-1).body.objectType,'SCOPE');
 hasExisting=true
 await assert.rejects(api.importLandDataset('2',types.LAND_WARNING_SCENE,'9223372036854775801'),/已有专题图斑/)
 await api.verifyLandDatasetPlacement('2',types.LAND_WARNING_SCENE,'9223372036854775801',1,{west:119.89,east:119.91,south:32.49,north:32.51})

@@ -26,12 +26,12 @@ const imagery = await bundle('src/utils/task-imagery.ts')
 const facilityContext = evaluate(readFileSync('src/workspace-components/farmland-facilities/use-facility-context.ts', 'utf8'), { vue, '@/utils/facility-task': facilityUtils })
 const geometry = { type: 'FeatureCollection', features: [] }
 const facility = { id: '1419', name: '涵洞测试设施', geometryJson: JSON.stringify({ type: 'Point', coordinates: [119.9, 32.4] }) }
-const route = vue.reactive({ params: { taskId: '' } })
+const route = vue.reactive({ params: { taskId: '' },query:{returnTo:'/recognition/topics?topic=FOREST_LAW_ENFORCE'} })
 const user=vue.reactive({allowed:false,currentUser:{id:'me',role:'USER'},hasPermission(key){assert.equal(key,'task-list');return this.allowed}})
 const navigations = [], mounted = [], mediaEditable = [], mapEditable = [], abnormalQueries = []
 let response, workflowResponse
 const child = name => ({ default: { name, setup: (_, { slots }) => () => vue.h('section', { 'data-child': name }, slots.default?.()) } })
-const { descriptor } = parse(readFileSync('src/views/TaskDetailView.vue', 'utf8'))
+const { descriptor } = parse(readFileSync('src/views/TaskDetailView.vue', 'utf8').replace('</script>','defineExpose({returnToPrevious});\n</script>'))
 const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly', inlineTemplate: true }).content, {
   vue: { ...vue, onMounted: callback => mounted.push(callback) },
   'vue-router': { useRoute: () => route, useRouter: () => ({ push: value => navigations.push(value) }) },
@@ -40,6 +40,7 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
   '@/utils/task-workflow-state': workflowState,
   '@/utils/task-list-workflow': workflowProjection,
   '@/utils/task-imagery': imagery,
+  '@/utils/workspace-navigation': await bundle('src/utils/workspace-navigation.ts'),
   '@/workspace-components/farmland-facilities/use-facility-context': facilityContext,
   '@/api/governance-task': {
     getGovernanceTaskDetail: async () => response,
@@ -67,7 +68,8 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
   ].map(name => [name, child(name.split('/').pop())])),
 }).default
 const scope = vue.effectScope()
-const render = scope.run(() => component.setup({}, { expose() {} }))
+let exposed
+const render = scope.run(() => component.setup({}, { expose(value) {exposed=value} }))
 const flush = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
 try {
   for (const sceneCode of ['HIGH_STANDARD_FARMLAND_FACILITY', 'NON_GRAIN']) {
@@ -83,7 +85,8 @@ try {
       user.allowed=allowed
       const html = await renderToString(vue.h({ render }))
       for (const section of ['detail-layout', 'detail-left', 'metric-grid', 'map-info-grid', 'detail-bottom', 'records-panel']) assert(new RegExp(`class="[^"]*\\b${section}\\b[^"]*"`).test(html), `Shared layout missing ${section}`)
-      assert(html.includes('返回任务列表'))
+      assert(html.includes('aria-label="返回"'));assert(!html.includes('返回任务列表'))
+      exposed.returnToPrevious();assert.equal(navigations.pop(),route.query.returnTo,'Return to the actual topic entry, preserving its query')
       const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(match => match[1].replace(/<[^>]+>/g, '')).join(' ')
       assert.equal(buttons.includes('进入工作台'),allowed,'A participant still needs the existing task route permission')
       assert(!/编辑|执行任务|取消任务|核查完成|解绑/.test(buttons), `${sceneCode}/${taskStatus} exposes a write action`)

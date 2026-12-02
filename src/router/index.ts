@@ -118,6 +118,10 @@ router.beforeEach(async (to, from) => {
     const origin = workspaceEntryOrigin(from)
     if (origin && to.query.returnTo !== origin) return { name: 'workspace', params: to.params, query: { ...to.query, returnTo: origin }, hash: to.hash }
   }
+  if(to.name==='task-detail'&&!to.query.returnTo){
+    const origin=workspaceEntryOrigin(from)
+    if(origin&&origin!==to.fullPath)return {name:'task-detail',params:to.params,query:{...to.query,returnTo:origin},hash:to.hash}
+  }
 })
 
 export default router

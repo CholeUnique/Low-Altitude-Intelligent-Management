@@ -41,7 +41,7 @@ export interface LandTask {
   id: string; taskNo: string; name: string; sceneCode: LandSceneCode; regionIds: string[]; geometry?: LandGeometry
   description: string; priority: number; stage: LandStage; version: number; areaSqm: number
   createTime: string; currentHandlerName: string; deadline?: string; conclusion?: 'YES' | 'NO'
-  sourceTaskId?: string; linkedTaskId?: string; beforeImageId?: string; afterImageId?: string
+  sourceTaskId?: string; linkedTaskId?: string; sourceTopicObjectId?:string; beforeImageId?: string; afterImageId?: string
   resultTypeCode?: Exclude<LandResultTypeCode, 'RECTIFY_POINT'>; results?: LandSceneResult[]
   /** Real operations are granted by the server, never inferred from visibility or ADMIN. */
   currentNode?: { id: string; key: string; assigneeName: string; canOperate: boolean }

@@ -46,12 +46,12 @@ assert.equal(taskImagery.beforeImageId,'old-image');assert.equal(taskImagery.aft
 const savedImagery=adapter.landTaskFromBackend({...raw,mapServices:[{id:'fallback-1'},{id:'fallback-2'}]},{geometry:{type:'FeatureCollection',features:[{type:'Feature',geometry:polygon,properties:{landSupervision:{beforeImageId:'chosen-before',afterImageId:'chosen-after'}}}]}})
 assert.equal(savedImagery.beforeImageId,'chosen-before');assert.equal(savedImagery.afterImageId,'chosen-after','Explicit comparison choices take precedence over the task service list')
 
-const taskDetails=new Map()
+const taskDetails=new Map(),objectDetails=new Map()
 const calls=[];let failStats=false,failGeometry=false,detailFailure=false,createTimeout=false
 const apiClient={post:async(path,body)=>{
   calls.push({path,body})
   if(path==='/v1/biz/topic/object/geojson')return collection
-  if(path==='/v1/biz/topic/object/detail')return {id:'2',topicCode:warning,name:'来源专题对象',objectNo:'TO-2',objectType:'SUSPECT',auditStatus:1,area:null,remark:JSON.stringify({landRecognition:{description:'真实判读说明',beforeImageId:'1',afterImageId:'6',regionIds:['scope']}})}
+  if(path==='/v1/biz/topic/object/detail')return objectDetails.get(String(body.id))||{id:'2',topicCode:warning,name:'来源专题对象',objectNo:'TO-2',objectType:'SUSPECT',auditStatus:1,area:null,remark:JSON.stringify({landRecognition:{description:'真实判读说明',beforeImageId:'1',afterImageId:'6',regionIds:['scope']}})}
   if(path==='/v1/biz/topic/task/page')return {records:[raw],total:1,pageNum:body.pageNum,pageSize:body.pageSize}
   if(path==='/v1/biz/statistics/scene-stat'){if(failStats)throw Error('stats failed');return [{sceneCode:warning,abnormalCount:1,metrics:[],taskCount:6,taskStatusCounts:[{status:1,count:3}]}]}
   if(path==='/v1/biz/task/geometry/geojson'){if(failGeometry)throw Error('geometry failed');return collection}
@@ -158,3 +158,16 @@ apiClient.post=async()=>({records:[mapRows[0],mapRows[0]],total:2})
 await assert.rejects(api.listAllLandTaskRanges('2',warning),/重复任务/)
 apiClient.post=initialPost
 console.log('Land API integration: published contracts, geometry/holes, long IDs, statistics units/scope, partial errors, default-flow read-only and resumable task creation passed')
+
+raw.sceneCode=rectification;raw.sourceTaskId='2726';raw.sourceTopicObjectId=15
+raw.description='整改任务说明';raw.mapServices=[{id:'6'},{id:'1'}]
+taskDetails.set('2726',{...raw,id:'2726',sceneCode:warning,sourceTaskId:null,sourceTopicObjectId:null,description:'[专题对象:2] 原预警说明'})
+objectDetails.set('15',{id:15,topicCode:rectification,objectType:'CONFIRMED',objectNo:'TO-CONFIRMED',name:'确认图斑',area:2000,auditStatus:-1,remark:'来源预警转接'})
+const migrated=await api.getLandTask('2',raw.id)
+assert.equal(migrated.topicObject.id,'15','A transferred task uses its own structured CONFIRMED object, not the warning object identity')
+assert.equal(migrated.sourceTopicObjectId,'15');assert.equal(migrated.topicObject.objectType,'CONFIRMED')
+assert.equal(migrated.topicObject.description,'真实判读说明','Legacy migrated objects still recover missing metadata from the validated original warning')
+assert.equal(migrated.beforeImageId,'1');assert.equal(migrated.afterImageId,'6')
+objectDetails.set('15',{...objectDetails.get('15'),topicCode:warning})
+assert.match((await api.getLandTask('2',raw.id)).topicObjectIssue,/不一致/,'Wrong-scene structured objects must never be displayed as the task source')
+console.log('PASS: structured transferred-object identity, legacy metadata supplementation and scene isolation')
