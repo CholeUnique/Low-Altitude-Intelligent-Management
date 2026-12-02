@@ -10,7 +10,8 @@ import { getTaskWorkflow, submitWorkflowNode, uploadWorkflowFiles } from '@/api/
 import { canOperateWorkflowNode } from '@/utils/task-workflow-state'
 import { useUserStore } from '@/stores/user'
 import { getWorkbenchUsers, type WorkbenchUser } from '@/api/workbench-users'
-import { forestrySectionDispatcher } from '@/utils/forestry-workflow'
+import { forestryFieldForAudit, forestrySectionDispatcher } from '@/utils/forestry-workflow'
+import ForestryFieldMaterials from './ForestryFieldMaterials.vue'
 import type { TaskAbnormal } from '@/api/governance-task'
 import type { UavMediaMatch } from '@/api/uav-media-match'
 import { geometryLocation } from '@/utils/geometry-location'
@@ -37,6 +38,8 @@ const requiresRecipient = computed(() => isDispatch.value || isField.value || (i
 const canEdit = computed(() => !busy.value && !loading.value && canOperateWorkflowNode(selectedNode.value, String(user.currentUser?.id || '')) && selectedNode.value?.id === flow.value?.currentNode?.id)
 const title = computed(() => selectedNode.value?.nodeName || '林业执法办理')
 const sectionDispatcher = computed(() => forestrySectionDispatcher(flow.value, selectedNode.value?.id || ''))
+const fieldEvidence = computed(() => node.value === 'SECTION_AUDIT' ? forestryFieldForAudit(flow.value, selectedNode.value?.id || '') : undefined)
+const fieldEvidenceData = computed(() => (fieldEvidence.value?.resultData || {}) as Record<string, unknown>)
 watch([() => props.taskId, () => props.nodeKey, () => selectedNode.value?.id, () => sectionDispatcher.value?.id, () => sectionDispatcher.value?.assigneeId, () => user.activeDeptId, () => user.currentUser?.id], async () => {
   const request = ++recipientVersion
   reviewRecipient.value = undefined; reviewRecipientError.value = ''; reviewRecipientLoading.value = false
@@ -141,7 +144,7 @@ async function submit() {
     <p v-if="errors.length || error" class="error" role="alert">{{ [...errors, error].filter(Boolean).join('；') }}</p>
     <p v-if="!canEdit && !loading" class="note">{{ selectedNode?.status === 'COMPLETED' ? '该节点已办理完成，可点击顶部当前节点继续办理。' : '当前节点只读，只有当前办理人可以提交。' }}</p>
     <div class="columns"><section class="card"><h3>关联图斑</h3><p v-if="!abnormals.length">暂无关联图斑</p><article v-for="spot in abnormals" :key="spot.id"><b>{{ spot.title }}</b><small>{{ spot.spotNo || spot.id }}</small><template v-if="isField"><label><span><WorkbenchRequiredMark />核查结论</span><select v-model="spotResults.find(item => item.abnormalId === spot.id)!.conclusion" :disabled="!canEdit"><option value="">请选择</option><option value="CONFIRMED">有问题或故障</option><option value="NO_PROBLEM">无问题</option></select></label><label><span><WorkbenchRequiredMark />图斑说明</span><textarea v-model="spotResults.find(item => item.abnormalId === spot.id)!.remark" :disabled="!canEdit" /></label></template></article><TaskHistory :task="task" :logs="logs" :flow="flow" :spots="abnormals" :loading="loading" /></section>
-      <section class="card"><h3>节点办理</h3><form @submit.prevent="submit"><fieldset :disabled="!canEdit">
+      <section class="card"><section v-if="node === 'SECTION_AUDIT'" class="field-evidence"><h3>实地考察材料</h3><template v-if="fieldEvidence"><p>办理人：{{ fieldEvidence.assigneeName || '未记录' }} · 提交时间：{{ fieldEvidence.submitTime?.replace('T', ' ') || '未记录' }}</p><p v-if="fieldEvidenceData.description">现场核查说明：{{ fieldEvidenceData.description }}</p><ForestryFieldMaterials :files="fieldEvidence.files || []" :dept-id="task?.deptId || selectedNode?.deptId" /></template><p v-else-if="!loading">未找到与当前审核节点关联的已完成实地采集记录，请核查流程前驱信息。</p></section><h3>节点办理</h3><form @submit.prevent="submit"><fieldset :disabled="!canEdit">
         <div v-if="isField" class="handoff-row"><label><span><WorkbenchRequiredMark />核查日期</span><SpotDateTimePicker v-model="checkTime" date-only required /></label><label><span><WorkbenchRequiredMark />核查人</span><input v-model="checker" required /></label></div>
         <label v-if="isField || isRectify"><span><WorkbenchRequiredMark />{{ isField ? '现场核查说明' : '整改说明' }}</span><textarea v-model="description" required /></label>
         <label v-if="isDispatch || isReview || isFinish">{{ isFinish ? '归档说明' : '办理意见' }}<textarea v-model="opinion" /></label>
@@ -162,5 +165,6 @@ async function submit() {
 .forest-page{height:100%;overflow:auto;padding:16px;background:#eef3f8;color:#29475a}.forest-page header,.card{padding:16px;background:#fff;border:1px solid #dbe6ee;border-radius:7px}.forest-page header{display:flex;align-items:center;gap:20px;margin-bottom:12px}.forest-page h2{font-size:18px;margin:0}.columns{display:grid;grid-template-columns:minmax(260px,1fr) minmax(340px,1.4fr);gap:12px}.card h3{margin:0 0 14px}.card article{padding:12px 0;border-bottom:1px solid #e5edf2}.card small{display:block;color:#79909f}.card label{display:grid;gap:6px;margin:12px 0}.card input,.card select,.card textarea{box-sizing:border-box;width:100%;padding:8px;border:1px solid #cbdce6;border-radius:4px;font:inherit}.card textarea{min-height:70px}.card fieldset{border:0;padding:0;margin:0}.card button{padding:9px 22px;color:white;background:#168bd2;border:0;border-radius:4px}.card button:disabled{opacity:.5}.note{color:#587486}.error{color:#a73737;background:#fff2f2;padding:10px}
 .handoff-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.handoff-row :deep(.assignee-picker){min-width:0;margin:12px 0;padding:0;border:0;border-radius:0;gap:6px;font:inherit;color:inherit}.handoff-row :deep(.assignee-label){display:block;margin:0;font-weight:inherit;line-height:20px}.handoff-row :deep(.assignee-picker select){height:38px}.handoff-row>label{min-width:0}.handoff-row>label>span{line-height:20px}.handoff-row :deep(.deadline-trigger){height:38px}
 .forest-material-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.forest-material-actions input{flex:1 1 220px;min-width:0}.forest-material-actions button{padding:8px 12px;border:1px solid #bdd9e9;background:#f3f9fd;color:#2875a4;font-size:13px;cursor:pointer}
+.field-evidence{padding-bottom:18px;margin-bottom:18px;border-bottom:1px solid #e5edf2}.field-evidence p{color:#587486;font-size:13px}
 @media(max-width:1100px){.handoff-row{grid-template-columns:1fr;gap:0}}
 </style>

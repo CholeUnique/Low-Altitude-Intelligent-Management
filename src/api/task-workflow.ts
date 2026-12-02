@@ -9,6 +9,7 @@ export interface WorkflowFile {
   fileSize?: number
   uploadBy?: string
   createTime?: string
+  viewUrl?: string
 }
 
 export interface WorkflowNode {
@@ -61,6 +62,26 @@ export function uploadWorkflowFiles(nodeInstId: string, files: File[]) {
 }
 export function deleteWorkflowFile(fileId: string) {
   return apiClient.post<never, void>('/v1/workflow/file/delete', undefined, { params: { fileId } })
+}
+
+/** 节点附件使用 POST 二进制接口，不能将 viewUrl 直接作为 img 地址。 */
+export async function viewWorkflowFile(fileId: string, deptId?: string): Promise<Blob> {
+  let blob: Blob
+  try {
+    blob = await apiClient.post<never, Blob>('/v1/workflow/file/view', { fileId, ...(deptId ? { deptId } : {}) }, { responseType: 'blob', timeout: 60000 })
+  } catch (reason) {
+    const data = (reason as { response?: { data?: unknown; status?: number } })?.response
+    if (data?.data instanceof Blob && /json/i.test(data.data.type)) {
+      try { const body = JSON.parse(await data.data.text()) as { msg?: string }; if (body.msg) throw new Error(body.msg) } catch (error) { if (!(error instanceof SyntaxError)) throw error }
+    }
+    if (data?.status === 404) throw new Error('附件不存在或已被清理。')
+    throw reason
+  }
+  if (!(blob instanceof Blob) || !blob.size) throw new Error('附件内容为空。')
+  if (/json/i.test(blob.type)) {
+    try { const body = JSON.parse(await blob.text()) as { msg?: string }; throw new Error(body.msg || '附件读取失败。') } catch (error) { if (!(error instanceof SyntaxError)) throw error; throw new Error('附件读取失败。') }
+  }
+  return blob
 }
 
 function normalizeNode(raw: WorkflowNode): WorkflowNode {

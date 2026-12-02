@@ -145,4 +145,11 @@ assert.match(viewSource, /if \(flow\?\.defaultNodeKey\) return flow\.defaultNode
 assert.match(viewSource, /startTaskWorkflow/, '未启动流程时提供启动入口')
 assert.match(viewSource, /class="workflow-notice"/, '未启动流程时的提示条')
 
+const priorField = node('FIELD_COLLECT', 'COMPLETED', 'field-old', { files: [{ id: '34', fileName: '旧.jpg' }] })
+const currentField = node('FIELD_COLLECT', 'COMPLETED', '291', { files: [{ id: '35', fileName: '相同.jpg' }, { id: '36', fileName: '相同.jpg' }] })
+const auditNode = node('SECTION_AUDIT', 'PROCESSING', 'audit', { prevNodeInstId: '291' })
+const auditFlow = { timeline: [priorField, currentField, auditNode], currentNode: auditNode }
+assert.deepEqual(forestry.forestryFieldForAudit(auditFlow, 'audit').files.map(file => file.id), ['35', '36'], '审核必须读取本轮实地采集的两个不同附件')
+assert.equal(forestry.forestryFieldForAudit({ ...auditFlow, timeline: [priorField, { ...auditNode, prevNodeInstId: 'missing' }], currentNode: { ...auditNode, prevNodeInstId: 'missing' } }, 'audit'), undefined, '前驱缺失不能借用旧轮次材料')
+assert.equal(forestry.forestryFieldForAudit({ ...auditFlow, timeline: [priorField, { ...currentField, status: 'PROCESSING' }, auditNode] }, 'audit'), undefined, '未完成的采集记录不能冒充审核材料')
 console.log('场景流程绑定：林业执法与土地供后巡查的节点、状态、可进入性与工作台接线一致')

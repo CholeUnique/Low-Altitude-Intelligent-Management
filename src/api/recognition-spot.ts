@@ -126,6 +126,11 @@ export interface RecognitionSpotDetailQuery {
   deptId?: string
 }
 
+/** 更新单个识别图斑，而不是覆盖整个任务范围。 */
+export function updateRecognitionSpotGeometry(input: { deptId?: string; abnormalId: string; geometry: GeoJSON.Polygon | GeoJSON.MultiPolygon }) {
+  return apiClient.post<never, { geojson: string; area?: number; abnormal?: { id: string | number; lng?: number; lat?: number; area?: number; handleStatus?: number; updateTime?: string }; skippedTerminalTaskIds?: Array<string | number> }>('/v1/biz/task/geometry/abnormal-update', { ...input, coordinateSystem: 'EPSG:4326' })
+}
+
 export interface RecognitionSpotPage {
   records: RecognitionSpotItem[]
   total: number

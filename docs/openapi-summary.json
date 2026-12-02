@@ -1,13 +1,725 @@
 {
   "title": "TzScene 用户认证与管理 API",
   "version": "v1.0.0",
-  "count": 60,
+  "count": 234,
   "rows": [
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/add",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "新增设施",
+      "req": "BizFacilityAddReq",
+      "res": "BaseRspBizFacilityVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/delete",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "删除设施",
+      "req": "BizFacilityIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/detail",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "设施详情",
+      "req": "BizFacilityIdReq",
+      "res": "BaseRspBizFacilityVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/geojson",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "设施地图范围查询（GeoJSON）",
+      "req": "BizFacilityGeojsonReq",
+      "res": "BaseRspJsonNode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/import/layers",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "图层要素导入（部门管理员）",
+      "req": "BizFacilityLayerImportReq",
+      "res": "BaseRspBizFacilityLayerImportVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/import/layers/preview",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "图层要素导入预览",
+      "req": "BizFacilityLayerImportReq",
+      "res": "BaseRspBizFacilityLayerImportVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/page",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "设施分页",
+      "req": "BizFacilityPageReq",
+      "res": "BaseRspPageVOBizFacilityVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/qrcode",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "生成设施二维码（PNG）",
+      "req": "BizFacilityQrcodeReq",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/qrcode/content",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "生成通用内容二维码（PNG）",
+      "req": "BizFacilityQrcodeContentReq",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/report",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "设施问题上报（multipart，可带现场照片）",
+      "req": "",
+      "res": "BaseRspBizFacilityReportVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/report/image/view",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "上报照片查看（二进制流）",
+      "req": "BizFacilityReportImageViewReq",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/statistics/by-region",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "按区划统计",
+      "req": "BizFacilityIdReq",
+      "res": "BaseRspListBizFacilityRegionStatVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/statistics/by-status",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "按状态统计",
+      "req": "BizFacilityIdReq",
+      "res": "BaseRspListBizStatItemVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/statistics/overall",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "总体统计",
+      "req": "BizFacilityIdReq",
+      "res": "BaseRspBizFacilityStatisticsVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/type/options",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "设施类型选项",
+      "req": "",
+      "res": "BaseRspListMetaOptionVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/facility/update",
+      "tags": "专题分析-高标准农田设施管理",
+      "summary": "修改设施",
+      "req": "BizFacilityUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/monitor/task/{taskId}/fetch",
+      "tags": "专题分析-通用监测任务",
+      "summary": "手动触发拉取",
+      "req": "",
+      "res": "BaseRspMonitorFetchResultVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/monitor/task/create",
+      "tags": "专题分析-通用监测任务",
+      "summary": "创建监测任务",
+      "req": "MonitorTaskCreateReq",
+      "res": "BaseRspBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/monitor/task/delete",
+      "tags": "专题分析-通用监测任务",
+      "summary": "删除监测任务",
+      "req": "MonitorTaskOpReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/monitor/task/detail/{taskId}",
+      "tags": "专题分析-通用监测任务",
+      "summary": "监测任务详情",
+      "req": "",
+      "res": "BaseRspBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/monitor/task/page",
+      "tags": "专题分析-通用监测任务",
+      "summary": "监测任务分页",
+      "req": "MonitorPageReq",
+      "res": "BaseRspPageVOBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/monitor/task/status",
+      "tags": "专题分析-通用监测任务",
+      "summary": "暂停/启动监测",
+      "req": "MonitorTaskOpReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/monitor/task/update-nodes",
+      "tags": "专题分析-通用监测任务",
+      "summary": "全量替换监测节点",
+      "req": "MonitorNodeUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/add",
+      "tags": "智能识别-异常图斑",
+      "summary": "手工新增识别图斑",
+      "req": "BizSpotAddReq",
+      "res": "BaseRspBizSpotCreateVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/api-import",
+      "tags": "智能识别-异常图斑",
+      "summary": "接口导入识别图斑（预留）",
+      "req": "BizSpotAddReq",
+      "res": "BaseRspBizSpotCreateVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/detail",
+      "tags": "智能识别-异常图斑",
+      "summary": "识别图斑详情",
+      "req": "BizSpotIdReq",
+      "res": "BaseRspBizSpotVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/ignore",
+      "tags": "智能识别-异常图斑",
+      "summary": "忽略识别图斑",
+      "req": "BizSpotIdsReq",
+      "res": "BaseRspBizSpotOperateVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/page",
+      "tags": "智能识别-异常图斑",
+      "summary": "识别图斑分页",
+      "req": "BizSpotPageReq",
+      "res": "BaseRspPageVOBizSpotVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/review",
+      "tags": "智能识别-异常图斑",
+      "summary": "人工审核识别图斑",
+      "req": "BizSpotIdsReq",
+      "res": "BaseRspBizSpotOperateVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/revoke",
+      "tags": "智能识别-异常图斑",
+      "summary": "撤销识别图斑",
+      "req": "BizSpotIdsReq",
+      "res": "BaseRspBizSpotOperateVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/type/list",
+      "tags": "智能识别-异常图斑",
+      "summary": "场景可用异常类型列表",
+      "req": "BizSpotTypeListReq",
+      "res": "BaseRspListBizAbnormalTypeOptionVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/upload/confirm",
+      "tags": "智能识别-异常图斑",
+      "summary": "上传导入识别图斑-第二步：映射确认落库（已废弃）",
+      "req": "BizSpotConfirmReq",
+      "res": "BaseRspBizSpotCreateVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/upload/preview",
+      "tags": "智能识别-异常图斑",
+      "summary": "上传导入识别图斑-第一步：解析预览（multipart，已废弃）",
+      "req": "",
+      "res": "BaseRspBizSpotPreviewVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/result/detail",
+      "tags": "业务成果",
+      "summary": "成果详情（按角色裁剪）",
+      "req": "BizResultIdReq",
+      "res": "BaseRspBizResultVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/result/download",
+      "tags": "业务成果",
+      "summary": "下载成果文件",
+      "req": "BizResultFileIdReq",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/result/image/list",
+      "tags": "业务成果",
+      "summary": "任务影像清单",
+      "req": "BizImageListReq",
+      "res": "BaseRspListBizImageVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/result/page",
+      "tags": "业务成果",
+      "summary": "成果批次分页",
+      "req": "BizResultPageReq",
+      "res": "BaseRspPageVOBizResultVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/result/parse",
+      "tags": "业务成果",
+      "summary": "手动触发解析（管理员）",
+      "req": "BizResultIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/result/upload",
+      "tags": "业务成果",
+      "summary": "上传成果（管理员，multipart）",
+      "req": "",
+      "res": "BaseRspBizResultVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/add",
+      "tags": "业务场景",
+      "summary": "新增场景（管理员/部门管理员）",
+      "req": "BizSceneAddReq",
+      "res": "BaseRspBizSceneVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/assignee/add",
+      "tags": "业务场景",
+      "summary": "新增场景初始派发负责人（管理员/部门管理员）",
+      "req": "BizSceneAssigneeAddReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/assignee/query",
+      "tags": "业务场景",
+      "summary": "场景初始派发负责人查询",
+      "req": "BizSceneAssigneeQueryReq",
+      "res": "BaseRspListBizSceneAssigneeVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/assignee/update",
+      "tags": "业务场景",
+      "summary": "修改场景初始派发负责人（管理员/部门管理员）",
+      "req": "BizSceneAssigneeUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/delete",
+      "tags": "业务场景",
+      "summary": "删除场景（管理员/部门管理员）",
+      "req": "BizSceneIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/detail",
+      "tags": "业务场景",
+      "summary": "场景详情",
+      "req": "BizSceneIdReq",
+      "res": "BaseRspBizSceneVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/list",
+      "tags": "业务场景",
+      "summary": "场景列表",
+      "req": "BizSceneListReq",
+      "res": "BaseRspListBizSceneVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/status",
+      "tags": "业务场景",
+      "summary": "启用/停用场景（管理员/部门管理员）",
+      "req": "BizSceneStatusReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/scene/update",
+      "tags": "业务场景",
+      "summary": "修改场景（管理员/部门管理员）",
+      "req": "BizSceneUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/statistics/abnormal-summary",
+      "tags": "业务统计",
+      "summary": "异常汇总",
+      "req": "BizStatisticsReq",
+      "res": "BaseRspBizAbnormalSummaryVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/statistics/count-by-dept",
+      "tags": "业务统计",
+      "summary": "部门横向对比（管理员）",
+      "req": "BizStatisticsReq",
+      "res": "BaseRspListBizDeptStatItemVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/statistics/custom-stat",
+      "tags": "业务统计",
+      "summary": "部门定制统计",
+      "req": "BizStatisticsReq",
+      "res": "BaseRspBizCustomStatVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/statistics/flight-summary",
+      "tags": "业务统计",
+      "summary": "飞行统计（透传无人机）",
+      "req": "BizStatisticsReq",
+      "res": "BaseRspUavFlightSummaryVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/statistics/overview",
+      "tags": "业务统计",
+      "summary": "部门业务总览",
+      "req": "BizStatisticsReq",
+      "res": "BaseRspBizOverviewVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/statistics/scene-stat",
+      "tags": "业务统计",
+      "summary": "场景级统计",
+      "req": "BizStatisticsReq",
+      "res": "BaseRspListBizSceneStatVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/statistics/task-summary",
+      "tags": "业务统计",
+      "summary": "任务汇总",
+      "req": "BizStatisticsReq",
+      "res": "BaseRspBizTaskSummaryVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/statistics/trend",
+      "tags": "业务统计",
+      "summary": "业务趋势",
+      "req": "BizStatisticsReq",
+      "res": "BaseRspBizTrendVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/abnormal/create",
+      "tags": "业务任务",
+      "summary": "图斑派生核查任务",
+      "req": "BizAbnormalTaskCreateReq",
+      "res": "BaseRspListBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/abnormal/page",
+      "tags": "业务任务",
+      "summary": "任务异常/图斑分页",
+      "req": "BizAbnormalPageReq",
+      "res": "BaseRspPageVOBizAbnormalVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/cancel",
+      "tags": "业务任务",
+      "summary": "取消任务",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/create",
+      "tags": "业务任务",
+      "summary": "创建任务",
+      "req": "BizTaskCreateReq",
+      "res": "BaseRspBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/delete",
+      "tags": "业务任务",
+      "summary": "删除任务",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/detail",
+      "tags": "业务任务",
+      "summary": "任务详情（按角色裁剪）",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspBizTaskDetailVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/execute",
+      "tags": "业务任务",
+      "summary": "触发执行",
+      "req": "BizTaskExecuteReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/finish",
+      "tags": "业务任务",
+      "summary": "完成任务",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/geometry/abnormal-update",
+      "tags": "业务任务",
+      "summary": "更新识别图斑边界",
+      "req": "AbnormalGeometryUpdateReq",
+      "res": "BaseRspAbnormalGeometryUpdateVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/geometry/geojson",
+      "tags": "业务任务",
+      "summary": "任务几何 FeatureCollection",
+      "req": "BizTaskGeomReq",
+      "res": "BaseRspJsonNode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/geometry/upsert",
+      "tags": "业务任务",
+      "summary": "保存任务范围",
+      "req": "BizTaskGeometryUpsertReq",
+      "res": "BaseRspJsonNode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/media/bind",
+      "tags": "业务任务",
+      "summary": "关联任务影像",
+      "req": "BizTaskMediaBindReq",
+      "res": "BaseRspListBizImageVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/media/set-cover",
+      "tags": "业务任务",
+      "summary": "设置任务封面",
+      "req": "BizTaskMediaCoverReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/media/unbind",
+      "tags": "业务任务",
+      "summary": "解绑任务影像",
+      "req": "BizTaskMediaUnbindReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/my-todo/page",
+      "tags": "业务任务",
+      "summary": "我的待办任务",
+      "req": "BizTaskMyTodoPageReq",
+      "res": "BaseRspPageVOBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/operate-log",
+      "tags": "业务任务",
+      "summary": "任务操作留痕",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspListBizTaskOperateLogVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/page",
+      "tags": "业务任务",
+      "summary": "任务分页",
+      "req": "BizTaskPageReq",
+      "res": "BaseRspPageVOBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/update",
+      "tags": "业务任务",
+      "summary": "修改任务",
+      "req": "BizTaskUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/audit",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "预警疑似违规审核",
+      "req": "TopicAuditReq",
+      "res": "BaseRspTopicObjectVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/delete",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "专题对象批量删除",
+      "req": "TopicObjectIdsReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/detail",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "专题对象详情",
+      "req": "TopicObjectIdReq",
+      "res": "BaseRspTopicObjectVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/draw",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "手工绘制新增专题对象",
+      "req": "TopicDrawReq",
+      "res": "BaseRspTopicObjectVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/geojson",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "专题对象 GeoJSON（FeatureCollection）",
+      "req": "TopicPageReq",
+      "res": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/import-from-dataset",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "从上传数据集转入专题对象",
+      "req": "TopicImportReq",
+      "res": "BaseRspInteger"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/page",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "专题对象分页",
+      "req": "TopicPageReq",
+      "res": "BaseRspPageVOTopicObjectVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/stats",
+      "tags": "专题分析-专题统计",
+      "summary": "专题对象计数（看板）",
+      "req": "TopicPageReq",
+      "res": "BaseRspPageVOTopicObjectVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/object/update",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "覆盖编辑已有图斑",
+      "req": "TopicObjectUpdateReq",
+      "res": "BaseRspTopicObjectVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/stats",
+      "tags": "专题分析-专题统计",
+      "summary": "专题任务状态分布",
+      "req": "TopicPageReq",
+      "res": "BaseRspBizSceneStatVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/topic/task/page",
+      "tags": "专题分析-专题统计",
+      "summary": "专题内任务列表（只读分页）",
+      "req": "BizTaskPageReq",
+      "res": "BaseRspPageVOBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/upload/convert",
+      "tags": "业务-通用上传",
+      "summary": "联动导入识别图斑（PRD §3.4）",
+      "req": "BizUploadConvertReq",
+      "res": "BaseRspBizSpotCreateVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/upload/delete",
+      "tags": "业务-通用上传",
+      "summary": "数据集删除（基于 id）",
+      "req": "BizUploadDeleteReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/upload/page",
+      "tags": "业务-通用上传",
+      "summary": "数据集分页查询（六级共享）",
+      "req": "BizUploadPageReq",
+      "res": "BaseRspPageVOBizUploadDatasetVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/upload/shp/upload",
+      "tags": "业务-通用上传",
+      "summary": "shp 通用上传（自动保存）",
+      "req": "",
+      "res": "BaseRspBizUploadDatasetVO"
+    },
     {
       "method": "POST",
       "path": "/api/v1/dept/add",
       "tags": "部门管理",
-      "summary": "新增部门（管理员）",
+      "summary": "新增部门（管理员/部门管理员）",
       "req": "DeptAddReq",
       "res": "BaseRspDeptVO"
     },
@@ -15,7 +727,7 @@
       "method": "POST",
       "path": "/api/v1/dept/delete",
       "tags": "部门管理",
-      "summary": "删除部门（管理员）",
+      "summary": "删除部门（管理员/部门管理员）",
       "req": "DeptIdReq",
       "res": "BaseRspVoid"
     },
@@ -47,7 +759,7 @@
       "method": "POST",
       "path": "/api/v1/dept/status",
       "tags": "部门管理",
-      "summary": "启用/禁用部门（管理员）",
+      "summary": "启用/禁用部门（管理员/部门管理员）",
       "req": "DeptStatusReq",
       "res": "BaseRspVoid"
     },
@@ -55,9 +767,409 @@
       "method": "POST",
       "path": "/api/v1/dept/update",
       "tags": "部门管理",
-      "summary": "修改部门（管理员）",
+      "summary": "修改部门（管理员/部门管理员）",
       "req": "DeptUpdateReq",
       "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/add",
+      "tags": "地图服务",
+      "summary": "新增地图服务（管理员）",
+      "req": "MapServiceAddReq",
+      "res": "BaseRspMapServiceVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/delete",
+      "tags": "地图服务",
+      "summary": "删除地图服务（管理员）",
+      "req": "MapServiceIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/detail",
+      "tags": "地图服务",
+      "summary": "地图服务详情",
+      "req": "MapServiceIdReq",
+      "res": "BaseRspMapServiceVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/list",
+      "tags": "地图服务",
+      "summary": "地图服务列表",
+      "req": "MapServiceListReq",
+      "res": "BaseRspListMapServiceVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/region/tree",
+      "tags": "地图服务",
+      "summary": "地图服务行政区划树",
+      "req": "MapServiceRegionTreeReq",
+      "res": "BaseRspListMapServiceRegionGroupVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/status",
+      "tags": "地图服务",
+      "summary": "启用/停用地图服务（管理员）",
+      "req": "MapServiceStatusReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/type/options",
+      "tags": "地图服务",
+      "summary": "服务类型/数据类型枚举下拉",
+      "req": "",
+      "res": "BaseRspMapServiceEnumOptionsVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/update",
+      "tags": "地图服务",
+      "summary": "修改地图服务（管理员）",
+      "req": "MapServiceUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/abnormal-type/item/add",
+      "tags": "元数据管理-违法类型配置",
+      "summary": "新增违法类型（部门管理员）",
+      "req": "AbnormalTypeItemAddReq",
+      "res": "BaseRspEffectiveOption"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/abnormal-type/item/delete",
+      "tags": "元数据管理-违法类型配置",
+      "summary": "删除违法类型（部门管理员）",
+      "req": "MetaIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/abnormal-type/item/status",
+      "tags": "元数据管理-违法类型配置",
+      "summary": "启用/停用违法类型（部门管理员）",
+      "req": "MetaStatusReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/abnormal-type/item/update",
+      "tags": "元数据管理-违法类型配置",
+      "summary": "修改违法类型（部门管理员）",
+      "req": "AbnormalTypeItemUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/abnormal-type/list",
+      "tags": "元数据管理-违法类型配置",
+      "summary": "场景违法类型列表",
+      "req": "AbnormalTypeListReq",
+      "res": "BaseRspAbnormalTypeMetaVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/item/add",
+      "tags": "元数据管理",
+      "summary": "新增元数据条目（管理员）",
+      "req": "MetaItemAddReq",
+      "res": "BaseRspMetaItemVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/item/delete",
+      "tags": "元数据管理",
+      "summary": "删除元数据条目（管理员）",
+      "req": "MetaIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/item/detail",
+      "tags": "元数据管理",
+      "summary": "条目详情",
+      "req": "MetaIdReq",
+      "res": "BaseRspMetaItemVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/item/list",
+      "tags": "元数据管理",
+      "summary": "条目列表（管理视图）",
+      "req": "MetaItemListReq",
+      "res": "BaseRspListMetaItemVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/item/status",
+      "tags": "元数据管理",
+      "summary": "启用/停用元数据条目（管理员）",
+      "req": "MetaStatusReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/item/update",
+      "tags": "元数据管理",
+      "summary": "修改元数据条目（管理员）",
+      "req": "MetaItemUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/options",
+      "tags": "元数据管理",
+      "summary": "下拉选项",
+      "req": "MetaTreeReq",
+      "res": "BaseRspListMetaOptionVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/tree",
+      "tags": "元数据管理",
+      "summary": "条目树",
+      "req": "MetaTreeReq",
+      "res": "BaseRspListMetaTreeVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/type/add",
+      "tags": "元数据管理",
+      "summary": "新增元数据类型（管理员）",
+      "req": "MetaTypeAddReq",
+      "res": "BaseRspMetaTypeVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/type/delete",
+      "tags": "元数据管理",
+      "summary": "删除元数据类型（管理员）",
+      "req": "MetaIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/type/detail",
+      "tags": "元数据管理",
+      "summary": "元数据类型详情",
+      "req": "MetaIdReq",
+      "res": "BaseRspMetaTypeVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/type/list",
+      "tags": "元数据管理",
+      "summary": "元数据类型列表",
+      "req": "MetaTypeListReq",
+      "res": "BaseRspListMetaTypeVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/type/status",
+      "tags": "元数据管理",
+      "summary": "启用/停用元数据类型（管理员）",
+      "req": "MetaStatusReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metadata/type/update",
+      "tags": "元数据管理",
+      "summary": "修改元数据类型（管理员）",
+      "req": "MetaTypeUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/oper-log/page",
+      "tags": "系统-操作日志",
+      "summary": "操作日志分页（管理员）",
+      "req": "OperLogPageReq",
+      "res": "BaseRspPageVOOperLogVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/perm/menu/list",
+      "tags": "权限管理",
+      "summary": "权限菜单树",
+      "req": "",
+      "res": "BaseRspListPermMenuVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/perm/user/perm/grant",
+      "tags": "权限管理",
+      "summary": "授予用户部门权限（管理员/部门管理员）",
+      "req": "PermUserPermSaveReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/perm/user/perm/list",
+      "tags": "权限管理",
+      "summary": "查询用户权限明细",
+      "req": "PermUserPermListReq",
+      "res": "BaseRspListPermUserDeptVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/perm/user/perm/revoke",
+      "tags": "权限管理",
+      "summary": "回收用户部门权限（管理员/部门管理员）",
+      "req": "PermUserPermSaveReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/perm/user/perm/save",
+      "tags": "权限管理",
+      "summary": "保存用户部门权限（管理员/部门管理员）",
+      "req": "PermUserPermSaveReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/layer/list",
+      "tags": "智能研判-空间分析",
+      "summary": "可分析图层清单",
+      "req": "SpatialLayerListReq",
+      "res": "BaseRspListSpatialLayerVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/overlay",
+      "tags": "智能研判-空间分析",
+      "summary": "发起两图层叠加面积差异（异步）",
+      "req": "SpatialOverlayReq",
+      "res": "BaseRspSpatialOverlayVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/overlay/detail",
+      "tags": "智能研判-空间分析",
+      "summary": "叠加结果详情",
+      "req": "SpatialResultIdReq",
+      "res": "BaseRspSpatialOverlayVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/overlay/geojson",
+      "tags": "智能研判-空间分析",
+      "summary": "差异图层 FeatureCollection",
+      "req": "SpatialGeojsonReq",
+      "res": "BaseRspJsonNode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/overlay/spot/page",
+      "tags": "智能研判-空间分析",
+      "summary": "差异图斑分页",
+      "req": "SpatialSpotPageReq",
+      "res": "BaseRspPageVOSpatialSpotVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/overlay/status",
+      "tags": "智能研判-空间分析",
+      "summary": "查询叠加分析状态",
+      "req": "SpatialResultIdReq",
+      "res": "BaseRspSpatialOverlayVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/region-clip",
+      "tags": "智能研判-行政区裁切",
+      "summary": "发起行政区边界批量裁切",
+      "req": "SpatialRegionClipReq",
+      "res": "BaseRspSpatialRegionClipVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/region-clip/geojson",
+      "tags": "智能研判-行政区裁切",
+      "summary": "获取单图层裁切结果",
+      "req": "SpatialRegionClipGeojsonReq",
+      "res": "BaseRspJsonNode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/region-clip/status",
+      "tags": "智能研判-行政区裁切",
+      "summary": "查询裁切任务状态",
+      "req": "SpatialRegionClipStatusReq",
+      "res": "BaseRspSpatialRegionClipStatusVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/spot/compare",
+      "tags": "智能研判-空间分析",
+      "summary": "发起图斑对比分析（异步）",
+      "req": "SpatialSpotCompareReq",
+      "res": "BaseRspJsonNode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/spot/compare/status",
+      "tags": "智能研判-空间分析",
+      "summary": "查询图斑对比状态",
+      "req": "SpatialSpotCompareStatusReq",
+      "res": "BaseRspJsonNode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/spatial/spot/compare/upload",
+      "tags": "智能研判-空间分析",
+      "summary": "发起 shp 上传对比分析（异步）",
+      "req": "",
+      "res": "BaseRspJsonNode"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/asset/detail",
+      "tags": "建模成果",
+      "summary": "建模成果详情",
+      "req": "UavAssetIdReq",
+      "res": "BaseRspUavAssetVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/asset/download",
+      "tags": "建模成果",
+      "summary": "手动触发模型下载（管理员）",
+      "req": "UavAssetIdReq",
+      "res": "BaseRspInteger"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/asset/download/file",
+      "tags": "建模成果",
+      "summary": "手动下载单个文件（管理员）",
+      "req": "UavAssetFileIdReq",
+      "res": "BaseRspBoolean"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/asset/page",
+      "tags": "建模成果",
+      "summary": "建模成果分页",
+      "req": "UavAssetPageReq",
+      "res": "BaseRspPageVOUavAssetVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/component/url",
+      "tags": "无人机-开放组件",
+      "summary": "获取开放组件访问URL",
+      "req": "UavComponentUrlReq",
+      "res": "BaseRspString"
     },
     {
       "method": "POST",
@@ -109,6 +1221,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/uav/device/drone-summary",
+      "tags": "无人机-设备",
+      "summary": "飞行器飞行汇总",
+      "req": "UavDroneSummaryReq",
+      "res": "BaseRspListUavDroneSummaryVO"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/uav/device/hms/page",
       "tags": "无人机-设备",
       "summary": "设备 HMS 告警分页",
@@ -149,11 +1269,35 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/uav/flight-plan/devices",
+      "tags": "无人机-飞行计划",
+      "summary": "按计划批量查询关联执行设备",
+      "req": "UavPlanDevicesReq",
+      "res": "BaseRspListUavPlanDeviceVO"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/uav/flight-plan/page",
       "tags": "无人机-飞行计划",
       "summary": "计划分页查询",
       "req": "UavFlightPlanPageReq",
       "res": "BaseRspPageVOUavFlightPlan"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/flight-plan/region/recalculate",
+      "tags": "无人机-飞行计划",
+      "summary": "区划强制重算（管理员）",
+      "req": "UavIdReq",
+      "res": "BaseRspString"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/flight-plan/result/page",
+      "tags": "无人机-飞行计划",
+      "summary": "按飞行计划汇总采集素材分页",
+      "req": "UavFlightPlanResultPageReq",
+      "res": "BaseRspPageVOUavFlightPlanResultVO"
     },
     {
       "method": "POST",
@@ -236,6 +1380,94 @@
       "res": "BaseRspBoolean"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/uav/media/file/{mediaId}",
+      "tags": "无人机-媒体素材",
+      "summary": "素材文件服务（GET 二进制流 / 302 兜底）",
+      "req": "",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/match",
+      "tags": "无人机-媒体素材",
+      "summary": "按坐标匹配最近图片",
+      "req": "UavMediaMatchReq",
+      "res": "BaseRspUavMediaMatchVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/match/raw",
+      "tags": "无人机-媒体素材",
+      "summary": "按坐标匹配最近图片（二进制流）",
+      "req": "UavMediaMatchReq",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/recover",
+      "tags": "无人机-媒体素材",
+      "summary": "恢复下载（支持已清理素材）",
+      "req": "MediaIdReq",
+      "res": "BaseRspUavMediaRecoverVO"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/uav/media/srt/{mediaId}",
+      "tags": "无人机-媒体素材",
+      "summary": "本地 SRT 字幕文件服务（GET 二进制流）",
+      "req": "",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/srt/generate",
+      "tags": "无人机-媒体素材",
+      "summary": "手动触发 SRT 字幕就绪",
+      "req": "MediaIdReq",
+      "res": "BaseRspBoolean"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/uav/media/thumb/{mediaId}",
+      "tags": "无人机-媒体素材",
+      "summary": "本地缩略图服务（GET 二进制流）",
+      "req": "",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/thumb/backfill",
+      "tags": "无人机-媒体素材",
+      "summary": "存量缩略图批量补生成（管理员）",
+      "req": "ThumbBackfillReq",
+      "res": "BaseRspBackfillResult"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/transcode",
+      "tags": "无人机-媒体素材",
+      "summary": "受理视频 H.264 播放转码（异步）",
+      "req": "MediaIdReq",
+      "res": "BaseRspUavMediaTranscodeStatusVO"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/uav/media/transcode/file/{mediaId}",
+      "tags": "无人机-媒体素材",
+      "summary": "本地转码文件服务（GET 二进制流）",
+      "req": "",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/transcode/status",
+      "tags": "无人机-媒体素材",
+      "summary": "查询视频转码状态",
+      "req": "MediaIdReq",
+      "res": "BaseRspUavMediaTranscodeStatusVO"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/uav/project/detail",
       "tags": "无人机-项目",
@@ -258,6 +1490,62 @@
       "summary": "项目分页查询",
       "req": "UavProjectPageReq",
       "res": "BaseRspPageVOUavProject"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/region-boundary/import",
+      "tags": "无人机-行政区划边界",
+      "summary": "导入边界 GeoJSON（管理员）",
+      "req": "",
+      "res": "BaseRspInteger"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/region-boundary/status",
+      "tags": "无人机-行政区划边界",
+      "summary": "边界就绪状态（管理员）",
+      "req": "",
+      "res": "BaseRspMapStringObject"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/request-ticket/add",
+      "tags": "无人机-需求工单",
+      "summary": "提交需求工单",
+      "req": "UavRequestTicketAddReq",
+      "res": "BaseRspLong"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/request-ticket/delete",
+      "tags": "无人机-需求工单",
+      "summary": "删除需求工单",
+      "req": "UavIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/request-ticket/detail",
+      "tags": "无人机-需求工单",
+      "summary": "需求工单详情",
+      "req": "UavIdReq",
+      "res": "BaseRspDasFlyRequestTicketDetailRsp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/request-ticket/page",
+      "tags": "无人机-需求工单",
+      "summary": "需求工单分页查询",
+      "req": "UavRequestTicketPageReq",
+      "res": "BaseRspPageVODasFlyRequestTicketListRsp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/request-ticket/type/options",
+      "tags": "无人机-需求工单",
+      "summary": "工单类型下拉选项",
+      "req": "",
+      "res": "BaseRspListDasFlyRequestTicketTypeRsp"
     },
     {
       "method": "POST",
@@ -367,7 +1655,7 @@
       "method": "POST",
       "path": "/api/v1/user/add",
       "tags": "用户认证与用户管理",
-      "summary": "新增用户（管理员）",
+      "summary": "新增用户（管理员/部门管理员）",
       "req": "UserCreateReq",
       "res": "BaseRspUserInfoVO"
     },
@@ -375,9 +1663,17 @@
       "method": "POST",
       "path": "/api/v1/user/delete",
       "tags": "用户认证与用户管理",
-      "summary": "删除用户（管理员）",
+      "summary": "删除用户（管理员/部门管理员）",
       "req": "UserIdReq",
       "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/user/dept-admin/set",
+      "tags": "用户认证与用户管理",
+      "summary": "设置/撤销部门管理员（管理员）",
+      "req": "UserDeptAdminSetReq",
+      "res": "BaseRspUserInfoVO"
     },
     {
       "method": "POST",
@@ -386,6 +1682,22 @@
       "summary": "我的部门列表",
       "req": "",
       "res": "BaseRspListUserDeptItemVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/user/dept/page",
+      "tags": "用户认证与用户管理",
+      "summary": "部门用户分页（选人场景）",
+      "req": "UserDeptPageReq",
+      "res": "BaseRspPageVOUserOptionVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/user/dept/save",
+      "tags": "用户认证与用户管理",
+      "summary": "调整用户部门归属（管理员/部门管理员/本人）",
+      "req": "UserDeptSaveReq",
+      "res": "BaseRspUserInfoVO"
     },
     {
       "method": "POST",
@@ -447,7 +1759,7 @@
       "method": "POST",
       "path": "/api/v1/user/page",
       "tags": "用户认证与用户管理",
-      "summary": "分页查询用户（管理员）",
+      "summary": "分页查询用户（管理员/部门管理员）",
       "req": "UserPageReq",
       "res": "BaseRspPageVOUserInfoVO"
     },
@@ -471,7 +1783,7 @@
       "method": "POST",
       "path": "/api/v1/user/status",
       "tags": "用户认证与用户管理",
-      "summary": "启用/禁用用户（管理员）",
+      "summary": "启用/禁用用户（管理员/部门管理员）",
       "req": "UpdateUserStatusReq",
       "res": "BaseRspVoid"
     },
@@ -479,8 +1791,88 @@
       "method": "POST",
       "path": "/api/v1/user/update",
       "tags": "用户认证与用户管理",
-      "summary": "修改用户（管理员）",
+      "summary": "修改用户（管理员/部门管理员）",
       "req": "UserUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/assignee/options",
+      "tags": "工作流",
+      "summary": "下一节点办理人候选",
+      "req": "WfAssigneeOptionReq",
+      "res": "BaseRspPageVOWfAssigneeOptionVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/file/delete",
+      "tags": "工作流",
+      "summary": "删除节点附件",
+      "req": "",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/file/upload",
+      "tags": "工作流",
+      "summary": "上传节点附件",
+      "req": "",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/file/view",
+      "tags": "工作流",
+      "summary": "节点附件查看（二进制流例外）",
+      "req": "WfNodeFileViewReq",
+      "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/flow/detail",
+      "tags": "工作流",
+      "summary": "工作流详情",
+      "req": "WfFlowDetailReq",
+      "res": "BaseRspWfFlowDetailVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/reassign",
+      "tags": "工作流",
+      "summary": "改派",
+      "req": "WfTransferReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/start",
+      "tags": "工作流",
+      "summary": "启动工作流",
+      "req": "WfStartReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/submit",
+      "tags": "工作流",
+      "summary": "节点提交",
+      "req": "WfSubmitReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/todo/page",
+      "tags": "工作流",
+      "summary": "我的待办分页",
+      "req": "WfTodoPageReq",
+      "res": "BaseRspPageVOWfNodeInstanceVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workflow/transfer",
+      "tags": "工作流",
+      "summary": "转办",
+      "req": "WfTransferReq",
       "res": "BaseRspVoid"
     }
   ]
