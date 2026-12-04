@@ -342,8 +342,8 @@ onBeforeUnmount(() => { version++; clearMapServices(); observer?.disconnect(); c
 .filter-row select:focus-visible { border-color: #a2c9d1; }
 @media(max-width:1100px){.facilities-overview{--details-width:270px}}
 @media(max-width:700px){.facilities-overview{--details-width:230px}}
-.facilities-overview :deep(.map-symbol-legend){left:auto;right:14px;bottom:10px}
-.facilities-overview :deep(.overview-scale){left:14px;right:auto}
+.facilities-overview :deep(.map-symbol-legend){left:14px;right:auto;bottom:10px}
+.facilities-overview :deep(.overview-scale){left:auto;right:14px}
 
 .facility-drawer { width: var(--details-width); height: 568px; max-height: calc(100% - 40px); bottom: auto; box-sizing: border-box; transition: translate var(--ui-panel-motion, .24s ease), opacity var(--ui-panel-motion, .24s ease); }
 .facility-drawer.is-collapsed { width: var(--details-width); bottom: auto; translate: calc(-100% - 24px) 0; opacity: 0; pointer-events: none; }
@@ -357,4 +357,4 @@ onBeforeUnmount(() => { version++; clearMapServices(); observer?.disconnect(); c
 .category-panel .feature-actions button:hover{background:#17506a;border-color:#4b93a8}
 </style>
 
-<style scoped>.category-panel{z-index:525}.category-panel.is-collapsed{bottom:auto}.category-panel.is-collapsed>:not(.category-header){display:none}.facility-details-toggle{display:flex;align-items:center;justify-content:space-between;flex:1;border:0;padding:0;background:transparent;color:inherit;text-align:left}.facility-details-toggle h2{font-size:15px}.facility-details-toggle span{font-size:18px}@media(max-width:700px){.facilities-overview :deep(.map-symbol-legend){left:auto;right:10px}}</style>
+<style scoped>.category-panel{z-index:525}.category-panel.is-collapsed{bottom:auto}.category-panel.is-collapsed>:not(.category-header){display:none}.facility-details-toggle{display:flex;align-items:center;justify-content:space-between;flex:1;border:0;padding:0;background:transparent;color:inherit;text-align:left}.facility-details-toggle h2{font-size:15px}.facility-details-toggle span{font-size:18px}@media(max-width:700px){.facilities-overview :deep(.map-symbol-legend){left:10px;right:auto}}</style>

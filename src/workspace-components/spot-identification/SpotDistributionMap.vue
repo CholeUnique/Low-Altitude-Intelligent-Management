@@ -39,6 +39,8 @@ const props = withDefaults(defineProps<{
   /** 用于期次栏缩略图时隐藏说明和期次浮标。 */
   thumbnail?: boolean
   showLocation?: boolean
+  hidePeriodNumber?: boolean
+  hidePeriodBadge?: boolean
   /** 仅地理影像窗口使用；普通图片查看器不参与视图联动。 */
   synchronizedView?: SynchronizedMapView
   /** 仅两幅普通图片使用相同归一化坐标时启用联动，不和地理坐标混用。 */
@@ -402,7 +404,7 @@ onBeforeUnmount(() => {
     <div v-if="!thumbnail" class="map-top-labels">
       <div v-if="drawingMode === 'active'" class="drawing-prompt drawing-prompt--active drawing-prompt--top">至少绘制三个点，单击鼠标右键完成绘制 · 已绘制 {{ draftCoordinates.length }} 个点</div>
       <div v-else-if="drawingMode === 'blocked'" class="drawing-prompt drawing-prompt--active drawing-prompt--top">请在已选中的影像窗口继续绘制</div>
-      <span class="period-badge">第 {{ period.number }} 期 · {{ period.label }}</span>
+      <span v-if="!hidePeriodBadge" class="period-badge">{{ hidePeriodNumber ? period.label : `第 ${period.number} 期 · ${period.label}` }}</span>
     </div>
     <div v-if="!thumbnail && period.kind === 'map-service' && referenceImageryError" class="imagery-layer-error">{{ referenceImageryError }}</div>
     <div v-if="!thumbnail && period.kind === 'empty'" class="empty-imagery">暂无多期影像</div>

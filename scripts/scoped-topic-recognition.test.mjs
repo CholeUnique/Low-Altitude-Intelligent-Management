@@ -10,6 +10,7 @@ const spot = (id, sceneCode) => ({ id, spotNo: id, title: id, sceneCode, mapServ
 globalThis.window = { addEventListener() {}, removeEventListener() {}, localStorage: { getItem: () => null, setItem() {} } }
 const deps = {
   vue: Vue,
+  '@element-plus/icons-vue': { Refresh: {}, Upload: {} },
   'vue-router': { useRouter: () => ({ push() {} }) },
   '@/stores/user': { useUserStore: () => user },
   '@/api/governance-task': { getTaskAbnormalPage: async ({ bizTaskId }) => ({ records: [spot(`task-${bizTaskId}`, 'FOREST_LAW_ENFORCE')], total: 1 }) },
@@ -18,10 +19,11 @@ const deps = {
   '@/api/map-service': { listAnalysisMapServices: async () => [] },
   '@/api/scene': { getSceneDictionary: async () => [] },
   '@/utils/map-service-layer': {},
+  '@/utils/start-created-spot-task': {},
   '@/utils/land-supervision-adapter': { landPolygons: () => undefined },
   '@/composables/useSpotAddress': { useSpotAddress: () => ({ spotAddress: Vue.ref(''), spotAddressLoading: Vue.ref(false), spotAddressError: Vue.ref('') }) },
   '@/composables/useTaskWorkbenchAccess': { useTaskWorkbenchAccess: () => Vue.computed(() => false) },
-  './SpotDistributionMap.vue': {}, './ManualSpotCreatePanel.vue': {}, './SpotUploadDialog.vue': {}, '@/components/TaskLocationPreview.vue': {}, '@/styles/land-supervision.scss': {}, '@/styles/land-recognition.scss': {}, '@/workspace-components/shared/WorkbenchRequiredMark.vue': {},
+  './SpotDistributionMap.vue': {}, './ManualSpotCreatePanel.vue': {}, './SpotUploadDialog.vue': {}, '@/components/TaskLocationPreview.vue': {}, '@/components/NewTaskDialog.vue': {}, '@/styles/land-supervision.scss': {}, '@/styles/land-recognition.scss': {}, '@/workspace-components/shared/WorkbenchRequiredMark.vue': {},
 }
 const source = readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8').replace('</script>', 'defineExpose({ records, filtered })\n</script>')
 const compiled = compileScript(parse(source).descriptor, { id: 'scoped-spot-test' }).content
