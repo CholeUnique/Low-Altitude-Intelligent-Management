@@ -5,7 +5,7 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 const saved=[],events=[]
 const api={addRecognitionSpot:async input=>{saved.push({route:'generic',input});return {count:1,spotNos:['generic-1']}},getRecognitionSpotTypes:async()=>[{code:'ILLEGAL',name:'异常'}],recognitionSpotServiceError:error=>error.message}
-const dependencies={vue:Vue,'@/api/recognition-spot':api,'./SpotDateTimePicker.vue':{},'@/workspace-components/shared/WorkbenchRequiredMark.vue':{}}
+const dependencies={vue:Vue,'@/api/recognition-spot':api,'./SpotDateTimePicker.vue':{},'@/components/TaskLocationPreview.vue':{},'@/workspace-components/shared/WorkbenchRequiredMark.vue':{}}
 const source=readFileSync('src/workspace-components/spot-identification/ManualSpotCreatePanel.vue','utf8').replace('</script>','defineExpose({submitSpot,title,abnormalType,canSubmit,selectedMapServiceIds,submitError,toggleMapServiceSelection});\n</script>')
 const compiled=compileScript(parse(source).descriptor,{id:'shared-create'}).content
 const module={exports:{}}

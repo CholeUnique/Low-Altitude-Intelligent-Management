@@ -8,7 +8,7 @@ const label = ref('')
 let current: L.Map | undefined
 function update() {
   if (!current) return
-  const referenceWidth = 110
+  const referenceWidth = 80
   const centerY = current.getSize().y / 2
   const metres = current.distance(current.containerPointToLatLng([0, centerY]), current.containerPointToLatLng([referenceWidth, centerY]))
   if (!Number.isFinite(metres) || metres <= 0) return
@@ -17,7 +17,7 @@ function update() {
     const candidate = factor * magnitude
     return candidate <= metres && candidate > best ? candidate : best
   }, magnitude / 10)
-  width.value = Math.max(34, Math.round(referenceWidth * distance / metres))
+  width.value = Math.round(referenceWidth * distance / metres)
   label.value = distance >= 1000 ? `${distance / 1000} km` : `${distance} m`
 }
 watch(() => props.map, next => {

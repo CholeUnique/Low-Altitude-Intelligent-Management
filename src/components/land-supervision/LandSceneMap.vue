@@ -66,8 +66,7 @@ onMounted(()=>{
   const token=import.meta.env.VITE_TIANDITU_TOKEN
   if(token)for(const type of ['img','cia'])L.tileLayer(`https://t{s}.tianditu.gov.cn/${type}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${type}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILECOL={x}&TILEROW={y}&TILEMATRIX={z}&tk=${token}`,{subdomains:['0','1','2','3'],maxNativeZoom:18,maxZoom:22}).addTo(map)
   else mapError.value='未配置底图，请选择已授权的背景影像。'
-  L.control.zoom({position:'bottomright'}).addTo(map)
-  L.control.scale({position:'bottomleft',imperial:false,maxWidth:100}).addTo(map)
+  L.control.scale({position:'bottomright',imperial:false,maxWidth:75}).addTo(map)
   geometryLayer=L.layerGroup().addTo(map); sketch=L.layerGroup().addTo(map)
   map.on('click',event=>{if(drawing.value){vertices.push(event.latlng);sketchAt()}})
   map.on('mousemove',event=>{if(drawing.value)sketchAt(event.latlng)})
@@ -86,13 +85,12 @@ watch(()=>props.drawMode,value=>{if(value)start('plot');else stop(true)})
 watch(()=>props.editable,render)
 defineExpose({start,stop,locate})
 </script>
-<template><div class="land-scene-map"><div ref="canvas" class="land-scene-canvas" /><div class="land-map-north" role="img" aria-label="指北针，正北朝上"><b>N</b><svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 2 21 29 12 23Z" fill="#ddf6ff"/><path d="M12 2 3 29 12 23Z" fill="#40bfd6"/></svg></div><div v-if="message" class="land-map-hint" role="status">{{ message }}<button @click="finish">完成绘制</button><button @click="stop()">取消</button></div><p v-if="mapError" class="land-map-error" role="alert">{{ mapError }}</p><div class="land-map-key"><span v-if="regions.length||objects?.some(item=>item.objectType==='SCOPE')" class="key-region">┄ 监管范围</span><span v-if="tasks.length" class="key-task">■ {{ allTasks?'全部任务':'当前页任务' }}</span><span v-if="draft||selectedId||selectedObjectId" class="key-selected">■ 选中地块</span></div></div></template>
+<template><div class="land-scene-map"><div ref="canvas" class="land-scene-canvas" /><div v-if="message" class="land-map-hint" role="status">{{ message }}<button @click="finish">完成绘制</button><button @click="stop()">取消</button></div><p v-if="mapError" class="land-map-error" role="alert">{{ mapError }}</p><div class="land-map-key"><span v-if="regions.length||objects?.some(item=>item.objectType==='SCOPE')" class="key-region">┄ 监管范围</span><span v-if="tasks.length" class="key-task">■ {{ allTasks?'全部任务':'当前页任务' }}</span><span v-if="draft||selectedId||selectedObjectId" class="key-selected">■ 选中地块</span></div></div></template>
 <style scoped>
 .land-scene-map :deep(.land-edit-vertex){background:#ffdc55;border:2px solid #fff;border-radius:50%;box-shadow:0 1px 5px #001b2f;cursor:move}
-.land-scene-map{position:relative;height:100%;min-height:300px;background:#0c3445}.land-scene-canvas{position:absolute;inset:0}.land-map-hint,.land-map-error,.land-map-key{position:absolute;z-index:500;border:1px solid #80c6df40;background:#072941ee;color:#deeffb;border-radius:8px;padding:9px 12px;font-size:12px}.land-map-hint{top:70px;left:12px;right:12px}.land-map-error{bottom:48px;left:12px;max-width:80%}.land-map-key{bottom:12px;right:44px;left:auto;display:flex;gap:15px}.land-map-key .key-region{color:#56d8ed}.land-map-key .key-task{color:#ffc75b}.land-map-key .key-selected{color:#fff064}.land-map-hint button{margin-left:8px;background:#225673;color:white;border:1px solid #78c9de60;border-radius:4px;font:inherit;padding:3px 7px}
+.land-scene-map{position:relative;height:100%;min-height:300px;background:#0c3445}.land-scene-canvas{position:absolute;inset:0}.land-map-hint,.land-map-error,.land-map-key{position:absolute;z-index:500;border:1px solid #80c6df40;background:#072941ee;color:#deeffb;border-radius:8px;padding:9px 12px;font-size:12px}.land-map-hint{top:70px;left:12px;right:12px}.land-map-error{bottom:48px;left:12px;max-width:80%}.land-map-key{bottom:12px;left:12px;right:auto;display:flex;gap:15px}.land-map-key .key-region{color:#56d8ed}.land-map-key .key-task{color:#ffc75b}.land-map-key .key-selected{color:#fff064}.land-map-hint button{margin-left:8px;background:#225673;color:white;border:1px solid #78c9de60;border-radius:4px;font:inherit;padding:3px 7px}
 </style>
 <style scoped>
-.land-map-north{position:absolute;right:12px;top:84px;z-index:480;display:grid;justify-items:center;gap:1px;pointer-events:none;color:#e7f7ff;text-shadow:0 1px 3px #001b2f}.land-map-north b{font-size:12px;line-height:16px}.land-map-north svg{width:22px;height:30px;filter:drop-shadow(0 1px 2px #001b2f)}
 .land-map-key:empty{display:none}
-.land-scene-map :deep(.leaflet-control-scale-line){background:#072941d9;border-color:#c6e5ef;color:#e2f4ff;text-shadow:none}
+.land-scene-map :deep(.leaflet-control-scale-line){background:transparent;border-color:#c6e5ef;color:#e2f4ff;text-align:center;text-shadow:0 1px 3px #001b2f}
 </style>

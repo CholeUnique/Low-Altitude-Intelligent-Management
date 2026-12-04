@@ -2,8 +2,10 @@
 import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { Refresh, Upload } from '@element-plus/icons-vue'
 import type { PortalTask, WorkspaceNodeConfig } from '@/types'
-import { getTaskAbnormalPage } from '@/api/governance-task'
+import { createTasksFromAbnormals, getTaskAbnormalPage, updateGovernanceTask } from '@/api/governance-task'
+import { startCreatedSpotTask } from '@/utils/start-created-spot-task'
 import type { GovernanceTask, TaskAbnormal } from '@/api/governance-task'
 import { getRecognitionSpotDetail, getRecognitionSpotPage, ignoreRecognitionSpots, reviewRecognitionSpots, revokeRecognitionSpots, updateRecognitionSpotGeometry, type RecognitionSpotCreateResult } from '@/api/recognition-spot'
 import { landPolygons } from '@/utils/land-supervision-adapter'
@@ -70,6 +72,9 @@ const scenes = ref<SceneDictionaryItem[]>([])
 let sceneRequestVersion = 0
 const spotDrawing = ref(false)
 const uploadVisible = ref(false)
+const forestImageryDialog = ref(false), forestTaskDialog = ref(false), forestTaskBusy = ref(false), forestTaskUncertain = ref(false)
+const forestTaskName = ref(''), forestTaskError = ref(''), forestTaskSpotId = ref(''), forestPriority = ref(1)
+const forestBeforeId = ref(''), forestAfterId = ref('')
 const creatingSpot = ref(false)
 const creationMapServiceIds=ref<Array<string|number>>([])
 const drawingPeriod = ref<number>()
@@ -251,9 +256,10 @@ const comparisonPeriods = computed<ComparisonPeriod[]>(() => {
 })
 const scopedPage = ref(1)
 const scopedBeforeId = ref(''), scopedAfterId = ref('')
+const singleMonitorImagery = computed(() => props.scopedSceneCode === 'LAND_RECLAMATION_SUPERVISE')
 const scopedPageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / 10)))
 const scopedPageRecords = computed(() => filtered.value.slice((scopedPage.value - 1) * 10, scopedPage.value * 10))
-const scopedPeriods = computed<ComparisonPeriod[]>(() => [scopedBeforeId.value, scopedAfterId.value].map((id, index) => {
+const scopedPeriods = computed<ComparisonPeriod[]>(() => (singleMonitorImagery.value ? [scopedAfterId.value] : [scopedBeforeId.value, scopedAfterId.value]).map((id, index) => {
   const service = formMapServices.value.find(item => String(item.id) === id)
   return service ? { number: index + 1, label: service.name, kind: 'map-service', mapService: service } : { number: index + 1, label: '请选择影像', kind: 'empty' }
 }))
@@ -344,9 +350,46 @@ function clearSpotDrawing() {
   draftCoordinates.value = []
   drawingPeriod.value = undefined
 }
-function handleSpotCreated(result: RecognitionSpotCreateResult) {
+async function handleSpotCreated(result: RecognitionSpotCreateResult) {
   cancelSpotCreation()
-  void loadSpots(result.spotNos?.[0])
+  await loadSpots(result.spotNos?.[0])
+  if (props.scopedSceneCode !== 'FOREST_LAW_ENFORCE') return
+  const spot = records.value.find(item => item.spotNo === result.spotNos?.[0])
+  if (!spot || result.spotNos?.length !== 1) { detailError.value = '图斑已保存，但未能唯一确认图斑编号，请刷新后在核查任务研判中创建任务。'; return }
+  forestTaskSpotId.value = spot.id; forestTaskName.value = `${spot.title}核查`.slice(0, 200)
+  forestTaskError.value = ''; forestTaskUncertain.value = false; forestPriority.value = 1; forestTaskDialog.value = true
+}
+function openForestImagery() { forestBeforeId.value = scopedBeforeId.value; forestAfterId.value = scopedAfterId.value; forestImageryDialog.value = true }
+function confirmForestImagery() {
+  if (!forestBeforeId.value || !forestAfterId.value || forestBeforeId.value === forestAfterId.value) return
+  if (![forestBeforeId.value, forestAfterId.value].every(id => formMapServices.value.some(service => String(service.id) === id))) return
+  scopedBeforeId.value = forestBeforeId.value; scopedAfterId.value = forestAfterId.value; forestImageryDialog.value = false; startSpotDrawing()
+}
+async function createForestTask() {
+  const spot = records.value.find(item => item.id === forestTaskSpotId.value)
+  if (!spot || forestTaskBusy.value || forestTaskUncertain.value || !forestTaskName.value.trim()) return
+  forestTaskBusy.value = true; forestTaskError.value = ''
+  let createdId = ''
+  try {
+    const deptId = spot.deptId || user.activeDeptId
+    if (!deptId) throw new Error('图斑缺少所属部门。')
+    if (spot.handleStatus === -1) {
+      const reviewed = await reviewRecognitionSpots({ deptId, ids: [spot.id] })
+      if (!reviewed.count) throw new Error('图斑审核未成功，请刷新后核对。')
+      spot.handleStatus = 0
+    }
+    if (spot.handleStatus !== 0 || spot.taskId) throw new Error('图斑状态已变化，请刷新后核对。')
+    const tasks = await createTasksFromAbnormals({ deptId, abnormalIds: [spot.id], merge: false, priority: forestPriority.value, startFlow: false })
+    if (tasks.length !== 1 || !tasks[0]?.id) { forestTaskUncertain.value = true; throw new Error('任务创建结果无法确认，请到任务列表核对，勿重复提交。') }
+    const task = tasks[0]; createdId = task.id
+    await updateGovernanceTask({ id: task.id, deptId: task.deptId || deptId, name: forestTaskName.value.trim() })
+    await startCreatedSpotTask(task, spot.sceneCode, deptId)
+    forestTaskDialog.value = false; window.dispatchEvent(new Event('workflow-todos-changed')); await loadSpots(spot.spotNo)
+    reviewMessage.value = '核查任务已创建并启动。'
+  } catch (reason) {
+    if (createdId) { forestTaskUncertain.value = true; forestTaskError.value = `任务 ${createdId} 已创建，但后续处理失败：${reason instanceof Error ? reason.message : '未知错误'}。请到任务列表核对，勿重复提交。` }
+    else { if (!(reason instanceof ApiBusinessError)) forestTaskUncertain.value = true; forestTaskError.value = `${reason instanceof Error ? reason.message : '创建失败'}${forestTaskUncertain.value ? ' 请刷新并核对任务，勿重复提交。' : ''}` }
+  } finally { forestTaskBusy.value = false }
 }
 function synchronizeMapView(view: SynchronizedMapView) {
   synchronizedMapView.value = view
@@ -914,6 +957,8 @@ onBeforeUnmount(() => {
       </section>
     </aside>
     </template>
+    <Teleport to="body"><div v-if="forestImageryDialog" class="review-mask"><section class="forest-create-dialog" role="dialog" aria-modal="true" aria-label="选择两期对比影像"><h3>选择两期对比影像</h3><p>先选择前、后两期影像，再在任一侧绘制图斑。</p><label>前期影像 <ElSelect v-model="forestBeforeId" :teleported="false" class="system-select" popper-class="system-select-options" placeholder="请选择前期影像"><ElOption v-for="service in formMapServices" :key="String(service.id)" :value="String(service.id)" :label="service.name" /></ElSelect></label><label>后期影像 <ElSelect v-model="forestAfterId" :teleported="false" class="system-select" popper-class="system-select-options" placeholder="请选择后期影像"><ElOption v-for="service in formMapServices" :key="String(service.id)" :value="String(service.id)" :label="service.name" /></ElSelect></label><footer><button @click="forestImageryDialog = false">取消</button><button :disabled="!forestBeforeId || !forestAfterId || forestBeforeId === forestAfterId" @click="confirmForestImagery">确认并开始绘制</button></footer></section></div></Teleport>
+    <Teleport to="body"><div v-if="forestTaskDialog" class="review-mask"><section class="forest-create-dialog" role="dialog" aria-modal="true" aria-label="创建林业核查任务"><h3>创建核查任务</h3><p>图斑已保存。确认后将审核图斑并生成林业核查任务。</p><label>任务名称<input v-model.trim="forestTaskName" maxlength="200" :disabled="forestTaskBusy || forestTaskUncertain" /></label><label>优先级<select v-model.number="forestPriority" :disabled="forestTaskBusy || forestTaskUncertain"><option :value="0">低</option><option :value="1">中</option><option :value="2">高</option></select></label><p v-if="forestTaskError" role="alert">{{ forestTaskError }}</p><footer><button :disabled="forestTaskBusy" @click="forestTaskDialog = false">取消</button><button :disabled="forestTaskBusy || forestTaskUncertain || !forestTaskName.trim()" @click="createForestTask">{{ forestTaskBusy ? '正在创建…' : '确认创建任务' }}</button></footer></section></div></Teleport>
     <Teleport to="body"><SpotUploadDialog v-if="uploadVisible" :fixed-scene-code="scopedSceneCode" @close="uploadVisible = false; loadSpots()" @uploaded="uploadVisible = false; loadSpots()" /></Teleport>
     <div v-if="pendingReview" class="review-mask" @click.self="!reviewBusy && (pendingReview = undefined)">
       <section class="review-dialog" role="alertdialog" aria-modal="true" aria-labelledby="spot-review-title">
@@ -966,6 +1011,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
+.forest-create-dialog{width:min(560px,calc(100vw - 36px));padding:20px;box-sizing:border-box;border:1px solid #426d82;border-radius:12px;background:#103247;color:#e3f3fa}.forest-create-dialog h3{margin:0 0 12px}.forest-create-dialog p{font-size:12px;color:#b5d2df}.forest-create-dialog label{display:grid;gap:6px;margin-top:14px;font-size:13px}.forest-create-dialog input,.forest-create-dialog select{padding:9px;border:1px solid #426d82;border-radius:5px;background:#0b293b;color:#e3f3fa}.forest-create-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}.forest-create-dialog button{padding:8px 12px;border:1px solid #5da6bf;border-radius:5px;background:#126c8a;color:white;cursor:pointer}.forest-create-dialog button:disabled{opacity:.5;cursor:not-allowed}
+.scoped-recognition .single-monitor-map { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .scoped-recognition .land-recognition-map > :deep(.spot-map) { flex:1; min-height:0; }
 .scoped-recognition .land-recognition-list footer { margin-top:auto; }
 .scoped-recognition .land-recognition-details:has(>.manual-spot-panel){padding:0;display:flex;overflow:hidden}.scoped-recognition .land-recognition-details > :deep(.manual-spot-panel){flex:1;height:100%;border:0;background:var(--ui-panel-background)}
@@ -981,7 +1028,7 @@ onBeforeUnmount(() => {
 .filters--scoped { grid-template-columns:minmax(0,1fr); }
 .scene-task-warning { margin:0 10px 8px; color:#d59168; font-size:12px; line-height:1.5; }
 .filters input:focus::placeholder { color: transparent; }
-.spot-scroll { min-height: 0; overflow: auto; }.spot-item { width: 100%; display: grid; grid-template-columns: 31px minmax(0,1fr) auto; gap: 9px; align-items: center; padding: 11px 10px; border: 0; border-bottom: 1px solid #e8eef2; background: #fff; color: #29475a; text-align: left; cursor: pointer; transition: background .15s; }.spot-item:hover { background: #f2f9fc; }.spot-item.active { background: #e5f5fb; border-left: 4px solid #129bc3; padding-left: 6px; }.spot-item>i { display: grid; width: 28px; height: 28px; place-items: center; color: #ffffff; background: #3e91b1; border-radius: 50%; font-style: normal; font-size: 13px; font-weight: 700; }.spot-item>i.level-2 { background: #d79228; }.spot-item>i.level-3 { background: #d55762; }.spot-item b,.spot-item small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.spot-item b { color:#1d435b; font-size:14px; }.spot-item small { margin-top:4px;color:#6f8796;font-size:12px; }.spot-item em { padding:4px 6px;border-radius:3px;font-style:normal;font-size:12px;white-space:nowrap; }.status-0 { color:#9a680f;background:#fff3d9; }.status-1 { color:#1b79a2;background:#e2f3fa; }.status-2 { color:#21875e;background:#e3f6ed; }.status-3 { color:#667986;background:#ecf0f2; }.list-empty { display:grid; min-height:150px; place-items:center; padding:16px; color:#6f8796; font-size:13px; text-align:center; }.list-empty--error { color:#c7535e; }
+.spot-scroll { min-height: 0; overflow: auto; }.spot-item { width: 100%; display: grid; grid-template-columns: 31px minmax(0,1fr) auto; gap: 9px; align-items: center; padding: 11px 10px; border: 0; border-bottom: 1px solid #e8eef2; background: #fff; color: #29475a; text-align: left; cursor: pointer; transition: background .15s; }.spot-item:hover { background: #f2f9fc; }.spot-item.active { background: #e5f5fb; }.spot-item>i { display: grid; width: 28px; height: 28px; place-items: center; color: #ffffff; background: #3e91b1; border-radius: 50%; font-style: normal; font-size: 13px; font-weight: 700; }.spot-item>i.level-2 { background: #d79228; }.spot-item>i.level-3 { background: #d55762; }.spot-item b,.spot-item small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.spot-item b { color:#1d435b; font-size:14px; }.spot-item small { margin-top:4px;color:#6f8796;font-size:12px; }.spot-item em { padding:4px 6px;border-radius:3px;font-style:normal;font-size:12px;white-space:nowrap; }.status-0 { color:#9a680f;background:#fff3d9; }.status-1 { color:#1b79a2;background:#e2f3fa; }.status-2 { color:#21875e;background:#e3f6ed; }.status-3 { color:#667986;background:#ecf0f2; }.list-empty { display:grid; min-height:150px; place-items:center; padding:16px; color:#6f8796; font-size:13px; text-align:center; }.list-empty--error { color:#c7535e; }
 .center-column { display:contents; }.map-panel { grid-column:2; grid-row:1; display:flex; flex-direction:column; }.map-header-actions{min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:10px}.map-header-actions small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.map-header-actions button{flex:none;height:30px;padding:0 11px;color:#167895;background:#f3fafc;border:1px solid #8fc8d8;border-radius:4px;font-size:12px;font-weight:700;cursor:pointer}.map-header-actions button:hover,.map-header-actions button:focus-visible{color:#fff;background:#137f9e;border-color:#137f9e;outline:none}.map-panel.map-panel--fullscreen{position:fixed;z-index:4000;inset:0;grid-column:auto;grid-row:auto;border:0;border-radius:0;background:#c9d8df;box-shadow:none}.map-panel.map-panel--fullscreen>.panel-title{height:54px;flex:0 0 54px;padding-inline:18px;color:#fff;background:#07344f;border-color:#1e6684;font-size:20px}.map-panel.map-panel--fullscreen .map-header-actions small{color:#b4d7e5;font-size:13px}.map-panel.map-panel--fullscreen .map-header-actions button{color:#fff;background:#126f91;border-color:#6ed8eb}.map-compare { flex:1; min-height:0; display:grid; gap:4px; padding:4px; background:#c9d8df; }.map-compare.compare-2,.map-compare.compare-3 { grid-template-columns:repeat(var(--period-count),minmax(0,1fr)); }.map-compare.compare-2 { --period-count:2; }.map-compare.compare-3 { --period-count:3; }.map-compare.compare-4 { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); }.map-compare :deep(.spot-map) { min-width:0; min-height:0; border:1px solid #adc6d2; }.map-empty { display:grid; flex:1; place-items:center; color:#6b8493; background:#eef3f5; font-size:14px; }
 .analysis { grid-column:2; grid-row:2; display:flex; flex-direction:column; }.periods { display:flex; align-items:center; gap:7px; padding:9px 11px 7px; }.periods button { padding:7px 11px; color:#426478; background:#f5f9fb; border:1px solid #cbdde7; border-radius:4px; font-size:12px; cursor:pointer; }.periods button.active { color:#fff; background:#168db5; border-color:#168db5; box-shadow:0 2px 5px #168db544; }.periods button:disabled { color:#9eacb3; background:#eef2f4; border-color:#dce4e8; box-shadow:none; cursor:not-allowed; opacity:.72; }.periods span { margin-left:auto; overflow:hidden; color:#6f8796; font-size:12px; text-overflow:ellipsis; white-space:nowrap; }.imagery { flex:1; min-height:0; display:flex; gap:8px; padding:0 11px 11px; overflow-x:auto; }.image-card { position:relative; isolation:isolate; flex:0 0 180px; height:112px; overflow:hidden; padding:0; color:#f4fcff; background:linear-gradient(135deg,#276c80,#17445b); border:1px solid transparent; border-radius:5px; text-align:left; cursor:pointer; transition:border-color .18s,box-shadow .18s; }.image-card:hover,.image-card.active { border-color:#13a9d3; box-shadow:0 0 0 2px #13a9d325; }.image-card.displayed { border-color:#ff4054; box-shadow:0 0 4px #ff4054b8,inset 0 0 2px #ff8a9699; }.image-card__map-thumbnail { position:absolute; z-index:0; inset:0; display:block; pointer-events:none; }.image-card>img { position:absolute; z-index:0; inset:0; width:100%; height:100%; object-fit:cover; }.image-card__caption { position:absolute; z-index:2; right:0; bottom:0; left:0; min-width:0; padding:20px 9px 8px; color:#fff; background:linear-gradient(180deg,transparent,#061f2ddd); pointer-events:none; }.image-card__caption b,.image-card__caption small { display:block; overflow:hidden; margin:0; text-overflow:ellipsis; white-space:nowrap; text-shadow:0 1px 2px #002030; }.image-card__caption b { font-size:14px; }.image-card__caption small { margin-top:3px; font-size:12px; }.image-card.unavailable { cursor:not-allowed; }.imagery-empty { display:grid; min-width:260px; place-items:center; padding:0 16px; color:#728796; background:#f3f6f8; border:1px dashed #c4d3db; border-radius:5px; font-size:12px; line-height:1.6; }.imagery-empty--error { color:#b24e58; border-color:#e2aeb4; background:#fff5f6; }
 .image-card--add { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; color:#377b95; background:#f4fafc; border:1px dashed #69aec4; text-align:center; }.image-card--add:hover:not(:disabled) { color:#0b86ae; background:#e9f7fb; border-color:#159bc4; }.image-card--add:disabled { cursor:not-allowed; opacity:.55; }.image-card--add i { width:30px; height:30px; display:grid; place-items:center; border:1px solid currentColor; border-radius:50%; font-size:22px; font-style:normal; line-height:1; }.image-card--add b { margin:4px 0 0; color:currentColor; text-shadow:none; }.image-card--add small { color:#6d92a2; text-shadow:none; }
@@ -1011,7 +1058,7 @@ onBeforeUnmount(() => {
 .task-empty,
 .list-empty { font-size: 14px; }
 .spot-item { min-height: 66px; padding-block: 12px; }
-.spot-item.active { padding-left: 6px; }
+.spot-item.active { padding-left: 10px; }
 .spot-item > i {
   width: 30px;
   height: 30px;

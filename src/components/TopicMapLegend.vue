@@ -65,8 +65,8 @@ const stroke = (symbol: LegendSymbol) => symbol.standard && symbol.mode === 'fil
 .map-symbol-legend {
   position: absolute;
   z-index: 440;
-  right: 20px;
-  left: auto;
+  right: auto;
+  left: 20px;
   bottom: 10px;
   width: var(--details-width, 320px);
   max-width: calc(100% - 40px);

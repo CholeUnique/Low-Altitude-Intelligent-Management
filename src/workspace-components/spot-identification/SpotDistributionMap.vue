@@ -39,6 +39,8 @@ const props = withDefaults(defineProps<{
   /** 用于期次栏缩略图时隐藏说明和期次浮标。 */
   thumbnail?: boolean
   showLocation?: boolean
+  hidePeriodNumber?: boolean
+  hidePeriodBadge?: boolean
   /** 仅地理影像窗口使用；普通图片查看器不参与视图联动。 */
   synchronizedView?: SynchronizedMapView
   /** 仅两幅普通图片使用相同归一化坐标时启用联动，不和地理坐标混用。 */

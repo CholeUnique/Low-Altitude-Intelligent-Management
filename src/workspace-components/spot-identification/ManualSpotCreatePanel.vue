@@ -6,10 +6,12 @@ import type { RecognitionAbnormalType, RecognitionSpotCreateResult, RecognitionS
 import type { MapServiceItem } from '@/api/map-service'
 import type { SceneDictionaryItem } from '@/api/scene'
 import SpotDateTimePicker from './SpotDateTimePicker.vue'
+import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
 
 const props = withDefaults(defineProps<{
   sceneCode?: string
   fixedScene?: boolean
+  topicMode?: boolean
   scenes?: SceneDictionaryItem[]
   deptId?: string
   mapServices?: MapServiceItem[]
@@ -49,6 +51,7 @@ const submitting = ref(false)
 const submitError = ref('')
 const submitSuccess = ref('')
 const boundaryReady = computed(() => props.coordinates.length >= 3)
+const draftLocation = computed(() => boundaryReady.value ? { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, geometry: { type: 'Polygon', coordinates: [props.coordinates.concat([props.coordinates[0]!])] }, properties: {} }] } : undefined)
 const canSubmit = computed(() => Boolean(selectedSceneCode.value && abnormalType.value && title.value.trim() && boundaryReady.value
   && selectedMapServiceIds.value.length >= props.minMapServices && !props.drawing && !submitting.value && !props.disabled))
 const drawStatus = computed(() => {
@@ -158,7 +161,21 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
 </script>
 
 <template>
-  <section class="manual-spot-panel panel">
+  <template v-if="topicMode">
+    <header><h2>{{ drawing ? '图斑详情' : '新建识别图斑' }}</h2><button type="button" :disabled="submitting" @click="emit('cancel-drawing')">取消新增</button></header>
+    <p v-if="drawing">请在影像窗口绘制图斑，右键完成。</p>
+    <form v-else class="land-recognition-form topic-spot-form" @submit.prevent="submitSpot">
+      <label><span>图斑名称 <em>*</em></span><input v-model="title" maxlength="200" required :disabled="submitting" /></label>
+      <label><span>违法类型 <em>*</em></span><ElSelect v-model="abnormalType" class="system-select" popper-class="system-select-options" placeholder="请选择违法类型" :disabled="submitting || abnormalTypesLoading" aria-label="违法类型"><ElOption v-for="item in abnormalTypes" :key="item.value" :value="item.value" :label="item.label" /></ElSelect><small v-if="abnormalTypesError" role="alert">{{ abnormalTypesError }}</small></label>
+      <label>发现时间<SpotDateTimePicker v-if="!submitting" v-model="foundTime" /><input v-else :value="foundTime" disabled /></label>
+      <label><span>疑似问题描述 <em>*</em></span><textarea v-model="description" rows="4" maxlength="1000" required :disabled="submitting" /></label>
+      <p>{{ sceneCode === 'FOREST_LAW_ENFORCE' ? '保存后可直接生成核查任务，疑似问题由工作台核查确认。' : '保存后可在专题中查看和处理图斑。' }}</p>
+      <p v-if="submitError" class="land-error" role="alert">{{ submitError }}</p>
+      <button class="primary" :disabled="!canSubmit">＋ {{ submitting ? '正在保存…' : '保存识别图斑' }}</button>
+    </form>
+    <TaskLocationPreview v-if="!drawing && draftLocation" :geo-json="draftLocation" title="图斑位置" :destination-name="title" header-navigation hide-zoom-controls />
+  </template>
+  <section v-else class="manual-spot-panel panel">
     <div class="manual-spot-heading">
       <span>新增异常图斑</span>
       <button type="button" class="cancel-create" :disabled="submitting" @click="emit('cancel-drawing')">取消</button>

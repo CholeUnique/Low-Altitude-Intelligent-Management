@@ -179,6 +179,10 @@ function selectSpot(id: string) {
   activeImageIndex.value = 0
   synchronizedMapView.value = undefined
 }
+function selectSpotRow(item: ReviewSpot) {
+  selectSpot(item.id)
+  if (canSelect(item)) toggleSelection(item)
+}
 function selectPeriods(count: number) {
   if (count > displayableImagery.value.length) return
   periods.value = count
@@ -621,9 +625,9 @@ onBeforeUnmount(() => {
             class="spot-row"
             :class="{ active: active?.id === item.id, checked: selectedIds.includes(item.id) }"
             :title="'图斑名称：' + (item.title || '-') + '\n图斑编号：' + (item.spotNo || '#' + item.id)"
-            @click="selectSpot(item.id)"
+            @click="selectSpotRow(item)"
           >
-            <input type="checkbox" :checked="selectedIds.includes(item.id)" :disabled="!canSelect(item)" @click.stop="toggleSelection(item)" />
+            <input type="checkbox" :aria-label="`勾选图斑 ${item.title}`" :checked="selectedIds.includes(item.id)" :disabled="!canSelect(item)" @click.stop="selectSpotRow(item)" />
             <i>{{ index + 1 }}</i><span><b>{{ item.title }}</b><small>图斑 {{ item.spotNo }} · {{ item.abnormalTypeDesc }}</small><small v-if="item.sourceTaskName" class="source-task">来源任务：{{ item.sourceTaskName }}</small></span><em :class="`status-${item.handleStatus}`">{{ statusLabel(item.handleStatus) }}</em>
           </button>
           <div v-if="loading" class="empty">正在读取疑似图斑…</div><div v-else-if="loadError" class="empty error-text">{{ loadError }}</div><div v-else-if="!filtered.length" class="empty">暂无符合条件的疑似图斑</div>
@@ -771,6 +775,10 @@ onBeforeUnmount(() => {
   font-size: 20px;
   cursor: pointer;
 }
+.spot-row { grid-template-columns:18px 34px minmax(0,1fr) auto; }
+.spot-row.active { box-shadow:none; }
+.spot-row > input[type="checkbox"] { width:16px; height:16px; margin:0; accent-color:#1598bb; cursor:pointer; }
+.spot-row > input[type="checkbox"]:disabled { cursor:not-allowed; }
 </style>
 
 <style scoped lang="scss">
