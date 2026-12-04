@@ -71,6 +71,7 @@ let sceneRequestVersion = 0
 const spotDrawing = ref(false)
 const uploadVisible = ref(false)
 const creatingSpot = ref(false)
+const creationMapServiceIds=ref<Array<string|number>>([])
 const drawingPeriod = ref<number>()
 const draftCoordinates = ref<Array<[number, number]>>([])
 const pendingReview = ref<{ id: string; spotNo: string; title: string; deptId: string }>()
@@ -264,7 +265,7 @@ watch([() => active.value?.id, formMapServices], () => {
   if (!available.has(scopedBeforeId.value)) scopedBeforeId.value = ids.find(id => available.has(id)) || ''
   if (!available.has(scopedAfterId.value)) scopedAfterId.value = ids.find(id => available.has(id) && id !== scopedBeforeId.value) || scopedBeforeId.value
 }, { immediate: true })
-function scopedSelectSpot(id: string) { if (boundaryDraft.value) return; scopedBeforeId.value = ''; scopedAfterId.value = ''; selectSpot(id) }
+function scopedSelectSpot(id: string) { if (boundaryDraft.value||creatingSpot.value) return; scopedBeforeId.value = ''; scopedAfterId.value = ''; selectSpot(id) }
 function openScopedWorkbench() {
   if (canOpenScopedWorkbench.value && active.value?.bizTaskId && props.scopedSceneCode) void router.push({ name: 'workspace', params: { sceneId: props.scopedSceneCode, taskId: active.value.bizTaskId } })
 }
@@ -315,6 +316,7 @@ function drawingMode(period: ComparisonPeriod): SpotDrawingMode {
 function startSpotDrawing() {
   if (boundaryDraft.value) return
   clearSpotDrawing()
+  if(props.scopedSceneCode&&!creatingSpot.value){creationMapServiceIds.value=[...new Set([scopedBeforeId.value,scopedAfterId.value].filter(Boolean))];creatingSpot.value=true;spotDrawing.value=false;return}
   creatingSpot.value = true
   spotDrawing.value = true
 }
@@ -385,6 +387,7 @@ function isMapServiceAdded(service: MapServiceItem) {
   return displayableImagery.value.some((image) => String(image.mapService?.id) === String(service.id))
 }
 function synchronizeMapServiceSelection(ids: Array<string | number>) {
+  if(props.scopedSceneCode&&creatingSpot.value){creationMapServiceIds.value=[...new Set(ids.map(String))];scopedBeforeId.value=String(ids[0]||'');scopedAfterId.value=String(ids[1]||ids[0]||'');return}
   const spotId = currentSpotId.value
   if (!spotId) return
   const orderedIds = [...new Set(ids.map(String))]
@@ -765,15 +768,15 @@ onBeforeUnmount(() => {
         <form class="land-recognition-search" @submit.prevent="scopedPage = 1"><input v-model="keyword" :disabled="!!boundaryDraft" placeholder="图斑名称、编号" aria-label="搜索识别图斑" /><button>搜索</button></form>
         <ElSelect v-model="handleStatus" :disabled="!!boundaryDraft" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="图斑状态"><ElOption value="" label="全部状态" /><ElOption v-for="item in statusOptions" :key="item.value" :value="item.value" :label="item.label" /></ElSelect>
         <p v-if="taskError || taskSpotWarning" class="scene-task-warning" role="alert">{{ taskError ? `关联任务读取失败：${taskError}` : taskSpotWarning }}</p>
-        <div class="land-recognition-records" :aria-busy="loading"><p v-if="loading">正在读取图斑…</p><p v-else-if="loadError" class="land-error">{{ loadError }}</p><p v-else-if="!filtered.length">当前场景暂无符合条件的识别图斑。</p><button v-for="item in scopedPageRecords" :key="item.id" :class="{ selected: active?.id === item.id }" @click="scopedSelectSpot(item.id)"><b>{{ item.title }}</b><small>{{ item.spotNo || item.id }}</small><span>{{ statusLabel(item.handleStatus) }} · {{ item.abnormalTypeDesc }}</span></button></div>
+        <div class="land-recognition-records" :aria-busy="loading"><p v-if="loading">正在读取图斑…</p><p v-else-if="loadError" class="land-error">{{ loadError }}</p><p v-else-if="!filtered.length">当前场景暂无符合条件的识别图斑。</p><button v-for="item in scopedPageRecords" :key="item.id" :class="{ selected: !creatingSpot&&active?.id === item.id }" :disabled="creatingSpot" @click="scopedSelectSpot(item.id)"><b>{{ item.title }}</b><small>{{ item.spotNo || item.id }}</small><span>{{ statusLabel(item.handleStatus) }} · {{ item.abnormalTypeDesc }}</span></button></div>
         <footer class="land-pagination"><button :disabled="scopedPage <= 1" @click="scopedPage--">上一页</button><span>{{ scopedPage }} / {{ scopedPageCount }}</span><button :disabled="scopedPage >= scopedPageCount" @click="scopedPage++">下一页</button></footer>
       </aside>
       <main class="land-recognition-main">
-        <nav class="land-recognition-tools" aria-label="违法用地识别操作"><button @click="router.push({ name: 'recognition', params: { tab: 'topics' }, query: { topic: scopedSceneCode } })">返回专题地图</button><button :disabled="!!boundaryDraft || creatingSpot" @click="uploadVisible = true">上传图斑 SHP</button><button :disabled="!!boundaryDraft || creatingSpot || !scopedAfterId" @click="startSpotDrawing">新增图斑</button><button :disabled="!!boundaryDraft || loading" @click="loadSpots()">刷新</button></nav>
-        <div class="land-recognition-maps"><section v-for="(period, index) in scopedPeriods" :key="index" class="land-recognition-map"><header><b>{{ index === 0 ? '前期影像' : '后期影像' }}</b><ElSelect v-if="index === 0" v-model="scopedBeforeId" :disabled="!!boundaryDraft" class="system-select" popper-class="system-select-options" placeholder="请选择前期影像" aria-label="识别前期影像"><ElOption v-for="item in formMapServices" :key="String(item.id)" :value="String(item.id)" :label="item.name" /></ElSelect><ElSelect v-else v-model="scopedAfterId" :disabled="!!boundaryDraft" class="system-select" popper-class="system-select-options" placeholder="请选择后期影像" aria-label="识别后期影像"><ElOption v-for="item in formMapServices" :key="String(item.id)" :value="String(item.id)" :label="item.name" /></ElSelect></header><SpotDistributionMap :key="`${index}-${period.mapService?.id || 'empty'}-${active?.id || 'none'}-${boundaryRevision}`" :spot="active" :period="period" :show-location="index === 0" :synchronized-view="synchronizedMapView" :drawing-mode="drawingMode(period)" :draft-coordinates="draftCoordinates" :edit-geometry="boundaryDraft" :edit-disabled="boundaryBusy || boundaryUncertain" @update:edit-geometry="boundaryDraft = $event" @view-change="synchronizeMapView" @draw-point="addSpotDrawingPoint" @finish-drawing="finishSpotDrawing" /></section></div>
+        <nav class="land-recognition-tools" aria-label="违法用地识别操作"><button @click="router.push({ name: 'recognition', params: { tab: 'topics' }, query: { topic: scopedSceneCode } })">返回专题地图</button><button :disabled="!!boundaryDraft || creatingSpot" @click="uploadVisible = true">上传图斑 SHP</button><button :disabled="!!boundaryDraft || creatingSpot" @click="startSpotDrawing">新增图斑</button><button :disabled="!!boundaryDraft || creatingSpot || loading" @click="loadSpots()">刷新</button></nav>
+        <div class="land-recognition-maps"><section v-for="(period, index) in scopedPeriods" :key="index" class="land-recognition-map"><header><b>{{ index === 0 ? '前期影像' : '后期影像' }}</b><ElSelect v-if="index === 0" v-model="scopedBeforeId" :disabled="!!boundaryDraft||creatingSpot" class="system-select" popper-class="system-select-options" placeholder="请选择前期影像" aria-label="识别前期影像"><ElOption v-for="item in formMapServices" :key="String(item.id)" :value="String(item.id)" :label="item.name" /></ElSelect><ElSelect v-else v-model="scopedAfterId" :disabled="!!boundaryDraft||creatingSpot" class="system-select" popper-class="system-select-options" placeholder="请选择后期影像" aria-label="识别后期影像"><ElOption v-for="item in formMapServices" :key="String(item.id)" :value="String(item.id)" :label="item.name" /></ElSelect></header><SpotDistributionMap :key="`${index}-${period.mapService?.id || 'empty'}-${creatingSpot?'create':active?.id || 'none'}-${boundaryRevision}`" :spot="creatingSpot?undefined:active" :period="period" :show-drawing-hints="false" :show-location="index === 0&&!creatingSpot" :synchronized-view="synchronizedMapView" :drawing-mode="drawingMode(period)" :draft-coordinates="draftCoordinates" :edit-geometry="boundaryDraft" :edit-disabled="boundaryBusy || boundaryUncertain" @update:edit-geometry="boundaryDraft = $event" @view-change="synchronizeMapView" @draw-point="addSpotDrawingPoint" @finish-drawing="finishSpotDrawing" /></section></div>
       </main>
       <aside class="land-panel land-recognition-details">
-        <ManualSpotCreatePanel v-if="creatingSpot" :scene-code="scopedSceneCode" fixed-scene :scenes="scenes" :dept-id="user.activeDeptId" :map-services="formMapServices" :initial-map-service-ids="[scopedBeforeId, scopedAfterId].filter(Boolean)" :drawing-available="Boolean(scopedAfterId)" :drawing="spotDrawing" :drawing-period="drawingPeriod" :coordinates="draftCoordinates" @start-drawing="startSpotDrawing" @cancel-drawing="cancelSpotCreation" @finish-drawing="finishSpotDrawing" @undo-point="undoSpotDrawingPoint" @clear-drawing="clearSpotDrawing" @map-service-selection-change="synchronizeMapServiceSelection" @created="handleSpotCreated" />
+        <ManualSpotCreatePanel v-if="creatingSpot" :scene-code="scopedSceneCode" fixed-scene :scenes="scenes" :dept-id="user.activeDeptId" :map-services="formMapServices" :initial-map-service-ids="creationMapServiceIds" :drawing-available="Boolean(scopedAfterId)" :drawing="spotDrawing" :drawing-period="drawingPeriod" :coordinates="draftCoordinates" @start-drawing="startSpotDrawing" @cancel-drawing="cancelSpotCreation" @finish-drawing="finishSpotDrawing" @undo-point="undoSpotDrawingPoint" @clear-drawing="clearSpotDrawing" @map-service-selection-change="synchronizeMapServiceSelection" @created="handleSpotCreated" />
         <template v-else><header><h2>图斑详情</h2><span v-if="detailLoading">正在读取…</span></header><p v-if="reviewError && !pendingReview" class="land-error" role="alert">{{ reviewError }}</p><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><p v-if="boundaryError" class="land-error" role="alert">{{ boundaryError }}</p><template v-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo || active.id }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active.handleStatus) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area == null ? '—' : (active.area / (2000 / 3)).toFixed(2) + ' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatTime(active.foundTime) }}</dd></div></dl><p>{{ active.description || '暂无描述' }}</p><div class="land-recognition-buttons"><template v-if="boundaryDraft"><button type="button" :disabled="boundaryBusy" @click="cancelBoundaryEditor">取消</button><button type="button" :disabled="boundaryBusy || boundaryUncertain" @click="saveBoundary">{{ boundaryBusy ? "保存中…" : "保存修改" }}</button></template><button v-else type="button" :disabled="detailLoading || !canEditBoundary || !scopedPeriods.some(period => period.kind === 'map-service' || period.bounds)" @click="openBoundaryEditor">编辑边界</button><button v-if="canOpenScopedWorkbench" class="primary" @click="openScopedWorkbench">进入工作台 →</button><button v-else-if="!active.bizTaskId && active.handleStatus === -1 && active.fromRecognitionApi" class="primary" :disabled="!!boundaryDraft || reviewBusy" @click="openReview">人工审核通过</button><button v-if="canOperateSpot(active)" :disabled="!!boundaryDraft || spotActionBusy" @click="openSpotAction('ignore')">忽略图斑</button></div><TaskLocationPreview v-if="active.boundaryGeoJson" :geo-json="active.boundaryGeoJson" title="图斑位置" /></template><p v-else>请选择图斑查看详情。</p></template>
       </aside>
     </div>
@@ -965,7 +968,7 @@ onBeforeUnmount(() => {
 <style scoped lang="scss">
 .scoped-recognition .land-recognition-map > :deep(.spot-map) { flex:1; min-height:0; }
 .scoped-recognition .land-recognition-list footer { margin-top:auto; }
-.scoped-recognition .land-recognition-details > :deep(.manual-spot-create) { height:auto; }
+.scoped-recognition .land-recognition-details:has(>.manual-spot-panel){padding:0;display:flex;overflow:hidden}.scoped-recognition .land-recognition-details > :deep(.manual-spot-panel){flex:1;height:100%;border:0;background:var(--ui-panel-background)}
 .governance-page { height: 100%; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr) 330px; grid-template-rows:minmax(360px,1fr) 250px; gap: 10px; padding: 10px; background: #e8eef3; color: #29475a; }
 .panel { min-height: 0; overflow: hidden; background: #fff; border: 1px solid #cbdbe5; border-radius: 7px; box-shadow: 0 2px 9px #1c3b5214; }
 .panel-title { height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 13px; border-bottom: 1px solid #e1ebf1; color: #173c54; font-size: 17px; font-weight: 700; }.panel-title small { color: #6c8595; font-size: 12px; font-weight: 500; }
@@ -1124,4 +1127,11 @@ onBeforeUnmount(() => {
   .governance-page { grid-template-columns: clamp(215px, 23vw, 270px) minmax(400px, 1fr) clamp(235px, 24vw, 280px); gap: 7px; padding: 7px; }
   .governance-page { grid-template-rows:minmax(300px,1fr) 230px; }.left-column { grid-template-rows: 375px minmax(0,1fr); gap:7px; }.filters { padding: 7px; }.task-filters { grid-template-columns:minmax(0,1fr); padding:7px; }
 }
+
+.image-delete-dialog,.service-picker-dialog,.review-dialog{color:var(--ui-body);background:var(--ui-modal-background);border-color:var(--ui-border);color-scheme:dark}
+.image-delete-dialog h3,.service-picker-dialog h3,.review-dialog h3,.service-picker-body label b,.spot-action-dialog dd{color:var(--ui-text)}
+.image-delete-dialog p,.service-picker-dialog header p,.service-picker-body legend,.service-picker-body label small,.service-picker-tip{color:var(--ui-body)}
+.image-delete-dialog footer,.service-picker-dialog>footer,.review-dialog footer,.spot-action-dialog dl,.service-picker-tip{background:var(--ui-input);border-color:var(--ui-border)}
+.image-delete-dialog button:not(.danger),.service-picker-dialog footer button.cancel,.review-dialog footer button:not(.primary){color:var(--ui-body);background:var(--ui-input);border-color:var(--ui-border)}
+.service-picker-body label:hover,.service-picker-body label.added{background:#185169}.service-picker-state--error{color:#ffb4ad;background:#692d3c55}
 </style>
