@@ -73,5 +73,17 @@ assert.equal(submitted[1].resultData.targetAssigneeId,'1364','请求及表单同
 vm.result='NO_PROBLEM';await vm.submit();assert.equal(ownerQueries.length,1);assert.equal(submitted[2].targetAssigneeId,undefined,'不是问题时不能转派给整改负责人')
 owners=[{...owners[0],deptId:99}];vm.result='PROBLEM';await vm.submit()
 assert.match(vm.error,/配置唯一的整改场景负责人/);assert.equal(submitted.length,3,'其他部门的配置不能作为当前部门整改负责人')
+const rectifyAudit={...audit,id:'rectify-audit',assigneeName:'本轮整改审核人'}
+latestFlow=()=>({flowKey:'STOCK_ILLEGAL_LAND_RECTIFY_FLOW',status:'RUNNING',currentNode:rectifyAudit,timeline:[rectifyAudit]})
+props.task={...props.task,sceneCode:types.LAND_RECTIFICATION_SCENE,workflow:latestFlow(),currentNode:{id:rectifyAudit.id,key:'SECTION_AUDIT',canOperate:true},workflowNodes:[{key:'SECTION_AUDIT',instance:rectifyAudit}]}
+await flush();vm.result='NO_PROBLEM';await vm.submit()
+assert.equal(vm.error,'');assert.equal(submitted.length,4,'达标无需手选处理人即可提交结案')
+assert.equal(submitted[3].targetAssigneeId,'collector');assert.equal(submitted[3].resultData.targetAssigneeId,'collector');assert.equal(submitted[3].targetDeptId,'2');assert.equal(submitted[3].resultData.result,'NO_PROBLEM');assert.equal(ownerQueries.length,2,'整改结案不查询或转派给场景负责人')
+const closing=workflow.landNodeSubmission(types.LAND_RECTIFICATION_SCENE,latestFlow(),rectifyAudit.id,'collector',{result:'NO_PROBLEM',target:{id:'foreign-user',deptId:'99'},deadline:'2099-01-01T12:00'})
+assert.equal(closing.targetAssigneeId,'collector','不使用残留选人值派发结案');assert.equal(closing.deadline,undefined)
+const rejected=workflow.landNodeSubmission(types.LAND_RECTIFICATION_SCENE,latestFlow(),rectifyAudit.id,'collector',{result:'PROBLEM',target:{id:'foreign-user',deptId:'99'}})
+assert.equal(rejected.targetAssigneeId,undefined,'未达标仍由后端退回上次整改人')
+assert.throws(()=>workflow.landNodeSubmission(types.LAND_RECTIFICATION_SCENE,latestFlow(),'stale','collector',{result:'NO_PROBLEM'}),/节点已变化/)
+assert.throws(()=>workflow.landNodeSubmission(types.LAND_RECTIFICATION_SCENE,latestFlow(),rectifyAudit.id,'other-user',{result:'NO_PROBLEM'}),/指定办理人/)
 app.unmount()
 console.log('PASS: saved timeline attachments, UAV-only evidence, node isolation, dispatch-owner audit routing and photo-to-submit component integration')

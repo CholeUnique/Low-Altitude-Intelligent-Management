@@ -96,6 +96,13 @@ export function landNodeSubmission(scene: LandSceneCode, flow: TaskWorkflow | un
       resultData.deadline = input.deadline
     } else if (route.next === 'FIELD_RECTIFY') throw new Error('请设置整改期限。')
   }
+  // REVIEW 的通用处理器仍校验处理人。达标后直接进入 FINISH，不另派人员；
+  // 仅回传已核验的当前审核人兼容旧接口，不能使用表单中残留的接收人。
+  if (scene !== LAND_WARNING_SCENE && node.nodeKey === 'SECTION_AUDIT' && result === 'NO_PROBLEM' && route?.next === 'FINISH_RECTIFY') {
+    input.targetAssigneeId = node.assigneeId
+    input.targetDeptId = node.deptId
+    Object.assign(resultData, { targetAssigneeId: node.assigneeId, targetDeptId: node.deptId, targetAssigneeName: node.assigneeName, targetDeptName: node.deptName })
+  }
   // prevAssignee is resolved by the backend; never overwrite it with a UI-selected target.
   return input
 }

@@ -30,7 +30,7 @@ for(const [scene,id] of [[types.LAND_WARNING_SCENE,5],[types.LAND_RECTIFICATION_
         assert.equal(config.routes[node.nodeKey][result].next,route.next)
         const next=nodes.find(item=>item.node_key===route.next)
         const assignee=route.defaultAssignee||next?.assign?.defaultAssignee
-        assert.equal(request.targetAssigneeId,node.nodeKey==='FIELD_COLLECT'?'section-owner':assignee==='manual'?'next-user':undefined,'实地采集回到科室派发人；其余节点保持后端路由')
+        assert.equal(request.targetAssigneeId,node.nodeKey==='FIELD_COLLECT'?'section-owner':id===6&&node.nodeKey==='SECTION_AUDIT'&&result==='NO_PROBLEM'?'owner':assignee==='manual'?'next-user':undefined,'实地采集回到科室派发人；其余节点保持后端路由')
       }
       assert.throws(()=>workflow.landNodeSubmission(scene,flow,'stale','owner',draft),/节点已变化/)
       assert.throws(()=>workflow.landNodeSubmission(scene,flow,node.id,'admin',draft),/指定办理人/)
