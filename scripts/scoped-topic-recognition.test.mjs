@@ -25,7 +25,7 @@ const deps = {
   '@/composables/useTaskWorkbenchAccess': { useTaskWorkbenchAccess: () => Vue.computed(() => false) },
   './SpotDistributionMap.vue': {}, './ManualSpotCreatePanel.vue': {}, './SpotUploadDialog.vue': {}, '@/components/TaskLocationPreview.vue': {}, '@/components/NewTaskDialog.vue': {}, '@/styles/land-supervision.scss': {}, '@/styles/land-recognition.scss': {}, '@/workspace-components/shared/WorkbenchRequiredMark.vue': {},
 }
-const source = readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8').replace('</script>', 'defineExpose({ records, filtered })\n</script>')
+const source = readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8').replace('</script>', 'defineExpose({ records, filtered, active, creatingSpot, creationMapServiceIds, startSpotDrawing, spotDrawing, scopedBeforeId, scopedAfterId, synchronizeMapServiceSelection, cancelSpotCreation, addSpotDrawingPoint, draftCoordinates, drawingPeriod, finishSpotDrawing })\n</script>')
 const compiled = compileScript(parse(source).descriptor, { id: 'scoped-spot-test' }).content
 const code = ts.transpileModule(compiled, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
 const mod = { exports: {} }
@@ -39,6 +39,7 @@ app.mount({})
 for (let i = 0; i < 15; i++) { await Promise.resolve(); await Vue.nextTick() }
 assert.equal(requests[0].sceneCode, 'FOREST_LAW_ENFORCE')
 assert.deepEqual(vm.records.map(item => item.id).sort(), ['forest', 'task-1'], '拒绝跨场景图斑且保留本场景任务图斑')
+vm.scopedBeforeId='old';vm.scopedAfterId='new';const previous=JSON.stringify(vm.active);vm.startSpotDrawing();assert.equal(vm.creatingSpot,true);assert.equal(vm.spotDrawing,false,'Open the form before drawing');vm.synchronizeMapServiceSelection(['before','after']);assert.equal(vm.scopedBeforeId,'before');assert.equal(vm.scopedAfterId,'after');assert.equal(JSON.stringify(vm.active),previous,'New imagery selection must not change the existing patch');vm.startSpotDrawing();vm.addSpotDrawingPoint(2,[120,32]);vm.addSpotDrawingPoint(1,[121,33]);assert.equal(vm.draftCoordinates.length,1);vm.addSpotDrawingPoint(2,[120.1,32]);vm.addSpotDrawingPoint(2,[120.1,32.1]);vm.finishSpotDrawing();assert.equal(vm.spotDrawing,false);vm.cancelSpotCreation();assert.equal(vm.creatingSpot,false)
 app.unmount()
 requests.length = 0
 let supplyVm
