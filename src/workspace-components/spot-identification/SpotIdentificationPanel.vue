@@ -2,7 +2,6 @@
 import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Refresh, Upload } from '@element-plus/icons-vue'
 import type { PortalTask, WorkspaceNodeConfig } from '@/types'
 import { createTasksFromAbnormals, getTaskAbnormalPage, updateGovernanceTask } from '@/api/governance-task'
 import { startCreatedSpotTask } from '@/utils/start-created-spot-task'
@@ -359,7 +358,6 @@ async function handleSpotCreated(result: RecognitionSpotCreateResult) {
   forestTaskSpotId.value = spot.id; forestTaskName.value = `${spot.title}核查`.slice(0, 200)
   forestTaskError.value = ''; forestTaskUncertain.value = false; forestPriority.value = 1; forestTaskDialog.value = true
 }
-function openForestImagery() { forestBeforeId.value = scopedBeforeId.value; forestAfterId.value = scopedAfterId.value; forestImageryDialog.value = true }
 function confirmForestImagery() {
   if (!forestBeforeId.value || !forestAfterId.value || forestBeforeId.value === forestAfterId.value) return
   if (![forestBeforeId.value, forestAfterId.value].every(id => formMapServices.value.some(service => String(service.id) === id))) return

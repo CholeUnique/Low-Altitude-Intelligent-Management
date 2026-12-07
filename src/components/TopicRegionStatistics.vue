@@ -13,7 +13,7 @@ const areas=[['areaSqm','区域总面积'],['permanentAreaSqm','永农面积'],[
       <template v-else-if="row.status==='FAILED'"><p role="alert">{{ row.error }}</p><details v-if="row.diagnostics"><summary>查看统计诊断</summary><p>{{ row.diagnostics }}</p></details></template>
       <dl v-else-if="row.value"><div v-for="[key,label] in areas" :key="label"><dt>{{ label }}</dt><dd><b>{{ formatSquareMetresAsMu(row.value[key]) }}</b><small>亩</small></dd></div><div><dt>差异率</dt><dd><b>{{ row.value.diffRate==null?'—':(row.value.diffRate*100).toFixed(2) }}</b><small v-if="row.value.diffRate!=null">%</small></dd></div></dl>
     </section>
-    <p class="region-stat-note">面积由后端按行政边界精确计算；差异率＝差异面积÷高标田面积。</p>
+    <p class="region-stat-note">按行政归属统计整块地块，跨界地块保留完整面积；差异率＝差异面积÷高标田面积。</p>
   </div>
 </template>
 <style scoped>

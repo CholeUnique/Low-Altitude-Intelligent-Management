@@ -57,6 +57,8 @@ assert.equal(received.rows.find(row=>row.name==='TBBH').value,'000012','原属�
 assert.equal(received.location.geometries[0].rings.length,1,'详情高亮使用裁切后的多面几何')
 assert.equal(stopped,1)
 assert.equal(click.originalEvent._stopped,true,'Stop the Leaflet event as well as DOM bubbling, so the map does not clear/replace the details')
+display.update({...style,attributeFiltered:true})
+assert.equal(display.identify({lng:119.87,lat:32.41})[0].clipped,false,'Whole attribute-selected parcels must not be described as clipped geometry')
 handled=false;shapes[0].events.click({originalEvent:{}})
 assert.equal(stopped,1,'绘制／测量时不阻断地图交互')
 display.destroy()

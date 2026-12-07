@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import FilterActions from '@/components/FilterActions.vue'
+import CollectionPhotoMap from '@/components/collection/CollectionPhotoMap.vue'
+import { useUserStore } from '@/stores/user'
+import { collectionMapScope, readCollectionMapCache, writeCollectionMapCache, clearCollectionMapCache, type CollectionMapView } from '@/utils/collection-map-cache'
+import { captureTime } from '@/utils/collection-photo-map'
 import { getFlightTaskMedia, getUavFlightTaskOptions, getUavMediaSummary, type UavFlightTaskOption } from '@/api/patrol'
 import { createCollectionMediaPager, type CollectionMediaEntry, type CollectionMediaFilter } from '@/utils/collection-media-pager'
 import type { FlightReviewMedia } from '@/api/flight-review'
@@ -16,6 +20,11 @@ const SrtInfoDialog = defineAsyncComponent(() => import('@/workspace-components/
 type DataTab = 'collection' | 'recognition'
 
 const props = withDefaults(defineProps<{ embedded?: boolean; activeTab?: DataTab }>(), { embedded: false, activeTab: 'collection' })
+const user=useUserStore()
+const mapView=ref<CollectionMapView>()
+let cacheScope='',restoringCache=false,cacheTime=0
+let autoMapTimer:ReturnType<typeof setTimeout>|undefined
+let previousViewport=''
 const keyword = ref('')
 const mediaTypeFilter = ref('')
 const taskFilter = ref('')
@@ -32,11 +41,14 @@ const error = ref('')
 const tasks = ref<UavFlightTaskOption[]>([])
 const total = ref(0)
 const mediaSummaryTotal = ref<number>()
-const filteredMedia = ref<CollectionMediaEntry[]>([])
+const photoSummaryTotal = ref<number>(),videoSummaryTotal = ref<number>()
+const filteredMedia = shallowRef<CollectionMediaEntry[]>([])
+const inventoryEntries=shallowRef<CollectionMediaEntry[]>([]),inventoryReady=ref(false),inventoryLoading=ref(false)
+let inventoryController:AbortController|undefined
+let inventoryFingerprint=''
 const hasMoreMedia = ref(true)
 const mediaCacheVersion = ref(0)
 const currentPage = ref(1)
-const requestedPage = ref(1)
 const pageSize = ref(40)
 const previewMedia = ref<LiveMediaItem>()
 const previewTask = ref<UavFlightTaskOption>()
@@ -85,7 +97,6 @@ let previewFilter: CollectionMediaFilter | undefined
 
 const deviceOptions = computed(() => [...new Map(tasks.value.filter(item => item.droneSn).map(item => [item.droneSn!, { sn: item.droneSn!, name: item.deviceName }] as const)).values()])
 const taskOptions = computed(() => [...new Map(tasks.value.map((item) => [item.id, item.name])).entries()])
-const hasFilters = computed(() => Boolean(keyword.value.trim() || mediaTypeFilter.value || taskFilter.value || timeFilter.value || deviceFilter.value))
 function currentFilter(): CollectionMediaFilter {
   const query = keyword.value.trim().toLowerCase()
   const cutoff = timeFilter.value ? Date.now() - Number(timeFilter.value) * 86400000 : 0
@@ -104,19 +115,12 @@ function currentFilter(): CollectionMediaFilter {
     },
   }
 }
-const knownTotal = computed(() => {
-  if (!hasMoreMedia.value) return filteredMedia.value.length
-  return !hasFilters.value ? mediaSummaryTotal.value : undefined
-})
-const pageCount = computed(() => knownTotal.value === undefined
-  ? Math.max(1, Math.ceil(filteredMedia.value.length / pageSize.value), hasMoreMedia.value ? currentPage.value + 1 : 1)
-  : Math.max(1, Math.ceil(knownTotal.value / pageSize.value), Math.ceil(filteredMedia.value.length / pageSize.value)))
-const pageMedia = computed(() => filteredMedia.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value))
-const visiblePages = computed(() => {
-  const start = Math.max(1, Math.min(currentPage.value - 2, pageCount.value - 4))
-  return Array.from({ length: Math.min(5, pageCount.value) }, (_, index) => start + index)
-})
 const deviceCount = computed(() => deviceOptions.value.length)
+const mapSummaryTotal=computed(()=>{
+  // A department total cannot be relabelled as a keyword/task/date subset count.
+  if(keyword.value||taskFilter.value||timeFilter.value||deviceFilter.value||statusFilter.value)return hasMoreMedia.value?undefined:filteredMedia.value.length
+  return mediaTypeFilter.value==='image'?photoSummaryTotal.value:mediaTypeFilter.value==='video'?videoSummaryTotal.value:mediaSummaryTotal.value
+})
 const previewImageStyle = computed(() => ({
   transform: `translate3d(${previewOffsetX.value}px, ${previewOffsetY.value}px, 0) scale(${previewScale.value})`,
 }))
@@ -131,6 +135,7 @@ function toReviewMedia(media: LiveMediaItem, task: UavFlightTaskOption): FlightR
 }
 function taskReviewMedia(task: UavFlightTaskOption) {
   void mediaCacheVersion.value
+  if(inventoryReady.value)return inventoryEntries.value.filter(entry=>entry.task.id===task.id).map(entry=>toReviewMedia(entry.media,entry.task))
   return (pager?.taskMedia(task.id, previewFilter?.droneSn, previewFilter?.mediaType) || []).map(media => toReviewMedia(media, task))
 }
 function openSrtInfo(media: LiveMediaItem, task: UavFlightTaskOption) {
@@ -162,37 +167,73 @@ async function loadSummary(version: number) {
     if (version !== loadVersion) return
     if (summary.photoCount === undefined || summary.videoCount === undefined) throw new Error('素材统计暂未提供')
     mediaSummaryTotal.value = summary.photoCount + summary.videoCount
+    photoSummaryTotal.value=summary.photoCount;videoSummaryTotal.value=summary.videoCount
+    saveMapCache()
+    if(tasks.value.length)void prepareInventory()
   } catch {
     if (version === loadVersion) summaryError.value = '素材统计暂时无法读取'
   }
 }
-async function loadMediaPage(page: number) {
-  if (!pager) return
-  const currentPager = pager
-  const version = ++queryVersion
-  const filter = currentFilter()
-  const target = Math.max(1, Math.trunc(page))
-  requestedPage.value = target
-  const size = pageSize.value
-  mediaScanLoading.value = true
-  error.value = ''
-  try {
-    const result = await currentPager.readUntil(target * size, filter, () => version === queryVersion)
-    if (!result || version !== queryVersion) return
-    filteredMedia.value = result.entries
-    hasMoreMedia.value = result.hasMore
-    mediaCacheVersion.value++
-    currentPage.value = result.hasMore ? target : Math.min(target, Math.max(1, Math.ceil(result.entries.length / size)))
-  } catch (reason) {
-    if (version === queryVersion) error.value = reason instanceof Error ? reason.message : '素材读取失败，请重试'
-  } finally {
-    if (version === queryVersion) mediaScanLoading.value = false
-  }
+function applyInventoryFilter(){
+  const filter=currentFilter()
+  filteredMedia.value=inventoryEntries.value.filter(entry=>filter.task(entry.task)&&(!filter.droneSn||entry.task.droneSn===filter.droneSn)&&filter.media(entry.media,entry.task))
+  hasMoreMedia.value=false;mediaCacheVersion.value++
 }
-function setPage(page: number) {
-  if (!Number.isFinite(page) || mediaScanLoading.value) return
-  closePreview()
-  void loadMediaPage(Math.min(Math.max(1, Math.trunc(page)), pageCount.value))
+async function prepareInventory(){
+  if(isMockMode()||!tasks.value.length||mediaSummaryTotal.value===undefined)return
+  const fingerprint=JSON.stringify([cacheScope,mediaSummaryTotal.value,tasks.value.map(task=>[task.id,task.status,task.createTime])])
+  if(fingerprint===inventoryFingerprint&&(inventoryLoading.value||inventoryReady.value))return
+  inventoryController?.abort()
+  const controller=new AbortController(),version=loadVersion,scope=cacheScope
+  inventoryController=controller;inventoryFingerprint=fingerprint;inventoryLoading.value=true;inventoryReady.value=false
+  clearTimeout(autoMapTimer)
+  try{
+    const {loadCollectionInventory}=await import('@/utils/collection-inventory')
+    const entries=await loadCollectionInventory({scope,tasks:tasks.value,total:mediaSummaryTotal.value,signal:controller.signal,request:getFlightTaskMedia})
+    if(controller.signal.aborted||version!==loadVersion||scope!==cacheScope)return
+    // Do not publish a partial inventory as a complete spatial distribution.
+    const aerial=entries.filter(entry=>isAerialMedia(entry.media))
+    if(aerial.length!==mediaSummaryTotal.value)throw new Error(`完整成果位置索引核对失败：统计 ${mediaSummaryTotal.value} 项，索引 ${aerial.length} 项，请检查服务数据范围`)
+    inventoryEntries.value=entries.sort((a,b)=>captureTime(b)-captureTime(a))
+    inventoryReady.value=true;queryVersion++;mediaScanLoading.value=false;clearTimeout(autoMapTimer);error.value=''
+    applyInventoryFilter();saveMapCache()
+  }catch(reason){
+    if(!controller.signal.aborted&&version===loadVersion)error.value=reason instanceof Error?reason.message:'完整成果位置索引读取失败'
+    controller.abort()
+  }finally{if(inventoryController===controller)inventoryLoading.value=false}
+}
+function saveMapCache(){
+ if(!pager||!cacheScope||cacheScope!==collectionMapScope(apiClient.defaults.baseURL||'/api'))return
+ // The complete metadata lives in IndexedDB. Session storage only holds a small
+ // first-frame sample plus UI state, so saving a pan never serializes 70k records.
+ writeCollectionMapCache(cacheScope,{time:cacheTime||Date.now(),tasks:tasks.value,total:total.value,summary:mediaSummaryTotal.value,photoCount:photoSummaryTotal.value,videoCount:videoSummaryTotal.value,entries:inventoryReady.value?filteredMedia.value.slice(0,200):filteredMedia.value,more:inventoryReady.value?true:hasMoreMedia.value,pager:inventoryReady.value?[]:pager.snapshot(),filters:{keyword:keyword.value,mediaTypeFilter:mediaTypeFilter.value,taskFilter:taskFilter.value,timeFilter:timeFilter.value,deviceFilter:deviceFilter.value,statusFilter:statusFilter.value},view:mapView.value})
+}
+function rememberMapView(view:CollectionMapView){
+ mapView.value=view;saveMapCache()
+ const viewport=`${view.zoom}:${view.center[0].toFixed(4)}:${view.center[1].toFixed(4)}`
+ const moved=!!previousViewport&&previousViewport!==viewport;previousViewport=viewport
+ if(!moved||view.zoom<14||!hasMoreMedia.value||mediaScanLoading.value||inventoryLoading.value||props.activeTab!=='collection')return
+ clearTimeout(autoMapTimer)
+ autoMapTimer=setTimeout(()=>{if(!mediaScanLoading.value&&hasMoreMedia.value&&props.activeTab==='collection')void scanCollectionMap()},350)
+}
+async function scanCollectionMap() {
+ if(inventoryReady.value){applyInventoryFilter();return}
+ if(inventoryFingerprint&&!inventoryLoading.value&&!inventoryReady.value&&!isMockMode())void prepareInventory()
+ if(!pager||props.activeTab!=='collection'||mediaScanLoading.value)return
+ const currentPager=pager,version=++queryVersion,filter=currentFilter(),scope=cacheScope
+ mediaScanLoading.value=true;error.value=''
+ try{
+   const result=await currentPager.readUntil(filteredMedia.value.length+200,filter,()=>version===queryVersion&&scope===collectionMapScope(apiClient.defaults.baseURL||'/api')&&props.activeTab==='collection',undefined,2)
+   if(result&&version===queryVersion){filteredMedia.value=[...result.entries].sort((a,b)=>captureTime(b)-captureTime(a));hasMoreMedia.value=result.hasMore;mediaCacheVersion.value++;cacheTime=Date.now();saveMapCache()}
+ }catch(reason){if(version===queryVersion)error.value=reason instanceof Error?reason.message:'地图成果读取失败'}
+ finally{if(version===queryVersion){mediaScanLoading.value=false
+   // Empty bounded batches must continue automatically (e.g. tasks containing photos only
+   // while VIDEO is selected). Stop on a match/error; never require a load-more button.
+   if(!error.value&&(!inventoryLoading.value||mediaTypeFilter.value==='video')&&(!filteredMedia.value.length||mediaTypeFilter.value==='video')&&hasMoreMedia.value&&props.activeTab==='collection'){
+     clearTimeout(autoMapTimer)
+     autoMapTimer=setTimeout(()=>{if(version===queryVersion&&!mediaScanLoading.value)void scanCollectionMap()},350)
+   }
+ }}
 }
 function localMediaUrl(media: LiveMediaItem) {
   if (!media.localFileUrl) return ''
@@ -220,13 +261,6 @@ function localThumbnailUrl(media: LiveMediaItem) {
   } catch { return '' }
 }
 function mediaSource(media: LiveMediaItem) { return localThumbnailUrl(media) || media.thumbnail || localMediaUrl(media) || media.originalUrl || '' }
-function thumbnailFailed(event: Event, media: LiveMediaItem) {
-  const image = event.target as HTMLImageElement
-  if (!image.dataset.fallback && media.thumbnail && localThumbnailUrl(media)) {
-    image.dataset.fallback = 'true'
-    image.src = media.thumbnail
-  } else image.style.visibility = 'hidden'
-}
 function videoSource(media: LiveMediaItem) { return localMediaUrl(media) || media.originalUrl || '' }
 function videoDownloadUrl(media: LiveMediaItem) {
   if (isMockMode()) return videoSource(media)
@@ -337,16 +371,7 @@ async function switchPreview(step: number) {
   previewSwitching.value = true
   previewNotice.value = ''
   try {
-    while (index >= previewItems.value.length && hasMoreMedia.value && pager && previewFilter) {
-      previewNotice.value = '正在读取下一条素材…'
-      const result = await pager.readUntil(filteredMedia.value.length + 1, previewFilter, active)
-      if (!result || !active()) return
-      filteredMedia.value = result.entries
-      hasMoreMedia.value = result.hasMore
-      mediaCacheVersion.value++
-      previewItems.value = result.entries.filter(({ media }) => media.originalUrl || media.thumbnail || media.localFileUrl || media.transcodeFileUrl)
-      index = previewIndex.value + step
-    }
+    if(index >= previewItems.value.length && hasMoreMedia.value){previewNotice.value=mediaScanLoading.value?'更多成果正在读取，请稍后再切换':'尚有未读取成果，请返回地图重试读取';return}
     if (!active()) return
     const entry = previewItems.value[index]
     if (!entry) { previewNotice.value = '已经是最后一条可预览素材'; return }
@@ -363,6 +388,13 @@ async function switchPreview(step: number) {
     if (version === previewVersion) previewSwitching.value = false
   }
 }
+watch(filteredMedia,entries=>{
+  if(!previewMedia.value||!previewTask.value)return
+  const key=`${previewTask.value.id}:${previewMedia.value.id}`
+  const items=entries.filter(({media})=>media.originalUrl||media.thumbnail||media.localFileUrl||media.transcodeFileUrl)
+  const index=items.findIndex(({media,task})=>`${task.id}:${media.id}`===key)
+  if(index>=0){previewItems.value=items;previewIndex.value=index}
+})
 function markVideoReady() {
   window.clearTimeout(videoLoadTimer)
   videoPlaybackReady.value = true
@@ -440,7 +472,24 @@ function handlePreviewKey(event: KeyboardEvent) {
   else return
   event.preventDefault()
 }
-async function loadTasks() {
+async function loadTasks(force=false) {
+  const scope=collectionMapScope(apiClient.defaults.baseURL||'/api')
+  if(scope!==cacheScope){inventoryController?.abort();inventoryFingerprint='';inventoryReady.value=false;inventoryLoading.value=false;inventoryEntries.value=[]}
+  if(force)clearCollectionMapCache(scope)
+  const cached=force?undefined:readCollectionMapCache(scope)
+  cacheScope=scope
+  if(cached){
+    restoringCache=true
+    closePreview();tasks.value=cached.tasks;total.value=cached.total;mediaSummaryTotal.value=cached.summary;filteredMedia.value=cached.entries;hasMoreMedia.value=cached.more;mapView.value=cached.view;cacheTime=cached.time
+    photoSummaryTotal.value=cached.photoCount;videoSummaryTotal.value=cached.videoCount
+    pager=createCollectionMediaPager(tasks.value,getFlightTaskMedia,200);pager.restore(cached.pager)
+    keyword.value=cached.filters.keyword||'';mediaTypeFilter.value=cached.filters.mediaTypeFilter||'';taskFilter.value=cached.filters.taskFilter||'';timeFilter.value=cached.filters.timeFilter||'';deviceFilter.value=cached.filters.deviceFilter||'';statusFilter.value=cached.filters.statusFilter||''
+    Object.assign(draftFilters,cached.filters);loading.value=false;mediaScanLoading.value=false;void loadSummary(++loadVersion);await nextTick();restoringCache=false
+    if((!filteredMedia.value.length||mediaTypeFilter.value==='video')&&hasMoreMedia.value)void scanCollectionMap()
+    if(mediaSummaryTotal.value!==undefined)void prepareInventory()
+    return
+  }
+  mapView.value=undefined;previousViewport='';cacheTime=0
   closePreview()
   const version = ++loadVersion
   queryVersion++
@@ -452,6 +501,8 @@ async function loadTasks() {
   hasMoreMedia.value = true
   currentPage.value = 1
   mediaSummaryTotal.value = undefined
+  photoSummaryTotal.value=undefined;videoSummaryTotal.value=undefined
+  inventoryController?.abort();inventoryFingerprint='';inventoryReady.value=false;inventoryLoading.value=false;inventoryEntries.value=[]
   summaryError.value = ''
   error.value = ''
   void loadSummary(version)
@@ -469,10 +520,11 @@ async function loadTasks() {
       if (!added.length) throw new Error('任务分页未返回新的记录，请重试')
       taskList.push(...added)
     }
-    tasks.value = [...new Map(taskList.map(task => [task.id, task])).values()]
+    tasks.value = [...new Map(taskList.map(task => [task.id, task])).values()].sort((a,b)=>Date.parse(b.createTime.replace(' ','T'))-Date.parse(a.createTime.replace(' ','T')))
     total.value = result.total
-    pager = createCollectionMediaPager(tasks.value, getFlightTaskMedia)
-    await loadMediaPage(1)
+    pager = createCollectionMediaPager(tasks.value, getFlightTaskMedia, 200)
+    await scanCollectionMap()
+    if(mediaSummaryTotal.value!==undefined)void prepareInventory()
   } catch (reason) {
     if (version !== loadVersion) return
     tasks.value = []
@@ -484,37 +536,48 @@ async function loadTasks() {
 }
 
 watch([keyword, mediaTypeFilter, taskFilter, timeFilter, deviceFilter, statusFilter, pageSize], (next, previous) => {
+  if(restoringCache)return
   closePreview()
   queryVersion++
+  mediaScanLoading.value=false
   clearTimeout(filterTimer)
   filteredMedia.value = []
+  mapView.value=undefined
+  previousViewport=''
+  clearTimeout(autoMapTimer)
   hasMoreMedia.value = true
   currentPage.value = 1
+  if(inventoryReady.value){applyInventoryFilter();return}
   if (!pager) return
-  mediaScanLoading.value = true
-  if (next[0] !== previous[0]) filterTimer = setTimeout(() => { void loadMediaPage(1) }, 300)
-  else void loadMediaPage(1)
+  if (next[0] !== previous[0]) filterTimer = setTimeout(() => { void scanCollectionMap() }, 300)
+  else void scanCollectionMap()
 })
 watch(() => props.activeTab, (tab) => {
   if (tab !== 'collection') {
     closePreview()
     queryVersion++
     clearTimeout(filterTimer)
+    clearTimeout(autoMapTimer)
     mediaScanLoading.value = false
     return
   }
   if (!tasks.value.length && !loading.value) void loadTasks()
-  else if (pager) void loadMediaPage(currentPage.value)
+  else if(!inventoryReady.value)void prepareInventory()
+  // Returning to this tab restores existing data without a request.
 })
+watch(()=>[user.currentUser?.id,user.activeDeptId,user.token],()=>{queryVersion++;loadVersion++;closePreview();pager=undefined;filteredMedia.value=[];tasks.value=[];if(props.activeTab==='collection')void loadTasks()})
 onMounted(() => {
   window.addEventListener('keydown', handlePreviewKey)
-  void loadTasks()
+  if(props.activeTab==='collection')void loadTasks()
 })
 onBeforeUnmount(() => {
+  inventoryController?.abort()
+  saveMapCache()
   loadVersion += 1
   queryVersion++
   previewVersion++
   clearTimeout(filterTimer)
+  clearTimeout(autoMapTimer)
   videoTranscodeAbort?.abort()
   window.clearTimeout(videoLoadTimer)
   window.removeEventListener('keydown', handlePreviewKey)
@@ -531,7 +594,7 @@ onBeforeUnmount(() => {
             <div class="summary-card total-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="17" rx="2" /><path d="M9 3v3h6V3M8 11h3m-3 4h3m3-4h3m-3 4h3" /></svg></i><span><small>采集任务总数</small><strong><b>{{ total || tasks.length }}</b><em>个</em></strong><p>当前已接入的飞行采集任务</p></span></div>
             <div class="summary-card image-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="15" height="15" rx="2" /><path d="M18 18v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h1" /><circle cx="16.5" cy="7.5" r="1.2" /><path d="m7 16 3.3-3.4 2.5 2 2.1-2.2L19 16" /></svg></i><span><small>素材总数</small><strong><b>{{ mediaSummaryTotal ?? '—' }}</b><em v-if="mediaSummaryTotal !== undefined">项</em></strong><p>{{ summaryError || '全部图片与视频素材' }}</p></span></div>
             <div class="summary-card device-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="2" /><circle cx="19" cy="5" r="2" /><circle cx="5" cy="19" r="2" /><circle cx="19" cy="19" r="2" /><path d="m6.5 6.5 4 4m7-4-4 4m-7 7 4-4m7 4-4-4" /><rect x="10" y="10" width="4" height="4" rx="1" /></svg></i><span><small>采集设备</small><strong><b>{{ deviceCount }}</b><em>台</em></strong><p>参与数据采集的设备数量</p></span></div>
-            <div class="summary-card complete-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l3 3v15H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" /><path d="M15 3v4h3M8 11h7m-7 4h7m-7 4h5" /></svg></i><span><small>当前页数据</small><strong><b>{{ pageMedia.length }}</b><em>项</em></strong><p>当前分页展示的图片与视频</p></span></div>
+            <div class="summary-card complete-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l3 3v15H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" /><path d="M15 3v4h3M8 11h7m-7 4h7m-7 4h5" /></svg></i><span><small title="当前部门全部图片与视频成果总数，不随地图分批加载改变">已载入成果</small><strong><b>{{ mediaSummaryTotal ?? '—' }}</b><em v-if="mediaSummaryTotal !== undefined">项</em></strong><p>全部成果，地图按层级逐步显示</p></span></div>
           </div>
         </header>
         <header class="collection-toolbar">
@@ -544,20 +607,11 @@ onBeforeUnmount(() => {
                   <FilterActions @query="applyFilters" @reset="resetFilters" />
         </header>
 
-        <div v-if="loading || (mediaScanLoading && !pageMedia.length)" class="page-state">正在读取图片与视频数据…</div>
-        <div v-else-if="error" class="page-state error-state"><span>{{ error }}</span><button @click="pager ? loadMediaPage(requestedPage) : loadTasks()">重新加载</button></div>
-        <div v-else-if="!pageMedia.length" class="page-state">没有符合筛选条件的图片或视频</div>
-        <section v-else class="collection-media-grid media-grid" aria-label="采集数据列表">
-          <article v-for="{ media, task } in pageMedia" :key="`${task.id}-${media.id}`" class="media-card" :class="{ 'has-srt': isVideoMedia(media) }"><button type="button" class="media-card-open" :aria-label="`预览 ${media.name}`" @click="openMedia(media, task, filteredMedia)">
-            <div class="media-preview" :class="{ 'video-preview':isVideoMedia(media), 'has-thumbnail':isVideoMedia(media) && Boolean(localThumbnailUrl(media) || media.thumbnail) }"><template v-if="isVideoMedia(media)"><img v-if="localThumbnailUrl(media) || media.thumbnail" :src="localThumbnailUrl(media) || media.thumbnail" :alt="`${media.name} 视频缩略图`" loading="lazy" referrerpolicy="no-referrer" @error="thumbnailFailed($event, media)" /><span class="video-preview__play"><i>▶</i><em>视频</em></span></template><img v-else-if="mediaSource(media)" :src="mediaSource(media)" :alt="media.name" loading="lazy" referrerpolicy="no-referrer" @error="thumbnailFailed($event, media)" /><span v-else>暂无缩略图</span></div>
-            <div class="media-card__info"><strong :title="media.name">{{ media.name }}</strong><small>{{ isVideoMedia(media) ? '视频' : '图片' }} · {{ media.capturedAt || task.createTime }}</small><small class="media-card__task" :title="task.name">来源任务：{{ task.name }}</small></div>
-          </button><button v-if="isVideoMedia(media)" type="button" class="media-card-srt" :aria-label="`${media.name}：SRT 信息`" @click.stop="openSrtInfo(media, task)">SRT 信息</button></article>
-        </section>
-
-        <footer class="collection-pagination">
-          <span>{{ knownTotal === undefined ? `已读取 ${filteredMedia.length} 条匹配数据` : `共 ${knownTotal} 条数据` }}{{ mediaScanLoading ? ' · 正在读取素材…' : '' }}</span>
-          <nav><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="pageSize"><ElOption :value="20" label="20 条/页" /><ElOption :value="40" label="40 条/页" /><ElOption :value="60" label="60 条/页" /></ElSelect><button :disabled="currentPage === 1 || mediaScanLoading" @click="setPage(currentPage - 1)">‹</button><button v-for="page in visiblePages" :key="page" :disabled="mediaScanLoading" :class="{ active:currentPage === page }" @click="setPage(page)">{{ page }}</button><button :disabled="currentPage === pageCount || mediaScanLoading" @click="setPage(currentPage + 1)">›</button><label>前往 <input :value="currentPage" :disabled="mediaScanLoading" inputmode="numeric" @change="setPage(Number(($event.target as HTMLInputElement).value))" /> 页</label></nav>
-        </footer>
+        <div v-if="loading" class="page-state">正在读取采集任务…</div>
+        <template v-else>
+          <div v-if="error" class="collection-map-error" role="alert"><span>{{ error }}</span><button @click="pager ? scanCollectionMap() : loadTasks(true)">重试读取</button></div>
+          <CollectionPhotoMap :total="mapSummaryTotal" :media-type="mediaTypeFilter" :initial-view="mapView" @view-change="rememberMapView" :entries="filteredMedia" :loading="mediaScanLoading||inventoryLoading" :complete="inventoryReady||!hasMoreMedia" :source="entry=>mediaSource(entry.media)" :original="entry=>localMediaUrl(entry.media)||entry.media.originalUrl||''" @preview="entry=>openMedia(entry.media,entry.task,filteredMedia)" @srt="entry=>openSrtInfo(entry.media,entry.task)"/>
+        </template>
       </section>
       <div v-else class="page-state">识别成果暂不可用</div>
     </main>
@@ -587,7 +641,7 @@ onBeforeUnmount(() => {
         @pointercancel="endPreviewDrag"
         @dblclick="resetPreviewTransform"
       >
-        <img :src="previewMedia.originalUrl || previewMedia.thumbnail" :alt="previewMedia.name" :style="previewImageStyle" draggable="false" />
+        <img :src="localMediaUrl(previewMedia) || previewMedia.originalUrl || mediaSource(previewMedia)" :alt="previewMedia.name" :style="previewImageStyle" draggable="false" />
         <PhotoLocationControl v-if="previewReviewMedia" :key="previewReviewMedia.id" :media="previewReviewMedia" fullscreen />
       </div>
       <button class="preview-nav preview-next" :disabled="previewSwitching" title="下一张（→ / ↓）" aria-label="下一张" @click.stop="switchPreview(1)">›</button>
@@ -605,6 +659,8 @@ onBeforeUnmount(() => {
 @media(max-width:1180px){.collection-toolbar{grid-template-columns:repeat(4,minmax(0,1fr))}.collection-toolbar .search-control{grid-column:1/-1}.media-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.task-group__header small,.task-group__header span:nth-of-type(2){display:none}}
 
 .collection-toolbar :deep(.filter-actions){grid-column:auto}
+
+.collection-page{padding:10px;gap:8px;background:var(--ui-page-background)}.collection-heading{flex:none;margin:0}.collection-toolbar{flex:none;margin:0;background:var(--ui-panel-background);border-color:var(--ui-border);padding:8px}.summary-strip{gap:8px}.summary-card{min-height:60px;padding:8px 12px;background:var(--ui-panel-background);border-color:var(--ui-border);box-shadow:none}.summary-card b{color:var(--ui-text);font-size:21px}.summary-card small,.summary-card em{color:var(--ui-body)}.summary-card p{display:none}.summary-card i{background:#22b9d918;color:#65d8eb;width:32px;height:32px;flex-basis:32px}.results-page{background:var(--ui-bg);color:var(--ui-text)}.collection-map-error{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#71374455;color:#ffc2b5;font-size:12px}.collection-map-error button{border:1px solid var(--ui-border);background:var(--ui-input);color:var(--ui-text);border-radius:5px;padding:5px 9px;cursor:pointer}
 </style>
 
 <style scoped lang="scss">
@@ -748,4 +804,6 @@ onBeforeUnmount(() => {
   .collection-media-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
 @media(max-width:760px){.collection-media-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-pagination{height:auto;min-height:68px;align-items:flex-start;flex-direction:column;gap:8px}.collection-pagination nav{max-width:100%;overflow-x:auto}}
+
+.collection-page{padding:10px;gap:8px;background:var(--ui-page-background)}.collection-heading{flex:none;margin:0}.collection-toolbar{flex:none;margin:0;background:var(--ui-panel-background);border-color:var(--ui-border);padding:8px}.summary-strip{gap:8px}.summary-card{min-height:60px;padding:8px 12px;background:var(--ui-panel-background);border-color:var(--ui-border);box-shadow:none}.summary-card b{color:var(--ui-text);font-size:21px}.summary-card small,.summary-card em{color:var(--ui-body)}.summary-card p{display:none}.summary-card i{background:#22b9d918;color:#65d8eb;width:32px;height:32px;flex-basis:32px}.results-page{background:var(--ui-bg);color:var(--ui-text)}.collection-map-error{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#71374455;color:#ffc2b5;font-size:12px}.collection-map-error button{border:1px solid var(--ui-border);background:var(--ui-input);color:var(--ui-text);border-radius:5px;padding:5px 9px;cursor:pointer}
 </style>

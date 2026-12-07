@@ -97,17 +97,25 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 }
 
 let source = readFileSync('src/views/DataResultsView.vue', 'utf8')
-source = source.replace('</script>', 'defineExpose({ pageMedia, currentPage, pageSize, filteredMedia, knownTotal, hasMoreMedia, mediaSummaryTotal, summaryError, error, mediaScanLoading, keyword, taskFilter, mediaTypeFilter, loadMediaPage, loadTasks, setPage, previewMedia, previewTask, previewItems, previewIndex, previewSwitching, previewNotice, openMedia, switchPreview, closePreview, draftFilters, applyFilters, resetFilters });\n</script>')
+source = source.replace('</script>', 'defineExpose({ filteredMedia, scanCollectionMap, hasMoreMedia, mediaSummaryTotal, mapSummaryTotal, summaryError, error, mediaScanLoading, keyword, taskFilter, mediaTypeFilter, mapView, rememberMapView, loadTasks, previewMedia, previewTask, previewItems, previewIndex, previewSwitching, previewNotice, openMedia, switchPreview, closePreview, draftFilters, applyFilters, resetFilters });\n</script>')
+const cacheApi=load(readFileSync('src/utils/collection-map-cache.ts','utf8'))
+const storage=()=>{const values=new Map();return {getItem:key=>values.get(key)||null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key),key:i=>[...values.keys()][i],get length(){return values.size}}}
+globalThis.localStorage=storage();globalThis.sessionStorage=storage();let scopeNumber=0
 const compiled = compileScript(parse(source).descriptor, { id: 'collection-pagination-test' }).content
 globalThis.window = { setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} }
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
 const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await Vue.nextTick(); await new Promise(resolve => setTimeout(resolve, 5)); await Vue.nextTick() }
 async function harness(records, options = {}) {
   const calls = []
+  const scope=options.scope||String(++scopeNumber);localStorage.setItem('current_user',JSON.stringify({id:scope}));localStorage.setItem('access_token','test-'+scope);localStorage.setItem('active_dept_id','2')
   let hook = options.hook
   const component = load(compiled, {
     vue: Vue,
+    '@/stores/user':{useUserStore:()=>({currentUser:{id:scope},activeDeptId:'2',token:'test-'+scope})},
+    '@/utils/collection-map-cache':cacheApi,
     '@/components/FilterActions.vue': { default: {} },
+    '@/components/collection/CollectionPhotoMap.vue':{},
+    '@/utils/collection-photo-map':{captureTime:entry=>Date.parse(entry.media.capturedAt.replace(' ','T'))||0},
     '@/api/patrol': {
       getUavFlightTaskOptions: async ({ pageNum }) => {
         calls.push({ kind: 'tasks', pageNum })
@@ -116,7 +124,8 @@ async function harness(records, options = {}) {
       getUavMediaSummary: async () => {
         calls.push({ kind: 'summary' })
         if (options.summaryFailure) throw new Error('summary unavailable')
-        return { photoCount: Object.values(records).reduce((sum, rows) => sum + rows.length, 0), videoCount: 0 }
+        const all=Object.values(records).flat(),videos=all.filter(row=>row.mediaType==='10'||/\.(mp4|mov)$/i.test(row.name)),photos=all.filter(row=>/\.(jpg|jpeg|png)$/i.test(row.name))
+        return { photoCount: photos.length, videoCount: videos.length }
       },
       getFlightTaskMedia: async params => {
         calls.push({ kind: 'media', ...params })
@@ -143,167 +152,68 @@ async function harness(records, options = {}) {
 }
 const mediaCalls = calls => calls.filter(call => call.kind === 'media')
 
-// Applying and resetting the UI filter sends backend type values and preserves paging.
+// Entry is bounded; explicit load-more advances the cache, while return/tab-switch makes no request.
 {
-  const h = await harness({ A: [photo('one'), { ...photo('video'), name: 'video.bin', mediaType: '10' }, photo('two')] })
-  h.vm.draftFilters.mediaTypeFilter = 'video'
-  h.vm.applyFilters()
-  await flush()
-  assert.equal(mediaCalls(h.calls).at(-1).mediaType, 'VIDEO')
-  assert.deepEqual(h.vm.pageMedia.map(entry => entry.media.id), ['video'])
-  assert.equal(h.vm.knownTotal, 1)
-  h.vm.draftFilters.mediaTypeFilter = 'image'
-  h.vm.applyFilters()
-  await flush()
-  assert.equal(mediaCalls(h.calls).at(-1).mediaType, 'PHOTO')
-  assert.deepEqual(h.vm.pageMedia.map(entry => entry.media.id), ['one', 'two'])
-  h.vm.resetFilters()
-  await flush()
-  assert.equal(h.vm.pageMedia.length, 3)
-  h.close()
+ const rows=list('A',1001);const records={A:rows,B:list('B',2)}
+ const h=await harness(records,{scope:'restore-test'})
+ assert.equal(h.vm.filteredMedia.length,200);assert.equal(h.vm.hasMoreMedia,true)
+ assert.deepEqual(mediaCalls(h.calls).map(c=>`${c.taskId}:${c.pageNum}`),['A:1'])
+ await flush();assert.equal(mediaCalls(h.calls).length,1,'No automatic full scan after first batch')
+ await h.vm.scanCollectionMap();assert.equal(h.vm.filteredMedia.length,400);assert.equal(mediaCalls(h.calls).length,2)
+ h.vm.rememberMapView({center:[32.5,119.9],zoom:16,site:'saved',index:1})
+ h.props.activeTab='recognition';await flush();h.props.activeTab='collection';await flush();assert.equal(mediaCalls(h.calls).length,2)
+ h.close()
+ const restored=await harness(records,{scope:'restore-test'})
+ assert.equal(mediaCalls(restored.calls).length,0,'Returning restores images without refetching metadata');assert.equal(restored.calls.filter(c=>c.kind==='tasks').length,0,'Task options are restored too');assert.equal(restored.calls.filter(c=>c.kind==='summary').length,1,'Full count refreshes independently of map loading')
+ assert.equal(restored.vm.filteredMedia.length,400);assert.equal(restored.vm.mapView.zoom,16)
+ await restored.vm.scanCollectionMap();assert.deepEqual(mediaCalls(restored.calls).map(c=>c.pageNum),[3],'Load more resumes after restored pages')
+ await restored.vm.loadTasks(true);assert.equal(restored.vm.filteredMedia.length,200,'Only explicit refresh starts a new sample')
+ restored.close()
+ const other=await harness(records,{scope:'different-user'});assert(other.calls.length>0,'Another user cannot reuse this account cache');other.close()
 }
-
-// PHOTO results may contain non-image sidecar files; fill pages using actual images only.
+// Map changes automatically request one bounded batch, without a user load-more action.
 {
-  const sidecars = Array.from({ length: 44 }, (_, index) => ({ ...photo(`sidecar-${index}`), name: `sidecar-${index}.${['MRK', 'NAV', 'OBS', 'RTK'][index % 4]}`, mediaType: 'PHOTO' }))
-  const h = await harness({ A: [...sidecars, ...list('image', 45)] })
-  h.vm.draftFilters.mediaTypeFilter = 'image'
-  h.vm.applyFilters()
-  await flush()
-  assert.equal(h.vm.pageMedia.length, 40)
-  assert.equal(h.vm.pageMedia[0].media.id, 'image-0')
-  assert.equal(h.vm.pageMedia.at(-1).media.id, 'image-39')
-  assert(mediaCalls(h.calls).filter(call => call.mediaType === 'PHOTO').length >= 3)
-  const entry = h.vm.pageMedia.at(-1)
-  h.vm.openMedia(entry.media, entry.task, h.vm.filteredMedia)
-  await h.vm.switchPreview(1)
-  assert.equal(h.vm.previewMedia.id, 'image-40')
-  assert.equal(h.vm.knownTotal, 45)
-  await h.vm.loadMediaPage(2)
-  assert.equal(h.vm.pageMedia.length, 5)
-  assert(h.vm.filteredMedia.every(entry => entry.media.name.endsWith('.jpg')))
-  h.close()
+ const h=await harness({A:list('A',1001)})
+ assert.equal(h.vm.mediaSummaryTotal,1001);assert.equal(h.vm.filteredMedia.length,200)
+ h.vm.rememberMapView({center:[32.5,119.9],zoom:13})
+ h.vm.rememberMapView({center:[32.5,119.9],zoom:14})
+ h.vm.rememberMapView({center:[32.5,119.9],zoom:15})
+ await new Promise(resolve=>setTimeout(resolve,400));await flush()
+ assert.equal(h.vm.filteredMedia.length,400);assert.equal(mediaCalls(h.calls).length,2,'Rapid zoom events coalesce into one bounded request')
+ h.vm.rememberMapView({center:[32.5,119.9],zoom:15,index:1})
+ await new Promise(resolve=>setTimeout(resolve,400));assert.equal(mediaCalls(h.calls).length,2,'History selection is not a viewport request')
+ assert.equal(h.vm.mediaSummaryTotal,1001,'Global count does not track loaded samples');h.close()
 }
-
-// First page only; full-screen page boundary, cross-task boundary, last record and cached previous page.
+// Empty matches continue in bounded batches automatically until a result is found.
 {
-  const { vm, calls, close } = await harness({ A: list('A', 80), B: list('B', 3) })
-  assert.deepEqual(mediaCalls(calls).map(call => `${call.taskId}:${call.pageNum}`), ['A:1'])
-  assert.equal(vm.mediaSummaryTotal, 83, 'Summary is exact without scanning all media')
-  assert.equal(vm.pageMedia.length, 40)
-  vm.draftFilters.taskFilter = 'B'
-  await flush()
-  assert.equal(vm.pageMedia[0].task.id, 'A', 'Editing a filter does not change the results')
-  vm.applyFilters()
-  await flush()
-  assert.equal(vm.pageMedia[0].task.id, 'B', 'Query applies the chosen task')
-  vm.resetFilters()
-  await flush()
-  assert.equal(vm.pageMedia[0].task.id, 'A', 'Reset restores the unfiltered list')
-  const entry = vm.pageMedia.at(-1)
-  vm.openMedia(entry.media, entry.task, vm.filteredMedia)
-  await vm.switchPreview(1)
-  assert.equal(vm.previewMedia.id, 'A-40', 'Next from first-screen last item loads the next backend page')
-  assert.equal(vm.previewTask.id, 'A')
-  assert.equal(vm.previewIndex, 40)
-  const lastA = vm.filteredMedia.find(entry => entry.media.id === 'A-79')
-  vm.openMedia(lastA.media, lastA.task, vm.filteredMedia)
-  await vm.switchPreview(1)
-  assert.equal(vm.previewMedia.id, 'B-0', 'Last media in A continues into task B')
-  assert.equal(vm.previewTask.id, 'B')
-  await vm.switchPreview(1)
-  await vm.switchPreview(1)
-  await vm.switchPreview(1)
-  assert.equal(vm.previewMedia.id, 'B-2', 'End of dataset retains last valid preview')
-  assert.match(vm.previewNotice, /最后一条/)
-  assert.equal(vm.hasMoreMedia, false)
-  vm.closePreview()
-  const count = mediaCalls(calls).length
-  await vm.loadMediaPage(2)
-  assert.equal(vm.pageMedia[0].media.id, 'A-40')
-  await vm.loadMediaPage(1)
-  assert.equal(mediaCalls(calls).length, count)
-  assert.equal(vm.pageMedia.at(-1).media.id, 'A-39')
-  vm.pageSize = 20
-  await flush()
-  assert.equal(vm.pageMedia.length, 20)
-  assert.equal(vm.pageMedia.at(-1).media.id, 'A-19')
-  vm.pageSize = 60
-  await flush()
-  assert.equal(vm.pageMedia.length, 60)
-  assert.equal(vm.pageMedia.at(-1).media.id, 'A-59')
-  assert.equal(mediaCalls(calls).length, count, 'Changing display page size preserves backend-page caches')
-  close()
+ const h=await harness({A:list('A',1),B:list('B',1),C:[{...photo('late-video'),name:'late.mp4',mediaType:'10'}]})
+ h.vm.draftFilters.mediaTypeFilter='video';h.vm.applyFilters();await flush()
+ assert.equal(h.vm.filteredMedia.length,0)
+ await new Promise(resolve=>setTimeout(resolve,400));await flush()
+ assert.equal(h.vm.filteredMedia[0].media.id,'late-video','Video filter cannot stay empty just because the first two tasks contain no video')
+ h.close()
 }
-
-// A whole unread page with missing URLs must not produce a blank fullscreen item.
+// Selective queries remain bounded per batch and are cancellable.
 {
-  const rows = list('A', 80).map((row, index) => index >= 40 ? { ...row, thumbnail: '', originalUrl: '' } : row)
-  const h = await harness({ A: rows, B: [photo('B-only')] })
-  const entry = h.vm.pageMedia.at(-1)
-  h.vm.openMedia(entry.media, entry.task, h.vm.filteredMedia)
-  await h.vm.switchPreview(1)
-  assert.equal(h.vm.previewMedia.id, 'B-only')
-  assert.equal(h.vm.previewTask.id, 'B')
-  assert.equal(h.vm.previewSwitching, false)
-  h.close()
+ const h=await harness({A:list('A',10000)})
+ h.vm.draftFilters.keyword='not-found';h.vm.applyFilters();await new Promise(resolve=>setTimeout(resolve,330));await flush()
+ assert.equal(h.vm.filteredMedia.length,0);assert.equal(h.vm.hasMoreMedia,true);assert(mediaCalls(h.calls).length<=3,'At most two new pages are read per user query')
+ h.close()
 }
-
-// Multiple keys while a request is pending; failure retry, missing URLs and close during loading.
+// Images, videos and sidecars retain their original API filtering and preview capabilities.
 {
-  const rows = list('A', 82)
-  rows[40] = { ...rows[40], thumbnail: '', originalUrl: '' }
-  const h = await harness({ A: rows })
-  const { vm, calls } = h
-  const entry = vm.pageMedia.at(-1)
-  vm.openMedia(entry.media, entry.task, vm.filteredMedia)
-  const pending = deferred()
-  h.setHook(({ pageNum }) => pageNum === 2 ? pending.promise : undefined)
-  const switching = vm.switchPreview(1)
-  await vm.switchPreview(1)
-  assert.equal(mediaCalls(calls).filter(call => call.pageNum === 2).length, 1)
-  assert.equal(vm.previewMedia.id, 'A-39')
-  pending.reject(new Error('network'))
-  await switching
-  assert.equal(vm.previewMedia.id, 'A-39')
-  assert.match(vm.previewNotice, /重试/)
-  assert.equal(vm.previewSwitching, false)
-  h.setHook(undefined)
-  await vm.switchPreview(1)
-  assert.equal(vm.previewMedia.id, 'A-41', 'Unavailable preview URL is skipped safely')
-  assert.deepEqual(mediaCalls(calls).map(call => call.pageNum), [1, 2, 2])
-  const last = vm.filteredMedia.at(-1)
-  vm.openMedia(last.media, last.task, vm.filteredMedia)
-  const late = deferred()
-  h.setHook(({ pageNum }) => pageNum === 3 ? late.promise : undefined)
-  const next = vm.switchPreview(1)
-  vm.closePreview()
-  late.resolve({ list: rows.slice(80), total: 82 })
-  await next
-  assert.equal(vm.previewMedia, undefined, 'A late response never reopens a closed fullscreen viewer')
-  assert.equal(vm.previewSwitching, false)
-  h.close()
+ const h=await harness({A:[photo('one'),{...photo('movie'),name:'movie.mp4',mediaType:'10'},{...photo('sidecar'),name:'log.MRK'}]})
+ h.vm.draftFilters.mediaTypeFilter='image';h.vm.applyFilters();await flush();assert.equal(mediaCalls(h.calls).at(-1).mediaType,'PHOTO');assert.deepEqual(h.vm.filteredMedia.map(e=>e.media.id),['one']);assert.equal(h.vm.mapSummaryTotal,1,'Photo filter uses authoritative photo count, excluding videos and sidecars')
+ const entry=h.vm.filteredMedia[0];h.vm.openMedia(entry.media,entry.task,h.vm.filteredMedia);assert.equal(h.vm.previewMedia.id,'one');await h.vm.switchPreview(1);assert.match(h.vm.previewNotice,/最后一条/)
+ h.vm.draftFilters.mediaTypeFilter='video';h.vm.applyFilters();await flush();assert.equal(h.vm.previewMedia,undefined);assert.equal(mediaCalls(h.calls).at(-1).mediaType,'VIDEO');assert.equal(h.vm.filteredMedia[0].media.id,'movie');assert.equal(h.vm.mapSummaryTotal,1,'Video filter does not reuse the combined inventory count');h.close()
 }
-
-// Filter within unloaded pages, then clear filters: cached later tasks cannot jump ahead of A.
+// Switching filters while an old page is pending cannot replace the new map data.
 {
-  const records = { A: list('A', 81), B: list('B', 2) }
-  records.A[80] = { ...records.A[80], name: 'needle.jpg' }
-  const { vm, calls, close } = await harness(records, { summaryFailure: true })
-  assert.equal(vm.mediaSummaryTotal, undefined)
-  assert.match(vm.summaryError, /统计/)
-  vm.keyword = 'needle'
-  await new Promise(resolve => setTimeout(resolve, 330))
-  await flush()
-  assert.equal(vm.pageMedia.length, 1)
-  assert.equal(vm.pageMedia[0].media.id, 'A-80')
-  assert.equal(vm.knownTotal, 1)
-  vm.keyword = ''
-  await new Promise(resolve => setTimeout(resolve, 330))
-  await flush()
-  assert.equal(vm.pageMedia[0].media.id, 'A-0')
-  assert.equal(vm.pageMedia.at(-1).media.id, 'A-39')
-  assert(mediaCalls(calls).length >= 3)
-  close()
+ const wait=deferred();let blocked=true
+ const h=await harness({A:list('A',501),B:[photo('B-only')]},{hook:({taskId,pageNum})=>taskId==='A'&&pageNum===2&&blocked?wait.promise:undefined})
+ const scanning=h.vm.scanCollectionMap();await flush();assert.equal(h.vm.mediaScanLoading,true)
+ h.vm.draftFilters.taskFilter='B';h.vm.applyFilters();await flush();assert.equal(h.vm.filteredMedia[0].media.id,'B-only')
+ blocked=false;wait.resolve({list:[photo('late')],total:501});await scanning
+ assert.equal(h.vm.filteredMedia[0].media.id,'B-only');assert.equal(h.vm.mediaScanLoading,false);h.close()
 }
-console.log('Collection pagination: lazy first page, cross-task fill, cached back navigation, separate totals, filters, fullscreen boundaries, deduplication, failure retry and late-response cancellation passed')
+console.log('PASS: bounded entry/query loads, explicit continuation, zero-request restore, view/tab persistence, cache scope isolation, filters and stale-response protection')

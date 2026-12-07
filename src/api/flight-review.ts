@@ -274,10 +274,20 @@ export async function getFlightReviewVideoSrtFile(mediaId: string, signal?: Abor
     if (status === 404) throw new Error('当前视频的 SRT 尚未就绪，请确认后端已生成字幕，或手动选择对应 SRT。')
     throw reason
   }
-  if (!(file instanceof Blob) || !file.size || /(?:json|xml|html)/i.test(file.type)) {
+  if (!(file instanceof Blob) || !file.size) {
     throw new Error('后端未返回有效的 SRT 文件，请确认当前视频字幕已就绪。')
   }
   if (file.size > 20 * 1024 * 1024) throw new Error('SRT 文件超过 20 MB。')
+  // Some file servers retain an application/json Content-Type for a real SRT.
+  // Inspect a bounded prefix instead of rejecting valid subtitles by MIME alone.
+  const bytes=new Uint8Array(await file.slice(0,8192).arrayBuffer())
+  const encoding=bytes[0]===0xff&&bytes[1]===0xfe?'utf-16le':bytes[0]===0xfe&&bytes[1]===0xff?'utf-16be':'utf-8'
+  const prefix=new TextDecoder(encoding).decode(bytes).replace(/^\uFEFF/,'').trimStart()
+  if(!/\d+:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d+:\d{2}:\d{2}[,.]\d{3}/.test(prefix)){
+    let detail=''
+    if(prefix.startsWith('{')&&file.size<=8192){try{const data=JSON.parse(prefix) as {code?:string|number;msg?:string;message?:string};detail=`${data.code!=null?`（错误码 ${data.code}）`:''}：${data.msg||data.message||'接口返回了 JSON，未返回字幕正文'}`}catch{detail='：接口未返回字幕正文'}}
+    throw new Error(`后端未返回有效的 SRT 文件${detail||'，未识别到字幕时间轴。'}`)
+  }
   return file
 }
 

@@ -28,6 +28,10 @@ export interface LiveMediaItem {
   mediaType?: string
   longitude?: number
   latitude?: number
+  relativeAltitude?: number
+  absoluteAltitude?: number
+  /** 已配准照片的像素四角，按左上、右上、右下、左下排列。缺失时只展示拍摄点。 */
+  geoReference?: { crs: string; corners: Array<[number, number]> }
 }
 
 export interface LiveEventItem {

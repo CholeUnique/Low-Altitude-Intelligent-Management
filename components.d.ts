@@ -12,6 +12,8 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     BusinessTrendChart: typeof import('./src/components/BusinessTrendChart.vue')['default']
+    CollectionPhotoMap: typeof import('./src/components/collection/CollectionPhotoMap.vue')['default']
+    CollectionVideoProjection: typeof import('./src/components/collection/CollectionVideoProjection.vue')['default']
     ContinuousScrollList: typeof import('./src/components/ContinuousScrollList.vue')['default']
     DashboardCategoryRing: typeof import('./src/components/DashboardCategoryRing.vue')['default']
     DashboardFlipNumber: typeof import('./src/components/DashboardFlipNumber.vue')['default']
@@ -24,6 +26,7 @@ declare module 'vue' {
     ElButton: typeof import('element-plus/es')['ElButton']
     ElCalendar: typeof import('element-plus/es')['ElCalendar']
     ElConfigProvider: typeof import('element-plus/es')['ElConfigProvider']
+    ElDatePicker: typeof import('element-plus/es')['ElDatePicker']
     ElDialog: typeof import('element-plus/es')['ElDialog']
     ElOption: typeof import('element-plus/es')['ElOption']
     ElPopover: typeof import('element-plus/es')['ElPopover']

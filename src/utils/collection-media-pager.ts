@@ -2,6 +2,7 @@ import type { UavFlightTaskOption } from '@/api/patrol'
 import type { LiveMediaItem } from '@/mocks/patrol-live'
 
 export interface CollectionMediaEntry { media: LiveMediaItem; task: UavFlightTaskOption }
+export interface MediaPagerState { key: string; items: LiveMediaItem[]; received: number; nextPage: number; exhausted: boolean }
 interface TaskCache {
   items: LiveMediaItem[]
   received: number
@@ -49,7 +50,8 @@ export function createCollectionMediaPager(
     })()
     try { await cache.pending } finally { cache.pending = undefined }
   }
-  async function readUntil(count: number, filter: CollectionMediaFilter, active: () => boolean = () => true) {
+  async function readUntil(count: number, filter: CollectionMediaFilter, active: () => boolean = () => true, progress?: (entries: CollectionMediaEntry[]) => void, maxRequests = Infinity) {
+    let requests = 0
     const eligibleTasks = tasks.filter(filter.task)
     const entries: CollectionMediaEntry[] = []
     for (let index = 0; index < eligibleTasks.length; index++) {
@@ -59,13 +61,19 @@ export function createCollectionMediaPager(
       while (active()) {
         entries.push(...cache.items.slice(consumed).filter(item => filter.media(item, task)).map(media => ({ media, task })))
         consumed = cache.items.length
+        if (active()) progress?.([...entries])
         if (entries.length >= count) return { entries, hasMore: !cache.exhausted || index < eligibleTasks.length - 1 }
         if (cache.exhausted) break
+        if (requests >= maxRequests) return { entries, hasMore: true }
+        requests++
         await readNext(task, filter.droneSn, filter.mediaType)
       }
       if (!active()) return undefined
     }
     return { entries, hasMore: false }
   }
-  return { readUntil, taskMedia: (taskId: string, droneSn = '', mediaType = '') => caches.get(JSON.stringify([taskId, droneSn, mediaType]))?.items || [] }
+  return { readUntil,
+    snapshot: (): MediaPagerState[] => [...caches].map(([key,cache])=>({key,items:cache.items,received:cache.received,nextPage:cache.nextPage,exhausted:cache.exhausted})),
+    restore: (state: MediaPagerState[]) => { for(const cache of state) if(Array.isArray(cache.items)&&cache.nextPage>=1&&cache.received>=cache.items.length)caches.set(cache.key,{...cache}) },
+    taskMedia: (taskId: string, droneSn = '', mediaType = '') => caches.get(JSON.stringify([taskId, droneSn, mediaType]))?.items || [] }
 }

@@ -13,7 +13,7 @@ function changeMode(mode:'filled'|'boundary'){emit('mode',mode);stylesOpen.value
       <button v-if="expandable" class="region-expand" type="button" :aria-expanded="expanded" :aria-label="`展开${region.name}村级区划`" @click="emit('expand')">{{ expanded?'▾':'▸' }}</button>
       <label class="region-visible"><input type="checkbox" :checked="region.checked" :aria-label="`${village?'村级':'乡级'}区划 ${region.name}`" @change="emit('select',($event.target as HTMLInputElement).checked)" /><span>{{ region.name }}</span></label>
       <div class="region-actions">
-        <button class="region-clip" type="button" :aria-pressed="!!region.clipping" :aria-label="`${region.name}用于裁切`" :title="`${region.clipping?'移出':'加入'}裁切范围：${region.name}`" @click="emit('clip',!region.clipping)">裁切</button>
+        <button class="region-clip" type="button" :aria-pressed="!!region.clipping" :aria-label="`${region.name}用于筛选`" :title="`${region.clipping?'移出':'加入'}筛选范围：${region.name}`" @click="emit('clip',!region.clipping)">筛选</button>
         <button type="button" class="region-style" :aria-expanded="stylesOpen" :aria-label="`${region.name}显示样式`" title="设置铺满或边界模式" @click="stylesOpen=!stylesOpen"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 11 7-7 2 2-7 7-3 1 1-3ZM9 5l2 2" /></svg></button>
         <button type="button" class="region-locate" :aria-label="`定位${region.name}`" title="定位行政区" @click="emit('locate')">⌖</button>
       </div>
