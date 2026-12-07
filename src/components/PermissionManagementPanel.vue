@@ -193,6 +193,10 @@ function resetDraft() {
   checkedMenuIds.value = new Set(source.map(String))
 }
 
+function selectAllPermissions() {
+  checkedMenuIds.value = new Set(assignableIds.value)
+}
+
 function moduleState(module: PermissionMenuNode) {
   const ids = module.children.map((item) => item.id)
   if (!ids.length) return 'empty'
@@ -332,6 +336,7 @@ onMounted(async () => {
           <div class="matrix-toolbar">
             <div><h3>功能权限</h3><span>已选 {{ selectedPermissionCount }} 项<span v-if="hasChanges" class="change-summary">＋{{ addedMenuIds.length }} / －{{ removedMenuIds.length }}</span></span></div>
             <div class="permission-actions">
+              <button type="button" :disabled="submitting || !assignableIds.size || selectedPermissionCount === assignableIds.size" @click="selectAllPermissions">全部授权</button>
               <button type="button" :disabled="submitting || !hasChanges" @click="resetDraft">撤销修改</button>
               <button type="button" :disabled="submitting || !addedMenuIds.length" @click="submitGrant">授予新增项</button>
               <button class="danger" type="button" :disabled="submitting || !removedMenuIds.length" @click="submitRevoke">回收取消项</button>

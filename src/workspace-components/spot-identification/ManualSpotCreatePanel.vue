@@ -22,6 +22,7 @@ const props = withDefaults(defineProps<{
   coordinates?: Array<[number, number]>
   submitHandler?: (input: RecognitionSpotAddInput) => Promise<RecognitionSpotCreateResult>
   minMapServices?: number
+  singleMapService?: boolean
   disabled?: boolean
 }>(), {
   minMapServices: 1, sceneCode: '', scenes: () => [], deptId: '', mapServices: () => [], initialMapServiceIds: () => [], drawingAvailable: false, drawing: false, coordinates: () => [],
@@ -53,7 +54,7 @@ const submitSuccess = ref('')
 const boundaryReady = computed(() => props.coordinates.length >= 3)
 const draftLocation = computed(() => boundaryReady.value ? { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, geometry: { type: 'Polygon', coordinates: [props.coordinates.concat([props.coordinates[0]!])] }, properties: {} }] } : undefined)
 const canSubmit = computed(() => Boolean(selectedSceneCode.value && abnormalType.value && title.value.trim() && boundaryReady.value
-  && selectedMapServiceIds.value.length >= props.minMapServices && !props.drawing && !submitting.value && !props.disabled))
+  && (!props.topicMode || description.value.trim()) && selectedMapServiceIds.value.length >= props.minMapServices && !props.drawing && !submitting.value && !props.disabled))
 const drawStatus = computed(() => {
   if (!props.drawing && boundaryReady.value) return `已绘制 ${props.coordinates.length} 个边界点`
   if (!props.drawing) return '尚未绘制图斑边界'
@@ -94,7 +95,9 @@ function validate() {
   if (abnormalTypesError.value) return abnormalTypesError.value
   if (!abnormalType.value) return '请选择异常类型。'
   if (!title.value.trim()) return '请填写图斑标题。'
+  if (props.topicMode && !description.value.trim()) return '请填写疑似问题描述。'
   if (selectedMapServiceIds.value.length < props.minMapServices) return `请至少选择 ${props.minMapServices} 个参考影像地图服务。`
+  if (props.singleMapService && selectedMapServiceIds.value.length !== 1) return '请选择一期参考影像。'
   if (!boundaryReady.value) return '请先点击“绘制”，并在影像窗口中点选至少 3 个边界点。'
   return ''
 }
@@ -143,7 +146,7 @@ watch([() => props.initialMapServiceIds, () => props.mapServices], () => {
   const availableIds = new Set(props.mapServices.map((service) => String(service.id)))
   selectedMapServiceIds.value = [...new Map(props.initialMapServiceIds
     .filter((id) => availableIds.has(String(id)))
-    .map((id) => [String(id), id])).values()]
+    .map((id) => [String(id), id])).values()].slice(0, props.singleMapService ? 1 : undefined)
 }, { immediate: true, deep: true })
 
 function notifyMapServiceSelection() {
@@ -151,6 +154,11 @@ function notifyMapServiceSelection() {
 }
 
 function toggleMapServiceSelection(serviceId: string | number, checked: boolean) {
+  if (props.singleMapService) {
+    selectedMapServiceIds.value = checked ? [serviceId] : []
+    notifyMapServiceSelection()
+    return
+  }
   if(props.drawing)return
   const normalizedId = String(serviceId)
   const next = selectedMapServiceIds.value.filter((id) => String(id) !== normalizedId)
@@ -199,7 +207,7 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
         <span id="reference-services-label" class="reference-services__label">参考影像地图服务 <WorkbenchRequiredMark /></span>
         <div class="reference-services__content">
         <div v-if="mapServices.length" class="reference-service-list">
-          <label v-for="service in mapServices" :key="service.id"><input type="checkbox" :disabled="drawing" :checked="selectedMapServiceIds.some((id) => String(id) === String(service.id))" @change="toggleMapServiceSelection(service.id, ($event.target as HTMLInputElement).checked)" /><span :title="service.name">{{ service.name }}</span><small v-if="selectedMapServiceIds.some((id) => String(id) === String(service.id))">第 {{ selectedMapServiceIds.findIndex((id) => String(id) === String(service.id)) + 1 }} 期</small></label>
+          <label v-for="service in mapServices" :key="service.id"><input :type="singleMapService ? 'radio' : 'checkbox'" :name="singleMapService ? 'reclamation-imagery' : undefined" :disabled="drawing" :checked="selectedMapServiceIds.some((id) => String(id) === String(service.id))" @change="toggleMapServiceSelection(service.id, ($event.target as HTMLInputElement).checked)" /><span :title="service.name">{{ service.name }}</span><small v-if="!singleMapService && selectedMapServiceIds.some((id) => String(id) === String(service.id))">第 {{ selectedMapServiceIds.findIndex((id) => String(id) === String(service.id)) + 1 }} 期</small></label>
         </div>
         <small v-else>暂无影像地图服务</small>
         </div>

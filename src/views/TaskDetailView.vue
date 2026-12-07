@@ -9,13 +9,17 @@ import { projectTaskListWorkflow } from '@/utils/task-list-workflow'
 import { myTaskWorkState } from '@/utils/task-workflow-state'
 import { getTaskWorkflow, type TaskWorkflow } from '@/api/task-workflow'
 import { taskImageryService } from '@/utils/task-imagery'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { workspaceReturnPath } from '@/utils/workspace-navigation'
 import { useUserStore } from '@/stores/user'
 import CockpitPageLayout from '@/layouts/CockpitPageLayout.vue'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
 import WorkspaceToolBall from '@/workspace-components/shared/WorkspaceToolBall.vue'
+import MonitorPhotos from '@/workspace-components/land-supply/MonitorPhotos.vue'
+import { monitorDetail, type MonitorNode } from '@/api/monitor'
+import { listAnalysisMapServices, type MapServiceItem } from '@/api/map-service'
+import { inspectMapService } from '@/utils/map-service-layer'
 import { getLandTask } from '@/api/land-supervision'
 import { getBizSceneAssignees } from '@/api/scene'
 import { getGovernanceTaskDetail, getGovernanceTaskOperateLogs, getGovernanceTaskGeometry, getTaskAbnormalPage, taskPriorityLabel } from '@/api/governance-task'
@@ -38,6 +42,36 @@ const taskMapFitRequest = ref(0)
 let mapAbnormalRequestVersion = 0
 let taskRequestVersion = 0
 const task = computed(() => detail.value?.task)
+const monitorNodes = shallowRef<MonitorNode[]>([]), monitorLoading = ref(false), monitorError = ref('')
+const expandedMonitorNodes = ref(new Set<string>())
+function toggleMonitorNode(id: string) {
+  const next = new Set(expandedMonitorNodes.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedMonitorNodes.value = next
+}
+const detailLayout = ref<HTMLElement>()
+let repaintFrame: number | undefined
+function refreshDetailPaint() {
+  if (repaintFrame !== undefined) cancelAnimationFrame(repaintFrame)
+  const element = detailLayout.value
+  if (!element) return
+  // 仅重绘现有页面，不重新挂载地图或改变当前地图视野。
+  element.style.opacity = '0.999'
+  repaintFrame = requestAnimationFrame(() => {
+    repaintFrame = requestAnimationFrame(() => {
+      element.style.removeProperty('opacity')
+      repaintFrame = undefined
+    })
+  })
+}
+watch(expandedMonitorNodes, refreshDetailPaint, { flush: 'post' })
+onBeforeUnmount(() => {
+  if (repaintFrame !== undefined) cancelAnimationFrame(repaintFrame)
+  detailLayout.value?.style.removeProperty('opacity')
+})
+const monitorServices = ref<MapServiceItem[]>([]), monitorServiceId = ref(''), monitorServiceLoading = ref(false), monitorServiceError = ref('')
+const selectedMonitorService = computed(() => monitorServices.value.find(item => String(item.id) === monitorServiceId.value))
 const sceneOwner=ref(''),contextIssue=ref(''),savedBeforeId=ref(''),savedAfterId=ref('')
 const landContext=ref<Awaited<ReturnType<typeof getLandTask>>>()
 const beforeService=computed(()=>savedBeforeId.value?task.value?.comparisonImages?.find(image=>String(image.mapService?.id)===savedBeforeId.value)?.mapService:taskImageryService(task.value?.comparisonImages,'history'))
@@ -46,6 +80,7 @@ function openWorkspace() {
   if (canOpenWorkspace.value && task.value) router.push({ name:'workspace', params:{sceneId:task.value.sceneCode,taskId:task.value.id} })
 }
 const facilityTask = computed(()=>isFacilityTask(task.value))
+const reclamationTask = computed(() => task.value?.sceneCode === 'LAND_RECLAMATION_SUPERVISE')
 const { facility, facts: facilityFacts, contextErrors, displayGeometry: facilityGeometry, reference: facilityReference } = useFacilityContext(detail, geometry)
 const logs = ref<GovernanceTaskOperateLog[]>([])
 const logsLoading = ref(false)
@@ -84,6 +119,8 @@ async function loadTask() {
   if (!taskId) return
   const version = ++taskRequestVersion
   detail.value = undefined
+  monitorNodes.value = []; monitorError.value = ''; monitorLoading.value = false; expandedMonitorNodes.value = new Set()
+  monitorServices.value = []; monitorServiceId.value = ''; monitorServiceLoading.value = false; monitorServiceError.value = ''
   geometry.value = { type: 'FeatureCollection', features: [] }
   activeAbnormalId.value = ''
   flow.value = undefined
@@ -113,6 +150,21 @@ async function loadTask() {
       : { type: 'FeatureCollection', features: [] }
     if (!nextDetail) error.value = '未找到该任务或当前账号无查看权限。'
     else {
+      if (nextDetail.task.sceneCode === 'LAND_RECLAMATION_SUPERVISE') {
+        monitorServiceLoading.value = true
+        void listAnalysisMapServices(user.activeDeptId).then(async services => {
+          const checks = await Promise.allSettled(services.map(service => inspectMapService(service)))
+          if (version !== taskRequestVersion) return
+          monitorServices.value = services.filter((service, index) => {
+            const result = checks[index]
+            return result?.status === 'fulfilled' ? result.value.isImagery : /IMAGE_SERVER|IMAGESERVER|WMTS|WMS|XYZ|TMS/.test(String(service.type || '').toUpperCase())
+          })
+          const preferred = afterService.value
+          if (preferred && monitorServices.value.some(service => String(service.id) === String(preferred.id))) monitorServiceId.value = String(preferred.id)
+        }).catch(reason => { if (version === taskRequestVersion) monitorServiceError.value = reason instanceof Error ? reason.message : '影像服务读取失败' }).finally(() => { if (version === taskRequestVersion) monitorServiceLoading.value = false })
+        monitorLoading.value = true
+        void monitorDetail(taskId).then(result => { if (version === taskRequestVersion) monitorNodes.value = result.monitorNodes || [] }).catch(reason => { if (version === taskRequestVersion) monitorError.value = reason instanceof Error ? reason.message : '监测节点读取失败' }).finally(() => { if (version === taskRequestVersion) monitorLoading.value = false })
+      }
       if (logVersion === logsRequestVersion) void loadOperateLogs(taskId, nextDetail.task.deptId, logVersion)
       if(!isFacilityTask(nextDetail.task))void loadAllMapAbnormals(taskId)
       void getBizSceneAssignees(nextDetail.task.deptId,nextDetail.task.sceneCode).then(items=>{if(version===taskRequestVersion)sceneOwner.value=items.find(item=>item.sceneCode===nextDetail.task.sceneCode)?.assigneeName||''}).catch(()=>{})
@@ -189,7 +241,7 @@ onMounted(() => void loadTask())
   <CockpitPageLayout title="任务详情">
     <div v-if="loading" class="task-not-found"><h2>正在加载真实任务详情…</h2></div>
     <div v-else-if="error || !task" class="task-not-found"><h2>{{ error || '未找到任务' }}</h2><button @click="returnToPrevious">返回</button></div>
-    <div v-else class="detail-layout">
+    <div v-else ref="detailLayout" class="detail-layout">
       <aside class="detail-left">
         <section class="detail-panel basic-info">
           <div class="detail-title"><span class="detail-heading">任务基本信息</span><button class="detail-back" type="button" aria-label="返回" @click="returnToPrevious"><span aria-hidden="true">←</span> 返回</button></div>
@@ -221,9 +273,10 @@ onMounted(() => void loadTask())
         <section class="map-info-grid"><p v-if="contextIssue" class="context-error" role="alert">{{ contextIssue }}</p>
           <article class="detail-panel task-map-panel">
             <section v-if="facilityTask" class="task-map-compare__pane facility-location"><header>建设 / 检修位置</header><FacilityGeometryMap :geometry="facilityGeometry" :editable="false" /></section>
+            <div v-else-if="reclamationTask" class="task-map-compare reclamation-map"><section class="task-map-compare__pane monitor-imagery"><header class="monitor-imagery-header"><span>监管影像</span><ElSelect v-model="monitorServiceId" class="system-select monitor-imagery-select" popper-class="system-select-options" :disabled="monitorServiceLoading" :placeholder="monitorServiceLoading ? '影像加载中…' : '选择监管影像'" aria-label="选择监管影像"><ElOption value="" label="地理底图" /><ElOption v-for="service in monitorServices" :key="String(service.id)" :value="String(service.id)" :label="service.name" /></ElSelect><span v-if="monitorServiceError" class="monitor-service-error" :title="monitorServiceError">影像列表读取失败</span></header><TaskRangeMap :geo-json="geometry" :abnormal-points="mapAbnormalRecords" :active-abnormal-id="activeAbnormalId" :fit-abnormal-points="true" :auto-fit="false" :fit-request="taskMapFitRequest" show-dom-imagery show-scale :imagery-service="selectedMonitorService" /></section></div>
             <div v-else class="task-map-compare"><section class="task-map-compare__pane"><header>前期影像 · {{ beforeService?.name||'地理底图' }}</header><TaskRangeMap :geo-json="geometry" :abnormal-points="mapAbnormalRecords" :active-abnormal-id="activeAbnormalId" :fit-abnormal-points="true" :auto-fit="false" :fit-request="taskMapFitRequest" show-dom-imagery :imagery-service="beforeService" :view="taskMapView" @view-change="syncTaskMapView" /></section><section class="task-map-compare__pane"><header>后期影像 · {{ afterService?.name||'地理底图' }}</header><TaskRangeMap :geo-json="geometry" :abnormal-points="mapAbnormalRecords" :active-abnormal-id="activeAbnormalId" :show-task-range="true" :abnormal-fill-opacity="0" :show-dom-imagery="true" :imagery-service="afterService" :auto-fit="false" :view="taskMapView" @view-change="syncTaskMapView" /></section></div></article>
         </section>
-        <section class="detail-bottom"><section class="detail-panel records-panel"><TaskHistory :task="task" :logs="logs" :flow="flow" :spots="mapAbnormalRecords" :loading="logsLoading" :error="logsError" dark visual /></section></section>
+        <section class="detail-bottom"><section v-if="reclamationTask" class="detail-panel task-map-compare__pane monitor-records"><header>监测时间节点照片</header><div class="monitor-records-body"><p v-if="monitorLoading">正在读取监测节点…</p><p v-else-if="monitorError" role="alert">监测节点读取失败：{{ monitorError }}</p><p v-else-if="!monitorNodes.length">暂无监测节点。</p><article v-for="(node,index) in monitorNodes" :key="node.id"><h3>第 {{ index + 1 }} 期 · {{ node.nodeName }}</h3><p>{{ formatTime(node.nodeTime) }} · {{ node.fetchCount ?? node.photos?.length ?? 0 }} 张照片</p><template v-if="node.photos?.length"><button type="button" class="monitor-toggle" :aria-expanded="expandedMonitorNodes.has(String(node.id))" @click="toggleMonitorNode(String(node.id))">{{ expandedMonitorNodes.has(String(node.id)) ? '收起照片' : '查看照片' }}</button><MonitorPhotos v-if="expandedMonitorNodes.has(String(node.id))" :photos="node.photos" :token="user.token" @thumbnails-settled="refreshDetailPaint" /></template><p v-else>{{ node.fetchRemark || '暂无照片' }}</p></article></div></section><section v-else class="detail-panel records-panel"><TaskHistory :task="task" :logs="logs" :flow="flow" :spots="mapAbnormalRecords" :loading="logsLoading" :error="logsError" dark visual /></section></section>
       </main>
       <WorkspaceToolBall :task-id="task.id" :dept-id="task.deptId" :task-name="task.name" :geometry="facilityTask?facilityGeometry:geometry" />
     </div>
@@ -231,6 +284,7 @@ onMounted(() => void loadTask())
 </template>
 
 <style scoped lang="scss">
+.reclamation-map{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important}.monitor-imagery :deep(.range-tools){display:none}.monitor-imagery{grid-template-rows:42px minmax(0,1fr)!important}.monitor-imagery-header{gap:8px}.monitor-imagery-header>span:first-child{flex:none}.monitor-imagery-select{flex:1;min-width:0}.monitor-service-error{flex:none;color:#ffb0a8;font-size:12px}.monitor-toggle{padding:5px 9px;border:1px solid #54889c;border-radius:4px;color:#cceaf4;background:#16445a;cursor:pointer}.monitor-records-body{min-height:0;overflow:auto;padding:0;color:#c6e5ef;overscroll-behavior:contain}.monitor-records-body article{padding:10px 12px;margin:0;border:0;border-bottom:1px solid #37677c;border-radius:0;background:#15394d}.monitor-records-body h3{margin:0;font-size:14px;color:#e2f5ff}.monitor-records-body p{margin:6px 0;color:#a8c6d5;font-size:12px;line-height:1.5}
 .detail-layout{position:relative}.detail-bottom{grid-template-columns:minmax(0,1fr)!important}.basic-key-fields{display:grid;gap:8px;margin:12px}.basic-key-fields article{display:grid;gap:5px;padding:9px 11px;border:1px solid #25647e60;border-radius:6px;background:#12516a30}.basic-key-fields span{font-size:11px;color:#8db4c5}.basic-key-fields strong{font-size:13px;line-height:1.6;color:#dbf2fa;overflow-wrap:anywhere}.basic-key-fields .number{border-left:3px solid #ffd34d;background:#62521924}.basic-key-fields .number strong{font-size:16px;color:#ffe481;letter-spacing:.3px}.basic-key-fields .area strong{font-size:19px;color:#6fe1dc}.basic-key-fields .deadline strong{color:#ffcb81}.basic-key-fields .time{padding-block:6px}.basic-key-fields .time strong{font-size:12px;color:#a9c8d7}.detail-main .context-error{grid-column:1/-1;margin:0}.task-map-compare__pane>header{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 
 .detail-workspace-button{display:flex;align-items:center;justify-content:space-between;gap:8px;width:calc(100% - 24px);margin:12px;padding:9px 12px;border:1px solid #53cddd70;border-radius:7px;background:#16889e35;color:#8cecf3;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s}.detail-workspace-button:hover{background:#16889e60;border-color:#75e2ee}.detail-workspace-button:focus-visible{outline:2px solid #75e2ee;outline-offset:2px}

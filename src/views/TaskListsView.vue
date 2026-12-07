@@ -8,14 +8,16 @@ import TaskRangeThumbnail from '@/components/TaskRangeThumbnail.vue'
 import TaskWorkflowProgress from '@/components/task-center/TaskWorkflowProgress.vue'
 import { collectPages } from '@/api/pagination'
 import { getTaskWorkflow } from '@/api/task-workflow'
+import { monitorDetail } from '@/api/monitor'
 import { projectTaskListWorkflow } from '@/utils/task-list-workflow'
+import { reclamationMonitorProgress, reclamationMonitorState, type ReclamationMonitorState } from '@/utils/reclamation-monitor-status'
 import { getGovernanceTaskDetail, getGovernanceTaskGeometry, getGovernanceTaskPage } from '@/api/governance-task'
 import { getDepartmentList, getDeptUserPage, type DepartmentInfo, type UserOption } from '@/api/account-management'
 import { getSceneDictionary } from '@/api/scene'
 import { useUserStore } from '@/stores/user'
 import type { GovernanceTask, GovernanceTaskStatus, TaskGeometryFeatureCollection } from '@/api/governance-task'
 import type { SceneDictionaryItem } from '@/api/scene'
-import { findOrganizationScene, isTaskVisibleForOrganization } from '@/utils/scene-visibility'
+import { distinctMonitorScenes, findOrganizationScene, isTaskVisibleForOrganization } from '@/utils/scene-visibility'
 import { facilityTaskGeometry, isFacilityTask } from '@/utils/facility-task'
 
 const router = useRouter()
@@ -34,6 +36,7 @@ const handlerReadErrors = ref<Record<string,boolean>>({})
 const departments = ref<DepartmentInfo[]>([])
 const departmentLoading = ref(false)
 const departmentError = ref('')
+const loginParentDeptId = ref(''), loginChildDeptId = ref('')
 const sceneFilter = ref(typeof route.query.sceneId === 'string' ? route.query.sceneId : '')
 const draftFilters = reactive<{ keyword: string; status: GovernanceTaskStatus | ''; priority: number | ''; parentDeptId: string; childDeptId: string; handlerFilter: string; sceneFilter: string }>({ keyword: '', status: '', priority: '', parentDeptId: '', childDeptId: '', handlerFilter: '', sceneFilter: sceneFilter.value })
 const initialSceneCode = typeof route.query.sceneCode === 'string' ? route.query.sceneCode : ''
@@ -44,6 +47,7 @@ const taskTotal = ref(0)
 const taskLoading = ref(false)
 const taskError = ref('')
 const workflowError = ref('')
+const monitorStates = ref<Record<string, ReclamationMonitorState | 'error'>>({})
 const sceneOptions = ref<SceneDictionaryItem[]>([])
 const sceneLoading = ref(true)
 const sceneError = ref('')
@@ -100,10 +104,46 @@ function formatTime(value?: string) {
 }
 
 function taskStatusClass(task: GovernanceTask) {
+  if (task.sceneCode === 'LAND_RECLAMATION_SUPERVISE') {
+    const state = monitorStates.value[task.id]
+    if (state === 'pending' || state === 'paused') return 'pending'
+    if (state === 'monitoring') return 'running'
+    if (state === 'error' || state === 'unavailable') return 'failed'
+    return ''
+  }
   if (task.taskStatus === 5) return 'done'
   if (task.taskStatus === 0 || task.taskStatus === 2) return 'pending'
   if (task.taskStatus === 3 || task.taskStatus === 4) return 'failed'
   return 'running'
+}
+function monitorStateLabel(task: GovernanceTask) {
+  const state = monitorStates.value[task.id]
+  if (state === 'pending') return '待执行'
+  if (state === 'monitoring') return '监测中'
+  if (state === 'paused') return '暂停监测'
+  if (state === 'completed') return '已完成'
+  return state === 'error' ? '监测状态读取失败' : state === 'unavailable' ? '暂无监测状态' : '监测状态读取中'
+}
+function monitorProgressTask(task: GovernanceTask): GovernanceTask {
+  const state = monitorStates.value[task.id]
+  return reclamationMonitorProgress(task, !state || state === 'error' ? 'unavailable' : state)
+}
+async function loadMonitorStates(tasks: GovernanceTask[], requestId: number) {
+  const candidates = tasks.filter(task => task.sceneCode === 'LAND_RECLAMATION_SUPERVISE')
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(2, candidates.length) }, async () => {
+    while (next < candidates.length && requestId === latestRequest) {
+      const task = candidates[next++]!
+      try {
+        const result = await monitorDetail(task.id)
+        if (requestId !== latestRequest) return
+        const state = reclamationMonitorState(task, result.monitorNodes || [])
+        monitorStates.value = { ...monitorStates.value, [task.id]: state }
+      } catch {
+        if (requestId === latestRequest) monitorStates.value = { ...monitorStates.value, [task.id]: 'error' }
+      }
+    }
+  }))
 }
 
 function hasTaskRangeGeometry(geometry: TaskGeometryFeatureCollection) {
@@ -152,7 +192,7 @@ function filteredTaskRecords(apiRecords: GovernanceTask[], filterStatus = true, 
     && (!filterStatus || status.value === '' || task.taskStatus === status.value)
     && (!normalizedKeyword || `${task.name} ${task.taskNo} ${task.sceneName} ${task.deptName}`.toLocaleLowerCase().includes(normalizedKeyword))
     && (!selectedScene.value || task.sceneCode === selectedScene.value.code
-      || (selectedOrganizationSceneId.value && findOrganizationScene(user.organization, task.sceneCode, task.sceneName)?.id === selectedOrganizationSceneId.value)))
+      || (!distinctMonitorScenes(task.sceneCode, selectedScene.value.code) && selectedOrganizationSceneId.value && findOrganizationScene(user.organization, task.sceneCode, task.sceneName)?.id === selectedOrganizationSceneId.value)))
 }
 
 function applyTaskRecords(records: GovernanceTask[], requestId: number) {
@@ -161,6 +201,7 @@ function applyTaskRecords(records: GovernanceTask[], requestId: number) {
   if (currentPage.value > Math.max(1, Math.ceil(visibleRecords.length / requestPageSize.value))) setPage(1)
   const start = (currentPage.value - 1) * requestPageSize.value
   taskRows.value = visibleRecords.slice(start, start + requestPageSize.value)
+  void loadMonitorStates(taskRows.value, requestId)
   void loadTaskRangePreviews(taskRows.value, requestId)
 }
 
@@ -169,6 +210,7 @@ async function loadTasks() {
   taskLoading.value = true
   taskError.value = ''
   workflowError.value = ''
+  monitorStates.value = {}
   try {
     const selectedPriority = priority.value === '' ? undefined : Number(priority.value)
     const records = await collectPages((pageNum, pageSize) => getGovernanceTaskPage({
@@ -196,6 +238,7 @@ async function loadTasks() {
       while (next < candidates.length && requestId === latestRequest) {
         const index = next++
         const task = candidates[index]!
+        if (task.sceneCode === 'LAND_RECLAMATION_SUPERVISE') continue
         try { projected[index] = projectTaskListWorkflow(task, await getTaskWorkflow(task.id)) }
         catch (error) { failedHandlers[task.id]=true; failures.push(`${task.taskNo}：${error instanceof Error ? error.message : '读取失败'}`) }
       }
@@ -224,11 +267,10 @@ async function loadSceneDictionary() {
     if (requestId !== latestSceneRequest) return
     sceneOptions.value = scenes
     if (!sceneFilter.value && initialSceneCode) {
-      sceneFilter.value = sceneOptions.value.find((scene) =>
-        scene.code === initialSceneCode
-        || findOrganizationScene(user.organization, scene.code, scene.name)?.id
-          === findOrganizationScene(user.organization, initialSceneCode)?.id,
-      )?.id || ''
+      sceneFilter.value = (sceneOptions.value.find(scene => scene.code === initialSceneCode)
+        || sceneOptions.value.find(scene => !distinctMonitorScenes(scene.code, initialSceneCode)
+          && findOrganizationScene(user.organization, scene.code, scene.name)?.id
+            === findOrganizationScene(user.organization, initialSceneCode)?.id))?.id || ''
     }
   } catch (error) {
     if (requestId !== latestSceneRequest) return
@@ -245,16 +287,23 @@ async function loadDepartments() {
   try {
     departments.value = await getDepartmentList({ deptId: user.activeDeptId })
     const selected = departments.value.find((item) => item.id === user.activeDeptId)
-    if (selected?.parentId && departments.value.some((item) => item.id === selected.parentId)) {
-      parentDeptId.value = selected.parentId
-      childDeptId.value = selected.id
-    } else {
-      parentDeptId.value = selected?.id || ''
-      childDeptId.value = ''
+    let root = selected
+    const visited = new Set<string>()
+    while (root?.parentId && root.parentId !== '0' && !visited.has(root.id)) {
+      visited.add(root.id)
+      const parent = departments.value.find(item => item.id === root?.parentId)
+      if (!parent) break
+      root = parent
     }
+    loginParentDeptId.value = root?.id || user.activeDeptId || ''
+    loginChildDeptId.value = selected && root && selected.id !== root.id && selected.parentId === root.id ? selected.id : ''
+    parentDeptId.value = loginParentDeptId.value
+    childDeptId.value = loginChildDeptId.value
   } catch (error) {
     departments.value = []
-    parentDeptId.value = ''
+    loginParentDeptId.value = user.activeDeptId || ''
+    loginChildDeptId.value = ''
+    parentDeptId.value = loginParentDeptId.value
     childDeptId.value = ''
     departmentError.value = error instanceof Error ? error.message : '部门列表加载失败'
   } finally {
@@ -286,7 +335,7 @@ function applyFilters() {
   currentPage.value = 1
   void loadTasks()
 }
-function resetFilters() { Object.assign(draftFilters, { keyword: '', status: '', priority: '', parentDeptId: '', childDeptId: '', handlerFilter: '', sceneFilter: '' }); applyFilters() }
+function resetFilters() { Object.assign(draftFilters, { keyword: '', status: '', priority: '', parentDeptId: loginParentDeptId.value, childDeptId: loginChildDeptId.value, handlerFilter: '', sceneFilter: '' }); applyFilters() }
 watch(() => draftFilters.parentDeptId, () => {
   if (!childDepartments.value.some((item) => item.id === draftFilters.childDeptId)) draftFilters.childDeptId = ''
 })
@@ -334,9 +383,9 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
       <label>任务状态<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.status"><ElOption value="" label="全部状态" /><ElOption :value="0" label="待执行" /><ElOption :value="1" label="执行中" /><ElOption :value="2" label="待核查" /><ElOption :value="3" label="已失败" /><ElOption :value="4" label="已取消" /><ElOption :value="5" label="已完成" /></ElSelect></label>
       <label>所属部门
         <div class="department-filter">
-          <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.parentDeptId" :disabled="departmentLoading">
-            <ElOption value="" :label="String(departmentLoading ? '部门加载中…' : '全部一级部门')" />
+          <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.parentDeptId" disabled aria-label="当前登录一级部门" :placeholder="departmentLoading ? '部门加载中…' : '当前登录部门'">
             <ElOption v-for="item in rootDepartments" :key="item.id" :value="item.id" :label="String(item.name)" />
+            <ElOption v-if="loginParentDeptId && !rootDepartments.some(item => item.id === loginParentDeptId)" :value="loginParentDeptId" :label="user.currentUser?.deptList?.find(item => String(item.deptId) === loginParentDeptId)?.deptName || user.currentUser?.deptName || '当前登录部门'" />
           </ElSelect>
           <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.childDeptId" :disabled="departmentLoading || !draftFilters.parentDeptId || !childDepartments.length">
             <ElOption value="" label="全部二级部门" />
@@ -360,7 +409,7 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
       <div v-for="(task, index) in taskRows" :key="task.id" class="task-table-row">
         <span class="task-sequence">{{ (currentPage-1)*requestPageSize+index+1 }}</span><span class="task-name"><b :title="task.name">{{ task.name }}</b><small :title="task.taskNo">{{ task.taskNo }}</small></span>
         <span><em class="scene-tag">{{ task.sceneName }}</em></span>
-        <span><em class="status-tag" :class="taskStatusClass(task)" :title="task.taskStatusDesc">{{ task.taskStatusDesc }}</em></span>
+        <span><em class="status-tag" :class="taskStatusClass(task)" :title="task.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? monitorStateLabel(task) : task.taskStatusDesc">{{ task.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? monitorStateLabel(task) : task.taskStatusDesc }}</em></span>
         <span class="task-created" :title="formatTime(task.createTime)">{{ formatTime(task.createTime) }}</span>
         <span class="task-handler" :title="handlerName(task)">{{ handlerName(task) }}</span>
         <span class="task-owner"><b>{{ task.deptName }}</b><small v-if="task.assigneeName || task.assigneeId">{{ task.assigneeName || `负责人 #${task.assigneeId}` }}</small></span>
@@ -368,7 +417,7 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
           <ElPopover v-if="taskRangeGeometries[task.id]" trigger="hover" placement="left" :width="350" :show-after="180" :hide-after="150" :persistent="false" popper-class="task-location-popover"><template #reference><button class="task-range-preview-trigger" :aria-label="`查看${task.name}的位置和坐标`"><TaskRangeThumbnail :geo-json="taskRangeGeometries[task.id]!" /></button></template><template #default><TaskLocationPreview :geo-json="taskRangeGeometries[task.id]" :title="task.name" /></template></ElPopover>
           <i v-else class="range-thumb range-thumb--empty" :title="taskRangePreviewLoading ? '正在读取真实任务范围' : '暂无任务范围'">{{ taskRangePreviewLoading ? '…' : '—' }}</i>
         </span>
-        <span><TaskWorkflowProgress :task="task" compact /></span>
+        <span><template v-if="task.sceneCode === 'LAND_RECLAMATION_SUPERVISE'"><TaskWorkflowProgress v-if="monitorStates[task.id] && monitorStates[task.id] !== 'unavailable' && monitorStates[task.id] !== 'error'" :task="monitorProgressTask(task)" compact /><span v-else>{{ monitorStateLabel(task) }}</span></template><TaskWorkflowProgress v-else :task="task" compact /></span>
         <span class="task-actions"><button @click="openTask(task)">查看</button></span>
       </div>
       <div v-if="taskLoading" class="empty-tasks">正在加载真实任务数据…</div>

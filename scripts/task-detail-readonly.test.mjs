@@ -31,7 +31,7 @@ const user=vue.reactive({allowed:false,currentUser:{id:'me',role:'USER'},hasPerm
 const navigations = [], mounted = [], mediaEditable = [], mapEditable = [], abnormalQueries = []
 let response, workflowResponse
 const child = name => ({ default: { name, setup: (_, { slots }) => () => vue.h('section', { 'data-child': name }, slots.default?.()) } })
-const { descriptor } = parse(readFileSync('src/views/TaskDetailView.vue', 'utf8').replace('</script>','defineExpose({returnToPrevious});\n</script>'))
+const { descriptor } = parse(readFileSync('src/views/TaskDetailView.vue', 'utf8').replace('</script>','defineExpose({returnToPrevious,toggleMonitorNode,expandedMonitorNodes});\n</script>'))
 const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly', inlineTemplate: true }).content, {
   vue: { ...vue, onMounted: callback => mounted.push(callback) },
   'vue-router': { useRoute: () => route, useRouter: () => ({ push: value => navigations.push(value) }) },
@@ -51,6 +51,10 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
     // Mutation APIs intentionally absent: detail rendering must not depend on them.
   },
   '@/api/land-supervision':{getLandTask:async()=>({})},
+  '@/api/monitor':{monitorDetail:async()=>({monitorNodes:[]})},
+  '@/api/map-service':{listAnalysisMapServices:async()=>[]},
+  '@/utils/map-service-layer':{inspectMapService:async()=>({isImagery:true})},
+  '@/workspace-components/land-supply/MonitorPhotos.vue':child('MonitorPhotos'),
   '@/api/scene':{getBizSceneAssignees:async()=>[]},
   '@/api/task-workflow': { getTaskWorkflow: async () => workflowResponse },
   '@/components/task-center/TaskLinkedMedia.vue': { default: { props: ['editable'], setup: props => () => {
@@ -70,6 +74,11 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
 const scope = vue.effectScope()
 let exposed
 const render = scope.run(() => component.setup({}, { expose(value) {exposed=value} }))
+exposed.toggleMonitorNode('first')
+exposed.toggleMonitorNode('second')
+assert.deepEqual([...exposed.expandedMonitorNodes.value], ['first', 'second'], '多个监测节点可以同时展开')
+exposed.toggleMonitorNode('first')
+assert.deepEqual([...exposed.expandedMonitorNodes.value], ['second'], '收起一个节点不影响其他节点')
 const flush = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); await vue.nextTick() }
 try {
   for (const sceneCode of ['HIGH_STANDARD_FARMLAND_FACILITY', 'NON_GRAIN']) {

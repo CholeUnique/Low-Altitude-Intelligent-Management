@@ -6,6 +6,18 @@ function normalizeSceneKey(value?: string) {
   return value?.trim().toLocaleLowerCase().replace(/[\s_()（）“”'"-]/g, '') || ''
 }
 
+/** 共用监测工作台的场景仍是不同业务，不能仅按工作台别名混合筛选。 */
+export function distinctMonitorScenes(first?: string, second?: string) {
+  const group = (code?: string) => {
+    const key = (code || '').trim().toUpperCase()
+    if (['LAND_RECLAMATION', 'LAND_RECLAMATION_SUPERVISE'].includes(key)) return 'reclamation'
+    if (['LAND_SUPPLY_INSPECTION', 'LAND_SUPPLY_POST_SUPERVISE'].includes(key)) return 'supply'
+    return ''
+  }
+  const a = group(first), b = group(second)
+  return Boolean(a && b && a !== b)
+}
+
 /**
  * 将后端场景编码/名称归并为当前单位配置的场景。
  * 部门接口偶尔返回不同的编码格式，因此先用工作台别名归一，再比对编码、全称和简称。

@@ -51,8 +51,8 @@ const recognitionModes: RecognitionMode[] = ['algorithms', 'spots', 'data', 'top
 const recognitionNavItems = computed(() => [
   { key: 'spots' as const, icon: DocumentChecked, label: '任务研判', permission: 'smart-recognition' as const },
   { key: 'algorithms' as const, icon: Cpu, label: '算法分析', permission: 'algorithm-analysis' as const },
-  { key: 'data' as const, icon: Files, label: '数据管理', permission: 'data-management' as const },
   ...(canUseTopics.value?[{key:'topics' as const,icon:MapLocation,label:'专题分析',permission:'special-analysis' as const}]:[]),
+  { key: 'data' as const, icon: Files, label: '数据管理', permission: 'data-management' as const },
 ].filter((item) => user.hasPermission(item.permission)))
 const dataNavItems: Array<{ key: DataTab; label: string; disabled?: boolean }> = [
   { key: 'collection', label: '采集数据' },

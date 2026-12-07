@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-const props=defineProps<{src:string;alt?:string}>()
+const props=defineProps<{src:string;alt?:string;fit?:'cover'|'contain'}>()
 const zoom=ref(1),x=ref(0),y=ref(0),dragging=ref(false),hint=ref(false)
 let start:{x:number;y:number;left:number;top:number}|undefined
 function reset(){zoom.value=1;x.value=0;y.value=0;dragging.value=false;hint.value=false;start=undefined}
@@ -18,7 +18,7 @@ function up(){start=undefined;dragging.value=false;hint.value=false}
 </script>
 <template>
   <div class="review-photo-viewport" :class="{dragging}" tabindex="0" aria-label="无人机图片，可滚轮缩放、拖动平移，双击复位" @wheel.prevent.stop="wheel" @pointerdown.prevent="down" @pointermove="move" @pointerup="up" @pointercancel="up" @lostpointercapture="up" @dblclick="reset" @keydown.esc="reset" @keydown.home.prevent="reset">
-    <img :src="src" :alt="alt || '无人机复核凭证'" draggable="false" :style="{transform:`translate(${x}px,${y}px) scale(${zoom})`}" />
+    <img :src="src" :alt="alt || '无人机复核凭证'" draggable="false" :style="{objectFit:fit || 'cover',transform:`translate(${x}px,${y}px) scale(${zoom})`}" />
     <span v-if="hint" class="photo-hint" role="status">图片独立缩放与平移，不参与地图联动</span>
     <button v-if="zoom!==1 || x || y" type="button" class="photo-reset" @pointerdown.stop @click.stop="reset">复位</button>
   </div>

@@ -405,7 +405,7 @@ onBeforeUnmount(() => {
     <div v-if="!thumbnail" class="map-top-labels">
       <div v-if="showDrawingHints!==false && drawingMode === 'active'" class="drawing-prompt drawing-prompt--active drawing-prompt--top">至少绘制三个点，单击鼠标右键完成绘制 · 已绘制 {{ draftCoordinates.length }} 个点</div>
       <div v-else-if="showDrawingHints!==false && drawingMode === 'blocked'" class="drawing-prompt drawing-prompt--active drawing-prompt--top">请在已选中的影像窗口继续绘制</div>
-      <span class="period-badge">第 {{ period.number }} 期 · {{ period.label }}</span>
+      <span v-if="!hidePeriodBadge" class="period-badge">{{ hidePeriodNumber ? period.label : `第 ${period.number} 期 · ${period.label}` }}</span>
     </div>
     <div v-if="!thumbnail && period.kind === 'map-service' && referenceImageryError" class="imagery-layer-error">{{ referenceImageryError }}</div>
     <div v-if="!thumbnail && period.kind === 'empty'" class="empty-imagery">暂无多期影像</div>
