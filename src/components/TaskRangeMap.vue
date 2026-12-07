@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { TaskAbnormal, TaskGeometryFeatureCollection } from '@/api/governance-task'
 import type { MapServiceItem } from '@/api/map-service'
 import { createMapServiceLayer, MAP_SERVICE_IMAGERY_PANE, MAP_SERVICE_VECTOR_PANE } from '@/utils/map-service-layer'
+import OverviewMapScale from '@/components/OverviewMapScale.vue'
 
 type TaskMapView = { center: [number, number]; zoom: number }
 
@@ -35,6 +36,7 @@ const props = withDefaults(defineProps<{
   editable?: boolean
   /** 编辑既有范围时，默认完成绘制，支持拖动顶点；清空后再进入重新绘制模式。 */
   initialDrawingComplete?: boolean
+  showScale?: boolean
 }>(), { coordinates: () => [], abnormalPoints: () => [], showTaskRange: true, showAbnormal: true, abnormalFillOpacity: .2, fitAbnormalPoints: false, autoFit: true, editable: false, initialDrawingComplete: false })
 const emit = defineEmits<{
   'update:coordinates': [value: [number, number][]]
@@ -42,6 +44,7 @@ const emit = defineEmits<{
 }>()
 
 const container = ref<HTMLElement>()
+const scaleMap = shallowRef<L.Map>()
 const error = ref('')
 const drawingFinished = ref(false)
 const isDrawing = computed(() => props.editable && !drawingFinished.value)
@@ -491,6 +494,7 @@ onMounted(async () => {
   }
   await nextTick()
   map = L.map(container.value, { center: [32.455, 119.923], zoom: 10, maxZoom: 22, zoomControl: false, attributionControl: false })
+  scaleMap.value = map
   // 地图本身不限制放大级别；18 级以上复用最高级底图瓦片进行放大。
   const base = L.tileLayer(tileUrl(props.basemap === 'vector' ? 'vec' : 'img'), { subdomains, maxNativeZoom: 18, maxZoom: 22 }).addTo(map)
   map.createPane(MAP_SERVICE_IMAGERY_PANE).style.zIndex = '250'
@@ -535,6 +539,7 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   window.clearTimeout(releaseExternalViewTimer)
   domImageryLayer?.remove()
+  scaleMap.value = undefined
   map?.remove()
 })
 
@@ -559,6 +564,7 @@ watch(() => props.view, applyExternalView, { deep: true })
 <template>
   <div class="task-range-map" :class="{ 'task-range-map--drawing': isDrawing }">
     <div ref="container" class="task-range-map__canvas"></div>
+    <OverviewMapScale v-if="showScale" :map="scaleMap" />
     <div v-if="error" class="map-error">{{ error }}</div>
     <div v-else-if="imageryError" class="map-error">{{ imageryError }}</div>
     <div v-if="editable" class="draw-tip">ⓘ {{ isDrawing ? '点击地图依次绘制作业范围，至少选择3个点，单击鼠标右键完成绘制' : '拖动顶点调整范围，右键顶点可删除；清空后可重新绘制' }}</div>

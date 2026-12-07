@@ -47,7 +47,7 @@
 #app .recognition-page aside .topic-root-menu > .task-button { min-height: 38px; color: #9fb7c9; background: transparent; border: 0; border-radius: var(--ui-control-radius); }
 #app .recognition-page aside .topic-root-menu > .task-button:hover { background: var(--ui-hover); color: #e6f1ff; }
 #app .recognition-page aside .topic-root-menu > .task-button.selected { background: var(--ui-selected); color: #22d3ee; }
-#app .recognition-page aside .topic-root-menu > .task-button b { overflow:hidden; white-space:nowrap; overflow-wrap:normal; word-break:normal; text-overflow:ellipsis; font-size:11px; line-height:22px; }
+#app .recognition-page aside .topic-root-menu > .task-button b { display:block; min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; overflow-wrap:normal; word-break:normal; text-overflow:ellipsis; font-size:13px; line-height:22px; }
 #app .recognition-page aside .land-topic-button b::before { display:none; }
 #app .recognition-page aside .recognition-task-submenu .task-button.selected { background: var(--ui-selected); color: #22d3ee; border-color: transparent; }
 #app :is(.task-center-sidebar button i, .uav-page aside button .nav-icon,

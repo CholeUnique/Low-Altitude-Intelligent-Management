@@ -18,20 +18,25 @@ const LONG_INTEGER_HINT = /\d{16,}/
  * 把内层数字包成引号，破坏转义后导致整个响应 JSON.parse 失败（操作日志页即为此）。
  */
 function quoteLongIntegers(text: string) {
-  let out = ''
+  const chunks: string[] = []
+  let last = 0
   let index = 0
-  let inString = false
   while (index < text.length) {
     const char = text[index]!
-    if (inString) {
-      if (char === '\\') { out += char + (text[index + 1] ?? ''); index += 2; continue }
-      out += char
-      if (char === '"') inString = false
+    if (char === '"') {
       index += 1
+      while (index < text.length) {
+        const quote = text.indexOf('"', index)
+        if (quote < 0) { index = text.length; break }
+        let slash = quote - 1
+        while (slash >= index && text[slash] === '\\') slash -= 1
+        if ((quote - 1 - slash) % 2) { index = quote + 1; continue }
+        index = quote + 1
+        break
+      }
       continue
     }
-    if (char === '"') { inString = true; out += char; index += 1; continue }
-    if (char !== '-' && (char < '0' || char > '9')) { out += char; index += 1; continue }
+    if (char !== '-' && (char < '0' || char > '9')) { index += 1; continue }
     let end = char === '-' ? index + 1 : index
     const digitsStart = end
     while (end < text.length) {
@@ -39,7 +44,7 @@ function quoteLongIntegers(text: string) {
       if (code < 48 || code > 57) break
       end += 1
     }
-    if (end === digitsStart) { out += char; index += 1; continue }
+    if (end === digitsStart) { index += 1; continue }
     // 数字必须整体消费。不能把经纬度的小数部分当作一个独立 int64 加引号。
     let integer = true
     if (text[end] === '.') {
@@ -55,13 +60,14 @@ function quoteLongIntegers(text: string) {
     const next = text[end] ?? ''
     const isStandalone = next === '' || next === ',' || next === '}' || next === ']' || /\s/.test(next)
     if (integer && /^-?(?:0|[1-9]\d*)$/.test(raw) && raw.replace('-', '').length >= 16 && isStandalone) {
-      out += `"${raw}"`
-    } else {
-      out += raw
+      chunks.push(text.slice(last, index), `"${raw}"`)
+      last = end
     }
     index = end
   }
-  return out
+  if (!chunks.length) return text
+  chunks.push(text.slice(last))
+  return chunks.join('')
 }
 
 export function parseJsonWithSafeIntegers(text: string) {
