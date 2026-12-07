@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import ts from 'typescript'
 const load=(file,deps={})=>{const m={exports:{}};new Function('module','exports','require',ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(m,m.exports,id=>deps[id]||{});return m.exports}
 const geometry=load('src/utils/spatial-geometry-input.ts',{'./topic-upload':{assertTopicGeometry(){}}})
-const {calculateRegionStatistic,RegionStatisticIntegrityError}=load('src/utils/region-statistics.ts',{'./spatial-geometry-input':geometry})
+const {calculateRegionStatistic,calculateAttributedRegionStatistic,RegionStatisticIntegrityError}=load('src/utils/region-statistics.ts',{'./spatial-geometry-input':geometry})
 const feature=(x=119)=>({type:'Feature',geometry:{type:'Polygon',coordinates:[[[x,32],[x+.1,32],[x+.1,32.1],[x,32]]]},properties:{originalAreaMu:999999}})
 const fc=(features)=>({type:'FeatureCollection',features})
 const region=fc([feature()]),high=fc([feature(),feature(130)]),permanent=fc([feature()])
@@ -51,3 +51,19 @@ assert.equal(forwarded[2].geometryB.features[0].geometry,permanentOutput.feature
 assert.equal(forwarded[2].geometryA.features[0].geometry.coordinates[0].length,2,'Preserve holes and multipart geometry on the next request')
 assert.deepEqual(forwarded[2].geometryB.features[0].properties,{},'Strip only properties, never change the geometry to mask backend area drift')
 console.log('Regional statistics: backend areas/intersections, zero threshold, bbox candidates, unchanged geometry, empty regions and cancellation passed')
+const attributeCalls=[]
+const attributed=await calculateAttributedRegionStatistic(region,high,permanent,new AbortController().signal,async input=>{
+ attributeCalls.push(input)
+ return attributeCalls.length===1?{areaA:100,both:group(100)}:{areaA:110,areaB:70,both:{...group(39),fullAreaSqm:40},aOnly:{...group(69),fullAreaSqm:70},bOnly:{...group(29),fullAreaSqm:30}}
+})
+assert.deepEqual(attributed,{areaSqm:100,highAreaSqm:110,permanentAreaSqm:70,overlapAreaSqm:40,onlyHighAreaSqm:70,onlyPermanentAreaSqm:30,diffRate:100/110},'Attribute-selected whole parcels may extend outside the administrative polygon; do not clamp or silently clip them')
+assert.equal(attributeCalls.length,2,'Only boundary union and parcel comparison, no two boundary-versus-parcel clipping stages')
+assert.equal(attributeCalls[1].geometryA.features.length,2,'Do not drop attribute-selected parcels using boundary bbox candidates')
+assert.equal(attributeCalls[1].geometryA.features[1].geometry,high.features[1].geometry)
+const one=await calculateAttributedRegionStatistic(region,fc([]),permanent,new AbortController().signal,async input=>input.geometryA.features[0].geometry===region.features[0].geometry?{areaA:100}:{areaA:70,areaB:70,both:group(70)})
+assert.equal(one.highAreaSqm,0);assert.equal(one.permanentAreaSqm,70);assert.equal(one.onlyPermanentAreaSqm,70);assert.equal(one.overlapAreaSqm,0)
+let emptyCalls=0
+const noParcels=await calculateAttributedRegionStatistic(region,fc([]),fc([]),new AbortController().signal,async()=>{emptyCalls++;return {areaA:100}})
+assert.equal(emptyCalls,1);assert.equal(noParcels.highAreaSqm,0);assert.equal(noParcels.permanentAreaSqm,0)
+await assert.rejects(calculateAttributedRegionStatistic(region,high,permanent,abort.signal,async()=>{throw Error('should not run')}),e=>e.name==='AbortError')
+console.log('Attributed statistics: whole parcels, backend union/overlap only, full areas, single/empty side and cancellation passed')

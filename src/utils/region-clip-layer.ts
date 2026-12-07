@@ -10,11 +10,11 @@ import type { TopicDisplayMode } from './topic-renderer'
 import { regionClipGeometryHit } from './region-clip-hit'
 
 interface Category { value:string;name:string;checked:boolean;color?:string;style?:C5Style;mode?:TopicDisplayMode }
-export interface RegionClipLayerStyle { mode:TopicDisplayMode;color:string;categoryField:string;categories:Category[];boundary:boolean }
+export interface RegionClipLayerStyle { mode:TopicDisplayMode;color:string;categoryField:string;categories:Category[];boundary:boolean;attributeFiltered?:boolean }
 let patternSequence=0
 const svgNS='http://www.w3.org/2000/svg'
 
-/** 渲染已由后端裁切的点线面，样式与分类继续复用原图层。 */
+/** 渲染裁切或属性筛选的点线面，样式与分类继续复用原图层。 */
 export function createRegionClipLayer(map:L.Map,data:RegionClipCollection,service:MapServiceItem,metadata:{fields?:{name?:string;alias?:string;type?:string}[];displayField?:string},pane:string,initial:RegionClipLayerStyle,select:(feature:IdentifiedMapFeature)=>boolean) {
   let current=initial
   const renderer=L.svg({pane})
@@ -27,7 +27,7 @@ export function createRegionClipLayer(map:L.Map,data:RegionClipCollection,servic
     const properties=feature.properties||{},caption=featureHoverCaption(properties,metadata.fields,service.name,metadata.displayField)
     const geometry=geojsonToArcGIS(feature.geometry) as MapServiceSearchGeometry
     const bounds=(shape as L.Polygon).getBounds?.()||(position?L.latLngBounds([position]):undefined)
-    return {clipped:true,serviceId:String(service.id),serviceName:service.name,title:caption.value,typeLabel:caption.label,typeValue:caption.value,objectIdField:oid,objectId:properties.sourceObjectId as string|number,rows:Object.entries(properties).map(([name,value])=>({name,label:aliases.get(name)||name,value:value==null?'—':String(value)})),location:{bounds,geometryType:service.arcGisGeometryType,geometries:[geometry]}}
+    return {clipped:!current.attributeFiltered,serviceId:String(service.id),serviceName:service.name,title:caption.value,typeLabel:caption.label,typeValue:caption.value,objectIdField:oid,objectId:properties.sourceObjectId as string|number,rows:Object.entries(properties).map(([name,value])=>({name,label:aliases.get(name)||name,value:value==null?'—':String(value)})),location:{bounds,geometryType:service.arcGisGeometryType,geometries:[geometry]}}
   }
   function category(feature:GeoJSON.Feature){return current.categories.find(category=>current.boundary?category.value===membership(feature):category.value===String(feature.properties?.[current.categoryField]??'').trim())}
   function membership(feature:GeoJSON.Feature){const id=String(feature.properties?.sourceObjectId??feature.properties?.[oid]??'');return memberships.get(id)||''}

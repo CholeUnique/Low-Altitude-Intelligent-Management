@@ -247,8 +247,8 @@ export function toFlightTaskDetail(payload: unknown): Partial<LiveCruiseSnapshot
 export function toMediaList(payload: unknown): { list: LiveMediaItem[]; total: number } {
   const records = asRecords(payload)
   const list = records.map((item, index) => {
-    const longitude = Number(item.longitude ?? item.lng ?? item.lon)
-    const latitude = Number(item.latitude ?? item.lat)
+    const longitude = item.longitude ?? item.lng ?? item.lon
+    const latitude = item.latitude ?? item.lat
     // 小整数枚举（downloadStatus/fileCleaned）：空值与非数字都当缺失，不把 0 误判成缺失。
     const numeric = (key: string) => {
       const raw = item[key]
@@ -266,8 +266,11 @@ export function toMediaList(payload: unknown): { list: LiveMediaItem[]; total: n
       transcodeStatus: typeof item.transcodeStatus === 'number' || typeof item.transcodeStatus === 'string' ? item.transcodeStatus : undefined,
       transcodeFileUrl: item.transcodeFileUrl ? String(item.transcodeFileUrl) : undefined,
       mediaType: item.type ? String(item.type) : undefined,
-      longitude: Number.isFinite(longitude) && Math.abs(longitude) <= 180 ? longitude : undefined,
-      latitude: Number.isFinite(latitude) && Math.abs(latitude) <= 90 ? latitude : undefined,
+      longitude: longitude != null && longitude !== '' && Number.isFinite(Number(longitude)) && Math.abs(Number(longitude)) <= 180 ? Number(longitude) : undefined,
+      latitude: latitude != null && latitude !== '' && Number.isFinite(Number(latitude)) && Math.abs(Number(latitude)) <= 90 ? Number(latitude) : undefined,
+      relativeAltitude: numeric('relativeAltitude'),
+      absoluteAltitude: numeric('absoluteAltitude'),
+      geoReference: item.geoReference && typeof item.geoReference === 'object' ? item.geoReference as LiveMediaItem['geoReference'] : undefined,
       downloadStatus: numeric('downloadStatus'),
       fileCleaned: numeric('fileCleaned'),
     }

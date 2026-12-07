@@ -2741,11 +2741,11 @@ export async function getMapServiceLayerMetadata(service: MapServiceItem) {
 }
 
 /** 专题按字段读取完整结果，复用 ID 分批机制，不受旧服务 1000 条上限影响。 */
-export async function queryMapServiceFeatures(service: MapServiceItem, fields: string[], where = '1=1', geometry = false,options:{signal?:AbortSignal;maxFeatures?:number;extent?:{west:number;south:number;east:number;north:number}}={}) {
+export async function queryMapServiceFeatures(service: MapServiceItem, fields: string[], where = '1=1', geometry = false,options:{signal?:AbortSignal;maxFeatures?:number;allFields?:boolean;extent?:{west:number;south:number;east:number;north:number}}={}) {
   const metadata = await getMapServiceLayerMetadata(service)
   const knownFields = new Set((metadata.fields || []).map(field => field.name))
   if (fields.some(field => !knownFields.has(field))) throw new Error('所选字段不存在于当前图层')
-  const parameters = new URLSearchParams({ where, outFields: fields.join(','), returnGeometry: String(geometry), outSR: '4326' })
+  const parameters = new URLSearchParams({ where, outFields: options.allFields?'*':fields.join(','), returnGeometry: String(geometry), outSR: '4326' })
   if(options.extent){const {west,south,east,north}=options.extent;parameters.set('geometry',JSON.stringify({xmin:west,ymin:south,xmax:east,ymax:north,spatialReference:{wkid:4326}}));parameters.set('geometryType','esriGeometryEnvelope');parameters.set('inSR','4326');parameters.set('spatialRel','esriSpatialRelIntersects')}
   const result = await queryAllFeatures(servicePath(serviceRoot(service.serviceUrl), `${service.arcGisLayerId}/query`), parameters,options)
   return { features: result.features || [], objectIdField: metadata.fields?.find(field => field.type === 'esriFieldTypeOID')?.name || 'OBJECTID' }

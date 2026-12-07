@@ -20,7 +20,7 @@ const shown=computed(()=>!props.keyword.trim()||groups.value.length>0||tree.valu
 </script>
 <template>
   <TopicLayerCard v-show="shown" :expanded="expanded || !!keyword.trim()" title="行政区划图" :checked="checked" :indeterminate="!checked && all.some(item=>item.checked)" :category-count="all.length" class="administrative-tree" @update:expanded="expanded=$event" @select="emit('all',$event)">
-    <p class="admin-operation-hint">点击区划右侧“裁切”选择范围，可多选。</p>
+    <p class="admin-operation-hint">点击区划右侧“筛选”选择范围，可多选。</p>
     <template v-for="layer in layers" :key="layer.key"><p v-if="layer.pending" class="admin-status" role="status">{{ layer.name }}正在预加载…</p><p v-if="layer.error" class="admin-status" role="alert">{{ layer.error }}</p></template>
     <div v-for="group in groups" :key="`${group.town.key}:${group.town.value}`" class="admin-town">
       <TopicAdministrativeRow :region="group.town" expandable :expanded="open[group.town.value] || !!keyword.trim()" @expand="open[group.town.value]=!open[group.town.value]" @select="emit('select',group.town.key,group.town.value,$event)" @clip="emit('clip',group.town.key,group.town.value,$event)" @mode="emit('mode',group.town.key,group.town.value,$event)" @locate="emit('locate',group.town.key,group.town.value)" />

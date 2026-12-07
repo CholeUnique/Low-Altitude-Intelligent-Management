@@ -64,3 +64,24 @@ export async function calculateRegionStatistic(region:SpatialCollection,high:Spa
   progress?.(100)
   return {areaSqm,highAreaSqm,permanentAreaSqm,overlapAreaSqm,onlyHighAreaSqm,onlyPermanentAreaSqm,diffRate:highAreaSqm?(onlyHighAreaSqm+onlyPermanentAreaSqm)/highAreaSqm:null}
 }
+
+/** Attribute-selected parcels remain whole. Only union/overlap areas are
+ * calculated on the server; neither dataset is clipped against the boundary. */
+export async function calculateAttributedRegionStatistic(region:SpatialCollection,high:SpatialCollection,permanent:SpatialCollection,signal:AbortSignal,compare:typeof compareSpatialGeometries=compareSpatialGeometries,deptId?:string,progress?:(percent:number)=>void):Promise<RegionStatistic>{
+  const parts=[0,0],invoke=async(a:SpatialCollection,b:SpatialCollection,slot:number)=>{
+    signal.throwIfAborted()
+    const result=await compare({...geometryRequestInputs(a,b),minAreaSqm:0},{signal,deptId,progress:value=>{parts[slot]=Math.max(parts[slot]!,value);progress?.(parts[0]!*.2+parts[1]!*.8)}})
+    signal.throwIfAborted();parts[slot]=100
+    return result
+  }
+  const hasHigh=!!high.features.length,hasPermanent=!!permanent.features.length
+  const [boundary,result]=await Promise.all([invoke(region,region,0),hasHigh||hasPermanent?invoke(hasHigh?high:permanent,hasPermanent?permanent:high,1):undefined])
+  const areaSqm=boundary.areaA,highAreaSqm=hasHigh?result!.areaA:0,permanentAreaSqm=hasPermanent?result!.areaB:0
+  if(![areaSqm,highAreaSqm,permanentAreaSqm].every(value=>Number.isFinite(value)&&value>=0))throw new Error('后端未返回有效的行政归属统计面积')
+  const overlapAreaSqm=hasHigh&&hasPermanent?fullArea(result!.both):0
+  if(overlapAreaSqm>Math.min(highAreaSqm,permanentAreaSqm)+.05)throw new Error('后端重叠面积超过筛选地块的基准面积，未展示不一致统计')
+  const onlyHighAreaSqm=hasHigh?(hasPermanent?fullArea(result!.aOnly):fullArea(result!.both)):0
+  const onlyPermanentAreaSqm=hasPermanent?(hasHigh?fullArea(result!.bOnly):fullArea(result!.both)):0
+  progress?.(100)
+  return {areaSqm,highAreaSqm,permanentAreaSqm,overlapAreaSqm,onlyHighAreaSqm,onlyPermanentAreaSqm,diffRate:highAreaSqm?(onlyHighAreaSqm+onlyPermanentAreaSqm)/highAreaSqm:null}
+}

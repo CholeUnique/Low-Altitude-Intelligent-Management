@@ -427,8 +427,8 @@ export async function getFlightTaskTrace(flightTaskId: string) {
   return apiClient.post('/v1/uav/flight-task/trace', { id: flightTaskId })
 }
 
-export async function getFlightTaskMedia(params: PageQuery) {
-  const data = await apiClient.post('/v1/uav/flight-task/media/page', params)
+export async function getFlightTaskMedia(params: PageQuery, signal?: AbortSignal) {
+  const data = await apiClient.post('/v1/uav/flight-task/media/page', params, { signal })
   return toMediaList(data)
 }
 

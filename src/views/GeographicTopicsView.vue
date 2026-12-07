@@ -35,12 +35,13 @@ import { categoryWhere, type TopicRole } from '@/utils/geographic-topic'
 import { readTopicLayerCatalog, topicStatSources, groupTopicLayers } from '@/utils/topic-layer-catalog'
 import { facilityCategoryFromName } from '@/utils/facility-category'
 import { createTopicFeatureHover, type TopicHoverTarget } from '@/utils/topic-feature-hover'
-import { runRegionClip,regionClipKey,RegionClipIntegrityError,type RegionClipResultLayer } from '@/utils/region-clip'
+import { regionClipKey,type RegionClipResultLayer } from '@/utils/region-clip'
+import { runFarmlandRegionFilter,selectedAdministrativeFilters,farmlandRegionRule,type AdministrativeFilterLayer } from '@/utils/farmland-region-filter'
 import type { RegionClipRequest } from '@/api/region-clip'
 import { createRegionClipLayer } from '@/utils/region-clip-layer'
 import TopicRegionStatistics from '@/components/TopicRegionStatistics.vue'
 import TopicAnalysisProgress from '@/components/TopicAnalysisProgress.vue'
-import { calculateRegionStatistic,RegionStatisticIntegrityError,type RegionStatisticRow,type RegionGeometry } from '@/utils/region-statistics'
+import { calculateAttributedRegionStatistic,RegionStatisticIntegrityError,type RegionStatisticRow,type RegionGeometry } from '@/utils/region-statistics'
 import { matchesTopicText,matchesTopicProperties,topicSearchCategories,indexTopicProperties,matchingTopicPropertyRows,type TopicPropertySearchRow } from '@/utils/topic-layer-search'
 
 interface Category { value: string; name: string; count: number; checked: boolean; style?: C5Style; color?: string; mode?: TopicDisplayMode }
@@ -83,6 +84,8 @@ const regionClipStates=shallowRef<Record<string,RegionClipResultLayer>>({})
 const regionStatistics=ref<RegionStatisticRow[]>([]),regionStatisticsBusy=ref(false),regionStatisticsMessage=ref(''),activeRegionStatId=ref('')
 const regionStatisticsGeometry=new Map<string,SpatialCollection>()
 const regionStatisticsCache=new Map<string,RegionStatisticRow[]>()
+const regionAttributeCache=new Map<string,RegionClipResultLayer>()
+function regionFilterCatalog():AdministrativeFilterLayer[]{return layers.value.map(item=>({key:item.key,service:item.service,role:item.role,choices:item.handle?.categoryFilter?.values}))}
 let regionStatisticsController:AbortController|undefined
 const regionClipDisplays=new Map<string,ReturnType<typeof createRegionClipLayer>>()
 let regionClipController:AbortController|undefined,regionClipTimer:ReturnType<typeof setTimeout>|undefined,regionClipVersion=0,lastLocatedRegions=''
@@ -372,7 +375,7 @@ function administrativeIds(item:TopicLayer,clipping=false) {
   const selected=new Set(clipping?clippingValues(item):item.categories.filter(category=>category.checked).map(category=>category.value))
   return [...new Set(item.handle?.categoryFilter?.values.filter(value=>selected.has(value.value)).flatMap(value=>value.objectIds||[])||[])]
 }
-function clipStyle(item:TopicLayer){return {mode:item.mode,color:item.handle?.color||'#56bccc',categoryField:item.categoryField,categories:item.categories,boundary:item.role==='boundary'}}
+function clipStyle(item:TopicLayer){return {mode:item.mode,color:item.handle?.color||'#56bccc',categoryField:item.categoryField,categories:item.categories,boundary:item.role==='boundary',attributeFiltered:true}}
 function syncPublishedLayer(item:TopicLayer){
   if(!map)return
   const show=item.visible&&!item.analysisHidden
@@ -388,7 +391,7 @@ const regionClipRequest=computed<RegionClipRequest|undefined>(()=>{
   return {
     deptId:user.activeDeptId||'',combineMode:'UNION',
     regions:layers.value.filter(item=>regionClipSources.value.includes(item.key)).map(item=>({serviceId:item.key.split('/')[0]!,layerId:Number(item.service.arcGisLayerId),objectIds:administrativeIds(item,true)})).filter(item=>item.objectIds.length),
-    // 基准面始终完整裁切供统计；地图分类只控制显示，不改变区域总量。
+    // 基准面按区划属性完整读取供统计；地图分类只控制显示，不改变区域总量。
     targets:layers.value.filter(item=>(item.visible||baselines.has(item.key)||regionClipSources.value.includes(item.key))&&item.role!=='imagery'&&Number.isInteger(item.service.arcGisLayerId)&&item.service.arcGisGeometryType).map(item=>({serviceId:item.key.split('/')[0]!,layerId:item.service.arcGisLayerId!,where:baselines.has(item.key)?'1=1':expression(item)})),
   }
 })
@@ -414,8 +417,8 @@ function locatePublishedLayer(item:TopicLayer){
 }
 function clipLayerMessage(item:TopicLayer){
   const state=regionClipStates.value[item.key]
-  if(!state)return regionClipBusy.value?'正在裁切…':regionClipError.value?'未显示未裁切数据':''
-  return state.status==='SUCCEEDED'?`裁切后 ${state.resultFeatureCount.toLocaleString()} 个要素`:state.error||'该图层裁切失败，已隐藏'
+  if(!state)return regionClipBusy.value?'正在筛选…':regionClipError.value?'未显示未筛选数据':''
+  return state.status==='SUCCEEDED'?`筛选后 ${state.resultFeatureCount.toLocaleString()} 个要素`:state.error||'该图层筛选失败，已隐藏'
 }
 function queueRegionClip(){
   regionStatisticsController?.abort();regionStatistics.value=[];regionStatisticsBusy.value=false;regionStatisticsGeometry.clear();activeRegionStatId.value=''
@@ -433,10 +436,10 @@ async function executeRegionClip(input:RegionClipRequest,request:number){
   const abort=new AbortController();regionClipController=abort
   try{
     if(!input.deptId)throw new Error('未获取到当前部门，请重新进入专题')
-    if(!input.regions.length)throw new Error('请至少勾选一个用于裁切的行政区，或清除区划裁切')
+    if(!input.regions.length)throw new Error('请至少勾选一个用于筛选的行政区，或清除区划筛选')
     if(input.regions.length>20||input.regions.reduce((sum,region)=>sum+region.objectIds.length,0)>200)throw new Error('一次最多支持 20 个区划图层、200 个区划要素，请减少勾选范围')
-    if(input.targets.length>20)throw new Error('一次最多裁切 20 个业务图层，请减少开启的图层')
-    if(!input.targets.length){regionClipMessage.value='当前没有可裁切的已发布业务图层';return}
+    if(input.targets.length>20)throw new Error('一次最多筛选 20 个业务图层，请减少开启的图层')
+    if(!input.targets.length){regionClipMessage.value='当前没有可筛选的已发布业务图层';return}
     const unsupported=layers.value.filter(item=>item.visible&&item.role!=='imagery'&&!input.targets.some(target=>regionClipKey(target)===item.key))
     const states:Record<string,RegionClipResultLayer>={}
     const install=async(state:RegionClipResultLayer)=>{
@@ -457,29 +460,29 @@ async function executeRegionClip(input:RegionClipRequest,request:number){
         })
         display.setMemberships(item.handle?.categoryFilter?.values||[]);display.update(clipStyle(item))
         regionClipDisplays.set(key,display);syncPublishedLayer(item)
-      }catch(error){regionClipDisplays.get(key)?.destroy();regionClipDisplays.delete(key);states[key]={...state,status:'FAILED',error:error instanceof Error?error.message:'裁切图层绘制失败'}}
+      }catch(error){regionClipDisplays.get(key)?.destroy();regionClipDisplays.delete(key);states[key]={...state,status:'FAILED',error:error instanceof Error?error.message:'筛选图层绘制失败'}}
       regionClipStates.value={...states}
     }
-    const result=await runRegionClip(input,{signal:abort.signal,progress:status=>{
-      if(request===regionClipVersion){regionClipProgress.value=typeof status.progress==='number'?status.progress:undefined;regionClipMessage.value=`后端已完成 ${status.layers.filter(layer=>['SUCCEEDED','FAILED'].includes(layer.status)).length} / ${input.targets.length} 层，正在读取并显示结果…`}
-    },notice:message=>{if(request===regionClipVersion)regionClipMessage.value=message},layer:install})
+    await runFarmlandRegionFilter(input,regionFilterCatalog(),{signal:abort.signal,cache:regionAttributeCache,progress:percent=>{
+      if(request===regionClipVersion){regionClipProgress.value=percent;regionClipMessage.value=`正在按行政归属读取地块（${Math.round(percent)}%）…`}
+    },layer:install})
     if(request!==regionClipVersion||abort.signal.aborted||!map)return
     regionClipStates.value=states
     overlayPanel.value?.hideAll();uploadPanel.value?.select(uploadedLayers.value.map(item=>item.id),false)
     const selectedRegions=JSON.stringify(input.regions)
     if(selectedRegions!==lastLocatedRegions&&locateClipRange())lastLocatedRegions=selectedRegions
     const failures=Object.values(states).filter(state=>state.status!=='SUCCEEDED')
-    regionClipMessage.value=`裁切完成：${Object.values(states).filter(state=>state.status==='SUCCEEDED').length} 个图层${result.cached?'（复用后端结果）':''}`
+    regionClipMessage.value=`筛选完成：${Object.values(states).filter(state=>state.status==='SUCCEEDED').length} 个图层`
     void updateRegionStatistics(input,states,request)
-    if(failures.length||unsupported.length)regionClipError.value=[...failures.map(layer=>`${layer.layerName||regionClipKey(layer)}：${layer.error||'裁切失败'}`),...unsupported.map(layer=>`${layer.service.name}：当前服务不支持行政区裁切`)].join('；')
+    if(failures.length||unsupported.length)regionClipError.value=[...failures.map(layer=>`${layer.layerName||regionClipKey(layer)}：${layer.error||'筛选失败'}`),...unsupported.map(layer=>`${layer.service.name}：当前服务不支持行政区属性筛选`)].join('；')
   }catch(error){if(request===regionClipVersion&&!abort.signal.aborted){
-    if(error instanceof RegionClipIntegrityError){regionClipDisplays.forEach(display=>display.destroy());regionClipDisplays.clear();regionClipStates.value={}}
-    regionClipError.value=error instanceof Error?error.message:'行政区裁切失败';regionClipMessage.value=error instanceof RegionClipIntegrityError?'裁切范围不完整，已隐藏全部裁切图层':'裁切未完成，原业务图层已隐藏';regionStatistics.value=[{id:'error',name:'区域统计',status:'FAILED',error:regionClipError.value}]
+    regionClipDisplays.forEach(display=>display.destroy());regionClipDisplays.clear();regionClipStates.value={}
+    regionClipError.value=error instanceof Error?error.message:'行政区筛选失败';regionClipMessage.value='筛选未完成，原业务图层已隐藏';regionStatistics.value=[{id:'error',name:'区域统计',status:'FAILED',error:regionClipError.value}]
   }}
   finally{if(request===regionClipVersion){regionClipBusy.value=false;regionClipController=undefined}}
 }
 function regionPolygonData(data:GeoJSON.FeatureCollection|undefined):SpatialCollection{
-  if(!data||data.features.some(feature=>!feature.geometry||!['Polygon','MultiPolygon'].includes(feature.geometry.type)))throw new Error('区域统计缺少有效的后端面几何，请重试裁切')
+  if(!data||data.features.some(feature=>!feature.geometry||!['Polygon','MultiPolygon'].includes(feature.geometry.type)))throw new Error('区域统计缺少有效的面几何，请重试筛选')
   return data as SpatialCollection
 }
 async function updateRegionStatistics(input:RegionClipRequest,states:Record<string,RegionClipResultLayer>,request:number){
@@ -489,9 +492,10 @@ async function updateRegionStatistics(input:RegionClipRequest,states:Record<stri
   regionStatisticsBusy.value=true;regionStatisticsProgress.value=undefined
   try{
     const {a,b}=baselineInputs.value
+    const descriptors=selectedAdministrativeFilters(input,regionFilterCatalog())
     if(!a||!b)throw new Error('缺少高标田或永农基准图层，无法计算区域统计')
     const highState=states[`${a.serviceId}/${a.layerId}`],permanentState=states[`${b.serviceId}/${b.layerId}`]
-    if(highState?.status!=='SUCCEEDED'||permanentState?.status!=='SUCCEEDED')throw new Error('高标田或永农裁切未成功，不能用原范围代替区域统计')
+    if(highState?.status!=='SUCCEEDED'||permanentState?.status!=='SUCCEEDED')throw new Error('高标田或永农筛选未成功，不能用原范围代替区域统计')
     const high=regionPolygonData(highState.data),permanent=regionPolygonData(permanentState.data)
     for(const source of input.regions){
       const key=regionClipKey(source),item=layers.value.find(item=>item.key===key),data=regionPolygonData(states[key]?.data)
@@ -502,14 +506,15 @@ async function updateRegionStatistics(input:RegionClipRequest,states:Record<stri
         if(!ids.size)continue
         const collection:SpatialCollection={type:'FeatureCollection',features:data.features.filter(feature=>ids.has(String(feature.properties?.sourceObjectId)))}
         if(!collection.features.length)throw new Error(`${category.name}未返回有效区划边界，无法统计`)
-        selected.push({id:`${key}:${category.value}`,name:category.name,data:collection})
+        const id=`${key}:${category.value}`
+        if(descriptors.some(region=>region.id===id))selected.push({id,name:category.name,data:collection})
       }
     }
     if(!selected.length)throw new Error('未找到所选区划的统计范围')
     const total:RegionGeometry={id:'total',name:'所选区域内（合计）',data:{type:'FeatureCollection',features:selected.flatMap(region=>region.data.features)}}
     const regions=selected.length>1?[total,...selected]:selected
     regions.forEach(region=>regionStatisticsGeometry.set(region.id,region.data))
-    const fingerprint=JSON.stringify([input.deptId,input.regions,a,b])
+    const fingerprint=JSON.stringify(['attribute-v1',input.deptId,input.regions,a,b])
     const cached=regionStatisticsCache.get(fingerprint)
     if(cached){regionStatistics.value=cached.map(row=>({...row}));return}
     regionStatistics.value=regions.map(region=>({id:region.id,name:region.name,status:'RUNNING'}))
@@ -518,7 +523,14 @@ async function updateRegionStatistics(input:RegionClipRequest,states:Record<stri
       const region=regions[index]!
       regionStatisticsMessage.value=`正在计算 ${region.name}（${index+1}/${regions.length}）`
       try{
-        const value=await calculateRegionStatistic(region.data,high,permanent,abort.signal,undefined,user.activeDeptId,percent=>{if(current())regionStatisticsProgress.value=(index*100+percent)/regions.length})
+        const subset=(data:SpatialCollection,key:string,permanent:boolean)=>{
+          if(region.id==='total')return data
+          const descriptor=descriptors.find(item=>item.id===region.id),layer=layers.value.find(item=>item.key===key)
+          if(!descriptor||!layer)throw new Error('未找到分区统计的行政归属条件')
+          const rule=farmlandRegionRule(layer.fields,permanent,[descriptor])
+          return {...data,features:data.features.filter(feature=>rule.matches(feature.properties))}
+        }
+        const value=await calculateAttributedRegionStatistic(region.data,subset(high,`${a.serviceId}/${a.layerId}`,false),subset(permanent,`${b.serviceId}/${b.layerId}`,true),abort.signal,undefined,user.activeDeptId,percent=>{if(current())regionStatisticsProgress.value=(index*100+percent)/regions.length})
         if(!current())return
         regionStatistics.value=regionStatistics.value.map(row=>row.id===region.id?{...row,status:'SUCCEEDED',value}:row)
       }catch(error){if(!current())return;regionStatistics.value=regionStatistics.value.map(row=>row.id===region.id?{...row,status:'FAILED',error:error instanceof Error?error.message:'区域统计失败',diagnostics:error instanceof RegionStatisticIntegrityError?error.diagnostics:undefined}:row)}
@@ -742,7 +754,7 @@ async function loadData() {
   expandedLegendLayers.value = {}
   collapsedConfigSources.value = {}
   const request = ++version
-  clearTimeout(propertySearchTimer);propertySearchController?.abort();propertySearchRows.value={};propertySearchBusy.value=false;propertySearchError.value='';regionStatisticsCache.clear()
+  clearTimeout(propertySearchTimer);propertySearchController?.abort();propertySearchRows.value={};propertySearchBusy.value=false;propertySearchError.value='';regionStatisticsCache.clear();regionAttributeCache.clear()
   layers.value.forEach(item => item.handle?.layer.remove()); layers.value = []; featureCache.clear(); inFlight.clear()
   pending.value = true; error.value = ''
   try {
@@ -829,12 +841,12 @@ const statisticsCollapsed = ref(false)
       <header class="legend-heading"><Collection /><b>图层详情</b></header>
       <div v-if="isFarmland" class="topic-service-picker"><label>地图服务</label><ElSelect :empty-values="[null, undefined]" class="system-select topic-map-service-select" popper-class="system-select-options topic-map-service-dropdown" :model-value="selectedMapServices" multiple collapse-tags collapse-tags-tooltip fit-input-width :loading="pending" placeholder="选择地图服务" aria-label="地图服务" @change="selectMapServices"><ElOption v-for="group in mapServiceGroups" :key="group.id" :value="group.id" :label="group.name" :title="group.name" /></ElSelect><small v-if="mapServiceSelectionError" role="alert">{{ mapServiceSelectionError }}</small><small v-else-if="!pending && !mapServiceGroups.length">当前专题暂无可用地图服务</small></div>
       <label class="layer-search"><Search aria-hidden="true" /><input class="ui-filter-search" v-model="layerKeyword" type="search" aria-label="搜索图层名称或属性" placeholder="搜索图层名称或属性（如村名）" /></label>
-      <section v-if="regionClipActive" class="region-clip-summary" aria-label="行政区裁切状态" :aria-busy="regionClipBusy">
-        <div><b>区划裁切 · {{ regionClipSelectionCount }} 个区域</b><button type="button" @click="locateClipRange">定位范围</button><button type="button" @click="clearRegionClip()">清除裁切</button></div>
-        <p role="status">{{ regionClipMessage || '正在准备裁切…' }}</p>
-        <p>地图按行政边界裁切；右侧展示所选区域的统计。</p>
-        <details v-if="regionClipError"><summary role="alert">{{ regionClipBusy?'正在更新裁切':'部分或全部图层未显示' }}</summary><p>{{ regionClipError }}</p></details>
-        <button v-if="regionClipError&&!regionClipBusy" type="button" @click="queueRegionClip">重试裁切</button>
+      <section v-if="regionClipActive" class="region-clip-summary" aria-label="行政区筛选状态" :aria-busy="regionClipBusy">
+        <div><b>区划筛选 · {{ regionClipSelectionCount }} 个区域</b><button type="button" @click="locateClipRange">定位范围</button><button type="button" @click="clearRegionClip()">清除筛选</button></div>
+        <p role="status">{{ regionClipMessage || '正在准备筛选…' }}</p>
+        <p>高标田按乡村字段筛选，永农按图斑编号筛选。</p>
+        <details v-if="regionClipError"><summary role="alert">{{ regionClipBusy?'正在更新筛选':'部分或全部图层未显示' }}</summary><p>{{ regionClipError }}</p></details>
+        <button v-if="regionClipError&&!regionClipBusy" type="button" @click="queueRegionClip">重试筛选</button>
       </section>
       <div class="legend-content" :class="{'legend-content--split':isFarmland&&resultLayerKeys.length>0}"><TopicLayerColumns :split="isFarmland&&resultLayerKeys.length>0"><template #original><p v-if="propertySearchBusy" role="status">正在搜索图层属性…</p><p v-if="propertySearchError" role="alert">{{ propertySearchError }}<button type="button" @click="queuePropertySearch">重试</button></p>
 
@@ -864,7 +876,7 @@ const statisticsCollapsed = ref(false)
       </template></TopicLayerColumns></div>
     </aside>
     <TopicMapLegend :groups="mapLegendGroups" interactive @select="locateLegend" />
-    <TopicAnalysisProgress v-if="regionClipBusy || regionStatisticsBusy" :title="regionClipBusy?'行政区裁切运行中':'区域统计计算中'" :message="regionClipBusy?(regionClipMessage||'正在提交后端裁切任务…'):regionStatisticsMessage" :progress="regionClipBusy?regionClipProgress:regionStatisticsProgress" />
+    <TopicAnalysisProgress v-if="regionClipBusy || regionStatisticsBusy" :title="regionClipBusy?'行政区筛选中':'区域统计计算中'" :message="regionClipBusy?(regionClipMessage||'正在读取符合条件的地块…'):regionStatisticsMessage" :progress="regionClipBusy?regionClipProgress:regionStatisticsProgress" />
     <Transition name="topic-drawer"><aside v-if="configOpen" class="topic-config" aria-label="场景配置">
       <header><div><small>SCENE SETTINGS</small><h2>场景配置</h2></div><button aria-label="关闭场景配置" @click="configOpen=false"><Close /></button></header>
       <div class="config-body">
