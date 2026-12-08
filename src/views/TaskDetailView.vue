@@ -7,6 +7,7 @@ import TaskLinkedMedia from '@/components/task-center/TaskLinkedMedia.vue'
 import FacilityReportImageGallery from '@/components/FacilityReportImageGallery.vue'
 import { projectTaskListWorkflow } from '@/utils/task-list-workflow'
 import { myTaskWorkState } from '@/utils/task-workflow-state'
+import { useTaskWorkbenchAccess } from '@/composables/useTaskWorkbenchAccess'
 import { getTaskWorkflow, type TaskWorkflow } from '@/api/task-workflow'
 import { taskImageryService } from '@/utils/task-imagery'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
@@ -17,7 +18,8 @@ import CockpitPageLayout from '@/layouts/CockpitPageLayout.vue'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
 import WorkspaceToolBall from '@/workspace-components/shared/WorkspaceToolBall.vue'
 import MonitorPhotos from '@/workspace-components/land-supply/MonitorPhotos.vue'
-import { monitorDetail, type MonitorNode } from '@/api/monitor'
+import { monitorDetail, monitorRange, type MonitorNode } from '@/api/monitor'
+import { reclamationMonitorState } from '@/utils/reclamation-monitor-status'
 import { listAnalysisMapServices, type MapServiceItem } from '@/api/map-service'
 import { inspectMapService } from '@/utils/map-service-layer'
 import { getLandTask } from '@/api/land-supervision'
@@ -43,6 +45,7 @@ let mapAbnormalRequestVersion = 0
 let taskRequestVersion = 0
 const task = computed(() => detail.value?.task)
 const monitorNodes = shallowRef<MonitorNode[]>([]), monitorLoading = ref(false), monitorError = ref('')
+const monitorRangeArea = ref<number>(), monitorRangeName = ref(''), monitorTaskStatus = ref<number>()
 const expandedMonitorNodes = ref(new Set<string>())
 function toggleMonitorNode(id: string) {
   const next = new Set(expandedMonitorNodes.value)
@@ -88,9 +91,14 @@ const logsError = ref('')
 let logsRequestVersion = 0
 const flow = ref<TaskWorkflow>()
 // 查看任务不等于参与办理；只认本人已办/正在办理的真实节点，不按部门、角色或任务负责人推断。
-const canOpenWorkspace = computed(() => !!task.value?.id && !!task.value.sceneCode && user.hasPermission('task-list') && !!myTaskWorkState(flow.value, String(user.currentUser?.id || '')))
+const reclamationAccess = useTaskWorkbenchAccess(computed(() => reclamationTask.value ? task.value?.id : undefined), computed(() => reclamationTask.value ? task.value?.sceneCode : undefined))
+const canOpenWorkspace = computed(() => !!task.value?.id && !!task.value.sceneCode && user.hasPermission('task-list') && (reclamationTask.value ? reclamationAccess.value : !!myTaskWorkState(flow.value, String(user.currentUser?.id || ''))))
 const displayedTask = computed(() => {
   if(!task.value)return undefined
+  if (reclamationTask.value) {
+    const state = reclamationMonitorState({ taskStatus: monitorTaskStatus.value ?? task.value.taskStatus }, monitorNodes.value)
+    return { ...task.value, taskStatusDesc: monitorLoading.value ? '读取中' : ({ pending: '待执行', monitoring: '监测中', paused: '暂停监测', completed: '已完成', unavailable: '暂无监测状态' } as const)[state] }
+  }
   const projected=projectTaskListWorkflow(task.value,flow.value)
   return landContext.value?.stage==='TRANSFERRED'?{...projected,taskStatusDesc:'已转整改'}:projected
 })
@@ -99,14 +107,14 @@ const keyFields=computed(()=>[
   {label:'所属部门',value:task.value?.deptName,kind:'department'},
   {label:'业务场景',value:task.value?.sceneName,kind:'scene'},
   {label:sceneOwner.value?'场景负责人':'任务负责人',value:sceneOwner.value||task.value?.assigneeName,kind:'owner'},
-  {label:'范围面积',value:task.value?.rangeArea==null?undefined:(task.value.rangeArea/(2000/3)).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 亩',kind:'area'},
+  {label:'范围面积',value:(task.value?.rangeArea ?? monitorRangeArea.value)==null?undefined:((task.value?.rangeArea ?? monitorRangeArea.value)!/(2000/3)).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 亩',kind:'area'},
   {label:'办理期限',value:formatTime(flow.value?.currentNode?.deadline||task.value?.rectifyDeadline),kind:'deadline'},
   {label:'创建时间',value:formatTime(task.value?.createTime),kind:'time'},
   {label:'更新时间',value:formatTime(task.value?.updateTime),kind:'time'},
 ])
 const basicFields = computed<Array<[string,unknown]>>(()=>[
   ['任务说明',task.value?.description?.replace(/\[专题对象:\d+\]\s*/,'')],
-  ['范围名称',task.value?.rangeName],['联系人',task.value?.contactName],['联系电话',task.value?.contactPhone],
+  ['范围名称',task.value?.rangeName || monitorRangeName.value],['联系人',task.value?.contactName],['联系电话',task.value?.contactPhone],
   ['成果要求',task.value?.resultRequirements?.join('、')],['内部备注',detail.value?.process?.remark],
 ].filter(([,value])=>value!=null&&value!=='') as Array<[string,unknown]>)
 
@@ -120,6 +128,7 @@ async function loadTask() {
   const version = ++taskRequestVersion
   detail.value = undefined
   monitorNodes.value = []; monitorError.value = ''; monitorLoading.value = false; expandedMonitorNodes.value = new Set()
+  monitorRangeArea.value = undefined; monitorRangeName.value = ''; monitorTaskStatus.value = undefined
   monitorServices.value = []; monitorServiceId.value = ''; monitorServiceLoading.value = false; monitorServiceError.value = ''
   geometry.value = { type: 'FeatureCollection', features: [] }
   activeAbnormalId.value = ''
@@ -163,7 +172,17 @@ async function loadTask() {
           if (preferred && monitorServices.value.some(service => String(service.id) === String(preferred.id))) monitorServiceId.value = String(preferred.id)
         }).catch(reason => { if (version === taskRequestVersion) monitorServiceError.value = reason instanceof Error ? reason.message : '影像服务读取失败' }).finally(() => { if (version === taskRequestVersion) monitorServiceLoading.value = false })
         monitorLoading.value = true
-        void monitorDetail(taskId).then(result => { if (version === taskRequestVersion) monitorNodes.value = result.monitorNodes || [] }).catch(reason => { if (version === taskRequestVersion) monitorError.value = reason instanceof Error ? reason.message : '监测节点读取失败' }).finally(() => { if (version === taskRequestVersion) monitorLoading.value = false })
+        void monitorDetail(taskId).then(async result => {
+          if (version !== taskRequestVersion) return
+          monitorNodes.value = result.monitorNodes || []; monitorTaskStatus.value = result.taskStatus
+          if (result.topicObjectId != null && !geometry.value.features.length) {
+            try {
+              const range = await monitorRange(result.topicObjectId, nextDetail.task.deptId, 'LAND_RECLAMATION_SUPERVISE')
+              if (version !== taskRequestVersion) return
+              geometry.value = range.geometry; monitorRangeArea.value = range.area; monitorRangeName.value = range.name || result.topicObjectName || ''; taskMapFitRequest.value++
+            } catch (reason) { if (version === taskRequestVersion) contextIssue.value = reason instanceof Error ? `监测范围读取失败：${reason.message}` : '监测范围读取失败。' }
+          }
+        }).catch(reason => { if (version === taskRequestVersion) monitorError.value = reason instanceof Error ? reason.message : '监测节点读取失败' }).finally(() => { if (version === taskRequestVersion) monitorLoading.value = false })
       }
       if (logVersion === logsRequestVersion) void loadOperateLogs(taskId, nextDetail.task.deptId, logVersion)
       if(!isFacilityTask(nextDetail.task))void loadAllMapAbnormals(taskId)
@@ -264,9 +283,9 @@ onMounted(() => void loadTask())
           <section class="metric-grid">
             <article class="task-status-metric"><i>◷</i><span>任务状态<b>{{ displayedTask?.taskStatusDesc }}</b></span></article>
             <article v-if="facilityTask"><i>⌂</i><span>关联设施<b :title="facility?.name || '未关联'">{{ facility?.name || (facilityReference ? '资料不可用' : '未关联') }}</b></span></article>
-            <article v-else><i>!</i><span>{{ landContext?.topicObject?'专题图斑':'异常 / 图斑' }}<b>{{ landContext?.topicObject?1:detail?.abnormalCount ?? 0 }}<small>个</small></b></span></article>
+            <article v-else><i>!</i><span>{{ reclamationTask?'监测范围':landContext?.topicObject?'专题图斑':'异常 / 图斑' }}<b>{{ reclamationTask ? geometry.features.length : landContext?.topicObject?1:detail?.abnormalCount ?? 0 }}<small>个</small></b></span></article>
             <article v-if="facilityTask"><i>▧</i><span>上报照片<b>{{ detail?.reportImages.length ?? 0 }}<small>张</small></b></span></article>
-            <article v-else><i>△</i><span>{{ landContext?.topicObject?'图斑面积':'异常面积' }}<b>{{ (landContext?.topicObject?.areaSqm ?? detail?.abnormalArea ?? 0).toLocaleString('zh-CN',{maximumFractionDigits:2}) }}<small>㎡</small></b></span></article>
+            <article v-else><i>△</i><span>{{ reclamationTask?'监测面积':landContext?.topicObject?'图斑面积':'异常面积' }}<b>{{ (reclamationTask ? (task.rangeArea ?? monitorRangeArea) : (landContext?.topicObject?.areaSqm ?? detail?.abnormalArea))?.toLocaleString('zh-CN',{maximumFractionDigits:2}) ?? '—' }}<small>㎡</small></b></span></article>
             <article><i>⌖</i><span>范围要素<b>{{ (facilityTask ? facilityGeometry : geometry).features.length }}<small>个</small></b></span></article>
           </section>
         </div>

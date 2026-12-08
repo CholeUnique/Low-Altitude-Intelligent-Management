@@ -16,10 +16,10 @@ assert.deepEqual(overviewTrend(historical,[{date:'2026-12-07',taskCount:99,abnor
 const months=overviewTrend(historical,[],['2026-01-01','2026-12-31']);assert.equal(months.length,12);assert.equal(months[9].taskCount,1)
 assert.deepEqual(overviewTrend(historical,[{date:'2026-11-05',taskCount:0,abnormalCount:2}],[]),[{date:'2026-11-05',taskCount:1,abnormalCount:2}])
 const calls=[],taskCalls=[],statCalls=[],delayed=[]
-const user=Vue.reactive({activeDeptId:1,organizationId:'agriculture-rural',currentUser:{role:'ADMIN'},availableOrganizations:[{id:'agriculture-rural',name:'农业农村局',shortName:'农业农村局'},{id:'natural-resources',name:'自然资源和规划局',shortName:'自规局'}]})
+const user=Vue.reactive({activeDeptId:1,organizationId:'agriculture-rural',currentUser:{role:'ADMIN',deptList:[{deptId:'1',deptName:'农业农村局'},{deptId:'2',deptName:'自然资源和规划局'}]},availableOrganizations:[{id:'agriculture-rural',name:'农业农村局',shortName:'农业农村局'},{id:'natural-resources',name:'自然资源和规划局',shortName:'自规局'}]})
 const stats=query=>{statCalls.push(query);const r={overview:{},sceneStats:[],taskSummary:{total:1,pending:1,executing:0,pendingVerify:0,finished:0,canceled:0,failed:0},abnormalSummary:{},trend:{days:7,items:[]}};return Object.fromEntries(Object.entries(r).map(([k,value])=>[k,{status:'fulfilled',value}]))}
 const task=query=>({id:query.deptId,deptId:query.deptId,taskStatus:0,sceneCode:query.sceneCode||'TEST',planStartTime:query.startTime})
-const source=fs.readFileSync('src/views/TaskOverviewView.vue','utf8').replace('</script>','defineExpose({filters,appliedFilters,applyFilters,resetFilters,tasks,loadData,departments,isSuperAdmin});\n</script>')
+const source=fs.readFileSync('src/views/TaskOverviewView.vue','utf8').replace('</script>','defineExpose({filters,appliedFilters,applyFilters,resetFilters,tasks,loadData,currentDeptName});\n</script>')
 const component=load(compileScript(parse(source).descriptor,{id:'overview'}).content,{
  vue:Vue,'echarts/core':{init(){},use(){}},'echarts/charts':{LineChart:{},PieChart:{}},'echarts/components':{GridComponent:{},LegendComponent:{},TooltipComponent:{}},'echarts/renderers':{CanvasRenderer:{}},'@/layouts/TaskCenterLayout.vue':{},
  '@/api/business-statistics':{getBusinessDashboardStatisticsResults:async q=>stats({...q})},
@@ -32,14 +32,15 @@ globalThis.ResizeObserver=class{observe(){}disconnect(){}}
 component.render=()=>null
 const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){}}),app=renderer.createApp(component),vm=app.mount({})
 const flush=async()=>{for(let i=0;i<15;i++)await Promise.resolve();await Vue.nextTick()}
-await flush();assert.deepEqual(vm.departments.map(d=>d.deptId),['1','2'],'Super admin can filter only the two business departments');vm.filters.deptId='2';await flush();vm.filters.sceneCode='ILLEGAL_LAND_EARLY_WARN';vm.filters.range=['2026-11-01','2026-11-30'];vm.applyFilters();await flush()
-assert.equal(vm.tasks[0].deptId,'2','Selected department is independent of global department')
-assert.equal(user.activeDeptId,1,'Filtering cannot switch the signed-in department')
+await flush();assert.equal(vm.currentDeptName,'农业农村局');vm.filters.deptId='2';vm.filters.sceneCode='ILLEGAL_LAND_EARLY_WARN';vm.filters.range=['2026-11-01','2026-11-30'];vm.applyFilters();await flush()
+assert.equal(vm.tasks[0].deptId,'1','Admin requests remain locked to active department')
+assert.equal(user.activeDeptId,1)
 const query=statCalls.at(-1),details=taskCalls.at(-1);for(const key of ['deptId','sceneCode','startTime','endTime'])assert.equal(details[key],query[key],`Same ${key} on all statistics and efficiency detail requests`)
 vm.filters.sceneCode='SLOW';vm.applyFilters();await flush();vm.filters.sceneCode='LATEST';vm.applyFilters();await flush();delayed.forEach(resolve=>resolve());await flush()
 assert.equal(vm.tasks[0].sceneCode,'LATEST','An old slow query must not overwrite the latest filter')
 vm.resetFilters();await flush();assert.equal(vm.appliedFilters.deptId,'1');assert.deepEqual(vm.appliedFilters.range,[]);assert.equal(vm.appliedFilters.sceneCode,'');assert.equal(vm.tasks[0].deptId,'1')
-user.currentUser.role='USER';await flush();assert.equal(vm.isSuperAdmin,false,'Department admins and staff cannot change the department');vm.filters.deptId='2';vm.applyFilters();await flush();assert.equal(statCalls.at(-1).deptId,'1');assert.equal(taskCalls.at(-1).deptId,'1','A non-admin request is forced to the active department, even if a stale draft selected another one')
-assert(source.includes(':disabled="!isSuperAdmin"'));assert(!source.includes('class="filter-scope"'));assert(!source.includes('<label v-if="isSuperAdmin">'),'Keep the disabled department control in its original position')
+user.currentUser.role='USER';await flush();vm.filters.deptId='2';vm.applyFilters();await flush();assert.equal(statCalls.at(-1).deptId,'1');assert.equal(taskCalls.at(-1).deptId,'1')
+user.activeDeptId=2;user.organizationId='natural-resources';await flush();assert.equal(vm.currentDeptName,'自然资源和规划局');assert.equal(vm.appliedFilters.deptId,'2');assert.equal(statCalls.at(-1).deptId,'2');assert.equal(taskCalls.at(-1).deptId,'2','切换登录部门后统计及明细同步刷新')
+assert(source.includes('class="overview-department"'));assert(!source.includes('v-model="filters.deptId"'),'统计部门不显示可选下拉')
 app.unmount()
 console.log('PASS: consistent API filters, historical plan-date trend, long periods, local department selection, reset and stale response isolation')

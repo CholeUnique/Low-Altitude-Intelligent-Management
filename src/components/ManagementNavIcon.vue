@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ name: 'profile' | 'users' | 'departments' | 'scenes' | 'permissions' | 'metadata' | 'map-services' | 'logs' }>()
+defineProps<{ name: 'profile' | 'users' | 'departments' | 'scenes' | 'permissions' | 'tasks' | 'spots' | 'metadata' | 'map-services' | 'logs' }>()
 </script>
 
 <template>
@@ -20,6 +20,8 @@ defineProps<{ name: 'profile' | 'users' | 'departments' | 'scenes' | 'permission
     <template v-else-if="name === 'permissions'">
       <path d="M12 3.2 19 6v5.2c0 4.4-2.6 7.5-7 9.6-4.4-2.1-7-5.2-7-9.6V6z" /><path d="m9 11.8 2 2 4-4" />
     </template>
+    <template v-else-if="name === 'tasks'"><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V2.8h6V4M8 9h8M8 13h8M8 17h5" /></template>
+    <template v-else-if="name === 'spots'"><path d="m4 6 6-2 4 3 6-1 1 11-6 3-5-2-6 1z" /><circle cx="12" cy="12" r="2.2" /></template>
     <template v-else-if="name === 'metadata'">
       <ellipse cx="12" cy="6" rx="7.5" ry="2.7" /><path d="M4.5 6v6c0 1.5 3.4 2.7 7.5 2.7s7.5-1.2 7.5-2.7V6M4.5 12v6c0 1.5 3.4 2.7 7.5 2.7s7.5-1.2 7.5-2.7v-6" />
     </template>

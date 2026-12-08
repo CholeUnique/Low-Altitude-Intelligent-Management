@@ -23,6 +23,7 @@ import SupplyPerformance from '@/workspace-components/land-supply/SupplyPerforma
 import SupplyMonitoringWorkspace from '@/workspace-components/land-supply/SupplyMonitoringWorkspace.vue'
 import { getScene } from '@/mocks/portal'
 import { useUserStore } from '@/stores/user'
+import { useTaskWorkbenchAccess } from '@/composables/useTaskWorkbenchAccess'
 import { getGovernanceTaskDetail, toPatrolTask } from '@/api/governance-task'
 import type { PortalTask } from '@/types'
 import SpotIdentificationPanel from '@/workspace-components/spot-identification/SpotIdentificationPanel.vue'
@@ -107,6 +108,7 @@ const contextFlow = ref<TaskWorkflow>()
 const headerTodos=ref<MyWorkflowTask[]>([]),headerNoticeError=ref('')
 const useDefaultTemplate = computed(() => !isLandWorkspace.value && !isNonGrainWorkspace.value && isDefaultWorkflow(contextFlow.value))
 const backendTask = ref<import('@/api/governance-task').GovernanceTask>()
+const reclamationWorkbenchAccess = useTaskWorkbenchAccess(computed(() => backendTask.value?.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? backendTask.value.id : undefined), computed(() => backendTask.value?.sceneCode))
 const currentScene = computed(() => getScene(user.organization, workspaceSceneId.value))
 let taskRequestVersion = 0
 
@@ -312,6 +314,8 @@ onMounted(() => void loadTaskContext())
     <WorkbenchHeader :title="taskLoading?'场景作业工作台':(currentScene?.shortName||currentScene?.name||'场景作业')+'工作台'" :task-name="taskLoading?'正在加载真实任务':task?.name||String(route.params.taskId||'')" :steps="taskLoading?[]:workspaceHeaderSteps" :selected-key="activeKey" :user-id="String(user.currentUser?.id||'')" back-label="返回" :show-notice="user.hasPermission('task-todo')" :tasks="headerTodos" :notice-error="headerNoticeError" @back="returnToPrevious" @select="key=>{const node=workspaceConfig.nodes.find(item=>item.key===key);if(node)selectNode(node)}" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})" />
     <main class="empty-body"><div class="empty-card"><h2>正在加载任务工作台…</h2></div></main>
   </div>
+
+  <div v-else-if="!taskError && task && backendTask?.sceneCode === 'LAND_RECLAMATION_SUPERVISE' && !reclamationWorkbenchAccess" class="workspace workspace-empty"><main class="empty-body"><div class="empty-card"><h2>正在核实监测权限或无权进入</h2><p>复垦监测工作台仅对当前部门已配置的复垦场景负责人开放。</p><button @click="returnToPrevious">返回</button></div></main></div>
 
   <SupplyMonitoringWorkspace
     v-else-if="!taskError && task && isSupplyWorkspace"

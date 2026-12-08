@@ -7,8 +7,12 @@ const user = Vue.reactive({ currentUser: { id: 'u1', role: 'USER' }, activeDeptI
 const task = Vue.ref('pending')
 let resolveSlow
 const requests = []
+let owner='u1', taskDept='2', taskScene='LAND_RECLAMATION_SUPERVISE', failAssignees=false
+const scene=Vue.ref(undefined)
 const deps = {
   vue: Vue,
+  '@/api/governance-task': { getGovernanceTaskDetail: async id => ({task:{id,deptId:taskDept,sceneCode:taskScene}}) },
+  '@/api/scene': { getBizSceneAssignees: async deptId => { if(failAssignees) throw new Error('denied'); return [{sceneCode:'LAND_RECLAMATION_SUPERVISE',deptId,assigneeId:owner}] } },
   '@/stores/user': { useUserStore: () => user },
   '@/api/task-workflow': { getTaskWorkflow: id => {
     requests.push(id)
@@ -22,7 +26,7 @@ const module = { exports: {} }
 const code = ts.transpileModule(readFileSync('src/composables/useTaskWorkbenchAccess.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 new Function('require', 'module', 'exports', code)(id => deps[id], module, module.exports)
 const scope = Vue.effectScope()
-const allowed = scope.run(() => module.exports.useTaskWorkbenchAccess(Vue.computed(() => task.value)))
+const allowed = scope.run(() => module.exports.useTaskWorkbenchAccess(Vue.computed(() => task.value), Vue.computed(() => scene.value)))
 const flush = async () => { for (let i = 0; i < 4; i++) { await Vue.nextTick(); await Promise.resolve() } }
 await flush(); assert.equal(allowed.value, true, 'assigned user can open')
 task.value = 'other'; await flush(); assert.equal(allowed.value, false, 'other user cannot open')
@@ -31,5 +35,10 @@ task.value = 'error'; await flush(); assert.equal(allowed.value, false, 'failed 
 task.value = 'slow'; await flush(); task.value = 'other'; await flush(); resolveSlow({ owner: 'u1' }); await flush(); assert.equal(allowed.value, false, 'stale task response cannot grant access')
 user.currentUser.role = 'ADMIN'; task.value = 'pending'; await flush(); assert.equal(allowed.value, false, 'system administrator cannot open')
 assert.equal(requests.at(-1), 'other', 'administrator does not request workflow access')
+user.currentUser.role='USER';scene.value='LAND_RECLAMATION_SUPERVISE';task.value='monitor';await flush();assert.equal(allowed.value,true,'当前部门复垦负责人允许进入无工作流任务')
+owner='u2';task.value='monitor-other';await flush();assert.equal(allowed.value,false,'非负责人不能进入')
+owner='u1';taskDept='3';task.value='monitor-cross-dept';await flush();assert.equal(allowed.value,false,'其他部门的任务不能进入')
+taskDept='2';taskScene='FOREST_LAW_ENFORCE';task.value='monitor-wrong-scene';await flush();assert.equal(allowed.value,false,'场景不匹配时不能进入')
+taskScene='LAND_RECLAMATION_SUPERVISE';failAssignees=true;task.value='monitor-error';await flush();assert.equal(allowed.value,false,'负责人核验失败不得放行')
 scope.stop()
 console.log('PASS: workbench access requires matching workflow participant and excludes system administrators')

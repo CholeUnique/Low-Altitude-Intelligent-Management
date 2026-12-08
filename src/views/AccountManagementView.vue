@@ -31,11 +31,12 @@ import SceneManagementPanel from '@/components/SceneManagementPanel.vue'
 import ManagementNavIcon from '@/components/ManagementNavIcon.vue'
 import OperationLogPanel from '@/components/OperationLogPanel.vue'
 import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
+import AdminResourceManagementPanel from '@/components/AdminResourceManagementPanel.vue'
 import type { CurrentUser } from '@/types'
 import { formatBeijingDateTime } from '@/utils/date-time'
 import { canDepartmentAdminManageUser, departmentAdminFlag, hasDepartmentAdminRole, isDepartmentAdmin as isDepartmentAdminInDept, mergeUserDepartmentIdentity, needsDepartmentRoleLookup, userRoleLabel } from '@/utils/user-role'
 
-type Section = 'profile' | 'users' | 'departments' | 'scenes' | 'permissions' | 'metadata' | 'map-services' | 'logs'
+type Section = 'profile' | 'users' | 'departments' | 'scenes' | 'permissions' | 'tasks' | 'spots' | 'metadata' | 'map-services' | 'logs'
 type EditorMode = 'add' | 'edit' | 'view'
 
 const router = useRouter()
@@ -47,8 +48,8 @@ const isDepartmentAdmin = computed(() => isDepartmentAdminInDept(userStore.curre
 const canManageDepartment = computed(() => isAdmin.value || isDepartmentAdmin.value)
 const roleName = computed(() => userRoleLabel(userStore.currentUser))
 const allowedSections = computed<Section[]>(() => isAdmin.value
-  ? ['profile', 'users', 'departments', 'scenes', 'permissions', 'metadata', 'map-services', 'logs']
-  : isDepartmentAdmin.value ? ['profile', 'users', 'departments', 'scenes', 'permissions'] : ['profile'])
+  ? ['profile', 'users', 'departments', 'scenes', 'permissions', 'tasks', 'spots', 'metadata', 'map-services', 'logs']
+  : isDepartmentAdmin.value ? ['profile', 'users', 'departments', 'scenes', 'permissions', 'tasks', 'spots'] : ['profile'])
 const busy = ref(false)
 const notice = ref('')
 const errorMessage = ref('')
@@ -750,7 +751,7 @@ async function closeSceneAbnormalTypes() {
   })
 }
 
-const validSections = new Set<Section>(['profile', 'users', 'departments', 'scenes', 'permissions', 'metadata', 'map-services', 'logs'])
+const validSections = new Set<Section>(['profile', 'users', 'departments', 'scenes', 'permissions', 'tasks', 'spots', 'metadata', 'map-services', 'logs'])
 
 async function syncSectionFromRoute() {
   const routeSection = (route.name === 'account-scene-abnormal-types' ? 'scenes' : String(route.params.section || 'profile')) as Section
@@ -814,7 +815,9 @@ onMounted(loadProfile)
         <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'permissions' }" @click="selectSection('permissions')">
           <ManagementNavIcon name="permissions" /><i>权限管理</i>
         </button>
-        <p v-if="isAdmin" class="sidebar-caption sidebar-caption--resource">资源管理</p>
+        <p v-if="canManageDepartment" class="sidebar-caption sidebar-caption--resource">资源管理</p>
+        <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'tasks' }" @click="selectSection('tasks')"><ManagementNavIcon name="tasks" /><i>任务管理</i></button>
+        <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'spots' }" @click="selectSection('spots')"><ManagementNavIcon name="spots" /><i>图斑管理</i></button>
         <button v-if="isAdmin" type="button" :class="{ active: activeSection === 'metadata' }" @click="selectSection('metadata')">
           <ManagementNavIcon name="metadata" /><i>元数据管理</i>
         </button>
@@ -826,7 +829,7 @@ onMounted(loadProfile)
         </button>
       </aside>
 
-      <section class="management-content">
+      <section class="management-content" :class="{ 'management-content--resource': activeSection === 'tasks' || activeSection === 'spots' }">
         <div v-if="notice" class="message message--success">{{ notice }}</div>
         <div v-if="errorMessage" class="message message--error">{{ errorMessage }}<button type="button" @click="errorMessage = ''">×</button></div>
 
@@ -941,6 +944,8 @@ onMounted(loadProfile)
           @close-abnormal-types="closeSceneAbnormalTypes"
         />
         <PermissionManagementPanel v-else-if="activeSection === 'permissions' && canManageDepartment" />
+        <AdminResourceManagementPanel v-else-if="activeSection === 'tasks' && canManageDepartment" kind="task" />
+        <AdminResourceManagementPanel v-else-if="activeSection === 'spots' && canManageDepartment" kind="abnormal" />
         <MetadataManagementPanel v-else-if="activeSection === 'metadata' && isAdmin" />
         <MapServiceManagementPanel v-else-if="activeSection === 'map-services' && isAdmin" />
         <OperationLogPanel v-else-if="activeSection === 'logs' && isAdmin" />
@@ -1049,6 +1054,9 @@ onMounted(loadProfile)
 </template>
 
 <style scoped>
+.management-content.management-content--resource { display:flex; flex-direction:column; overflow:hidden; }
+.management-content--resource :deep(.admin-resources) { flex:1; min-height:0; }
+@media (max-width:720px) { .management-body:has(.management-content--resource) { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); } }
 .management-shell { height:100%;min-height:0;overflow:auto;color: #dceef5; background: radial-gradient(circle at 18% 0, #12394d 0, transparent 32%), #071a28; font-family: var(--ui-font); }
 .management-context { position: relative; height: 56px; padding: 0 24px; display: grid; grid-template-columns: 220px 1fr auto; align-items: center; border-bottom: 1px solid #1d6886; background: #08263aee; box-shadow: 0 3px 18px #00131e88; }
 .management-context h1,.management-context p,.page-heading h2,.page-heading p,.panel h3,.modal-card h2,.modal-card p { margin: 0; }.management-context h1 { color: #f4fbff; font-size: 23px; letter-spacing: 2px; }.management-context p { margin-top: 3px; color: #6fa7bb; font-size: 12px; }

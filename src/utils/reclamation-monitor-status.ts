@@ -3,7 +3,7 @@ import type { MonitorNode } from '@/api/monitor'
 
 export type ReclamationMonitorState = 'pending' | 'monitoring' | 'paused' | 'completed' | 'unavailable'
 
-export function reclamationMonitorState(task: GovernanceTask, nodes: MonitorNode[]): ReclamationMonitorState {
+export function reclamationMonitorState(task: Pick<GovernanceTask, 'taskStatus'>, nodes: MonitorNode[]): ReclamationMonitorState {
   if (!nodes.length) return 'unavailable'
   if (nodes.length && nodes.every(node => node.fetchStatus === 'PAUSED')) return 'paused'
   if (task.taskStatus === 0 && nodes.every(node => node.fetchStatus === 'PENDING')) return 'pending'
