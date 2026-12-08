@@ -1,8 +1,40 @@
 {
   "title": "TzScene 用户认证与管理 API",
   "version": "v1.0.0",
-  "count": 234,
+  "count": 250,
   "rows": [
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/abnormal/admin/delete",
+      "tags": "图斑资源-管理后台",
+      "summary": "删除图斑（管理后台）",
+      "req": "BizAbnormalIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/abnormal/admin/detail",
+      "tags": "图斑资源-管理后台",
+      "summary": "图斑管理详情（含已删图斑）",
+      "req": "BizAbnormalIdReq",
+      "res": "BaseRspBizAbnormalVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/abnormal/admin/page",
+      "tags": "图斑资源-管理后台",
+      "summary": "图斑管理分页（含回收站）",
+      "req": "BizAbnormalAdminPageReq",
+      "res": "BaseRspPageVOBizAbnormalVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/abnormal/admin/restore",
+      "tags": "图斑资源-管理后台",
+      "summary": "恢复图斑（回收站）",
+      "req": "BizAbnormalIdReq",
+      "res": "BaseRspVoid"
+    },
     {
       "method": "POST",
       "path": "/api/v1/biz/facility/add",
@@ -226,6 +258,14 @@
       "summary": "识别图斑分页",
       "req": "BizSpotPageReq",
       "res": "BaseRspPageVOBizSpotVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/reclamation/create",
+      "tags": "智能识别-异常图斑",
+      "summary": "复垦图斑新增并创建监测任务（一步式）",
+      "req": "BizSpotReclamationCreateReq",
+      "res": "BaseRspBizSpotReclamationCreateVO"
     },
     {
       "method": "POST",
@@ -469,6 +509,46 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/biz/task/admin/delete",
+      "tags": "业务任务-管理后台",
+      "summary": "删除任务（管理后台）",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/admin/detail",
+      "tags": "业务任务-管理后台",
+      "summary": "任务管理详情（含已删任务）",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspBizTaskDetailVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/admin/force-status",
+      "tags": "业务任务-管理后台",
+      "summary": "强制变更任务状态",
+      "req": "BizTaskForceStatusReq",
+      "res": "BaseRspBizTaskForceStatusVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/admin/page",
+      "tags": "业务任务-管理后台",
+      "summary": "任务管理分页（含回收站）",
+      "req": "BizTaskAdminPageReq",
+      "res": "BaseRspPageVOBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/admin/restore",
+      "tags": "业务任务-管理后台",
+      "summary": "恢复任务（回收站）",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/biz/task/cancel",
       "tags": "业务任务",
       "summary": "取消任务",
@@ -653,6 +733,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/biz/topic/object/restore",
+      "tags": "专题分析-自规局专题对象",
+      "summary": "专题对象恢复（回收站）",
+      "req": "TopicObjectIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/biz/topic/object/stats",
       "tags": "专题分析-专题统计",
       "summary": "专题对象计数（看板）",
@@ -706,6 +794,22 @@
       "summary": "数据集分页查询（六级共享）",
       "req": "BizUploadPageReq",
       "res": "BaseRspPageVOBizUploadDatasetVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/upload/recycle/page",
+      "tags": "业务-通用上传",
+      "summary": "上传图斑回收站分页（仅已删数据集）",
+      "req": "BizUploadRecyclePageReq",
+      "res": "BaseRspPageVOBizUploadDatasetVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/upload/restore",
+      "tags": "业务-通用上传",
+      "summary": "恢复已删除数据集（回收站）",
+      "req": "BizUploadRestoreReq",
+      "res": "BaseRspVoid"
     },
     {
       "method": "POST",
@@ -1412,6 +1516,14 @@
       "res": "BaseRspUavMediaRecoverVO"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/uav/media/region/backfill",
+      "tags": "无人机-媒体素材",
+      "summary": "存量素材行政区划归属批量回填（管理员）",
+      "req": "RegionBackfillReq",
+      "res": "BaseRspBackfillResult"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/uav/media/srt/{mediaId}",
       "tags": "无人机-媒体素材",
@@ -1506,6 +1618,14 @@
       "summary": "边界就绪状态（管理员）",
       "req": "",
       "res": "BaseRspMapStringObject"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/region-boundary/tree",
+      "tags": "无人机-行政区划边界",
+      "summary": "行政区划树",
+      "req": "",
+      "res": "BaseRspListUavRegionTreeNodeVO"
     },
     {
       "method": "POST",
@@ -1778,6 +1898,14 @@
       "summary": "重置用户密码（管理员）",
       "req": "ResetPasswordReq",
       "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/user/register",
+      "tags": "用户认证与用户管理",
+      "summary": "用户注册（公开）",
+      "req": "UserRegisterReq",
+      "res": "BaseRspUserInfoVO"
     },
     {
       "method": "POST",

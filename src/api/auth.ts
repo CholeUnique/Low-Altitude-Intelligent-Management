@@ -16,6 +16,10 @@ export interface LoginResult {
   userInfo: CurrentUser
 }
 
+export function registerUser(input: { username: string; password: string; confirmPassword: string; realName?: string; phone?: string }) {
+  return apiClient.post<never, CurrentUser>('/v1/user/register', input)
+}
+
 /** 后端部门下拉接口的最小返回模型。 */
 export interface DepartmentOption {
   deptId: string

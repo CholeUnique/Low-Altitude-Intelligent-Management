@@ -97,7 +97,8 @@ const spotActionCopy: Record<SpotAction, { title: string; description: string; c
 }
 const pendingSpotActionCopy = computed(() => pendingSpotAction.value ? spotActionCopy[pendingSpotAction.value.kind] : undefined)
 
-const visibleRecords = computed(() => records.value.filter((item) => item.handleStatus !== -1))
+// 复垦图斑属于持续监测任务，不进入核查派单列表。
+const visibleRecords = computed(() => records.value.filter((item) => item.handleStatus !== -1 && item.sceneCode !== 'LAND_RECLAMATION_SUPERVISE'))
 const sceneOptions = computed(() => [...new Map(visibleRecords.value.filter(item => item.sceneCode).map(item => [
   item.sceneCode, { value: item.sceneCode, label: scenes.value.find(scene => scene.code === item.sceneCode)?.name || item.sourceSceneName || item.sceneCode },
 ])).values()].sort((a, b) => a.label.localeCompare(b.label, 'zh-CN')))
@@ -199,7 +200,7 @@ function imageryThumbnailPeriod(service: MapServiceItem, index: number): Compari
   return { number: index + 1, label: service.name, kind: 'map-service', mapService: service }
 }
 function canSelect(item: ReviewSpot) {
-  if (item.derivedTaskId || item.handleStatus !== 0) return false
+  if (item.sceneCode === 'LAND_RECLAMATION_SUPERVISE' || item.derivedTaskId || item.handleStatus !== 0) return false
   const first = selected.value[0]
   return !first || selectedIds.value.includes(item.id)
     || (first.sceneCode === item.sceneCode && first.deptId === item.deptId)

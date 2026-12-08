@@ -21,6 +21,7 @@ interface TopicObject {
 }
 const prefix='/v1/biz/topic/object'
 const links=new Map<string,string>()
+export class LandSpotAlreadyLinkedError extends Error {}
 const key=(deptId:string,scene:string,id:string)=>`${deptId}:${scene}:${id}`
 function normalize(raw:TopicObject,deptId:string):LandRecognitionItem {
   let metadata:Record<string,unknown>={}
@@ -72,6 +73,7 @@ export async function updateLandRecognition(input:RecognitionSpotAddInput & {id:
   if(input.sceneCode!=='ILLEGAL_LAND_EARLY_WARN')throw new Error('当前仅支持编辑预警图斑。')
   if(!Number.isInteger(input.version)||input.version<0)throw new Error('缺少图斑版本，请重新读取后再编辑。')
   if(!landPolygons(input.geometryGeojson))throw new Error('图斑边界必须是有效的经纬度面。')
+  if(await findTask(input.deptId||'',input.sceneCode,{id:input.id,spotNo:input.id}))throw new LandSpotAlreadyLinkedError('图斑已关联任务，不能修改边界。')
   let remark:Record<string,unknown>={}
   try{const parsed=JSON.parse(input.rawRemark||'{}');if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))remark=parsed}catch{if(input.rawRemark)remark.originalRemark=input.rawRemark}
   const old=remark.landRecognition
@@ -99,7 +101,7 @@ async function listTaskLinks(deptId:string,scene:LandSceneCode):Promise<TaskLink
     if(records.length>=Number(page.total))return records
   }
 }
-async function findTask(deptId:string,scene:LandSceneCode,spot:LandRecognitionItem,knownTasks?:TaskLink[]):Promise<TaskLink|undefined>{
+async function findTask(deptId:string,scene:LandSceneCode,spot:Pick<LandRecognitionItem,'id'|'spotNo'>,knownTasks?:TaskLink[]):Promise<TaskLink|undefined>{
   const matches=(knownTasks||await listTaskLinks(deptId,scene)).filter(item=>item.sceneCode===scene&&(item.sourceTopicObjectId!=null||item.topicObjectId!=null?String(item.sourceTopicObjectId??item.topicObjectId)===spot.id:item.description?.includes(`[专题对象:${spot.id}]`)))
   if(matches.length>1)throw new Error(`专题对象 ${spot.spotNo} 已关联多条任务，请由后台核对，停止再次创建。`)
   return matches[0]

@@ -10,18 +10,24 @@ import { getGovernanceTaskPage, type GovernanceTask } from '@/api/governance-tas
 import { collectPages } from '@/api/pagination'
 import { useUserStore } from '@/stores/user'
 import { isTaskVisibleForOrganization } from '@/utils/scene-visibility'
-import { getDepartmentOptions, type DepartmentOption } from '@/api/auth'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
 import { overviewStatisticsQuery, overviewTrend, type TaskOverviewFilters } from '@/utils/task-overview-filters'
 
 use([LineChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
 const user = useUserStore()
-const isSuperAdmin=computed(()=>user.currentUser?.role==='ADMIN')
 const filters=reactive<TaskOverviewFilters>({deptId:String(user.activeDeptId||''),sceneCode:'',range:[]})
 const appliedFilters=ref<TaskOverviewFilters>({...filters,range:[]})
-const departments=ref<DepartmentOption[]>([]),scenes=ref<SceneDictionaryItem[]>([]),sceneLoading=ref(false),filterError=ref('')
-let sceneRequest=0,departmentRequest=0
+const scenes=ref<SceneDictionaryItem[]>([]),sceneLoading=ref(false),filterError=ref('')
+const currentDeptName=computed(()=>{
+  const id=String(user.activeDeptId||'')
+  if(!id)return '未选择部门'
+  return user.currentUser?.deptList?.find(item=>String(item.deptId)===id)?.deptName
+    || (String(user.currentUser?.deptId||'')===id ? user.currentUser?.deptName : undefined)
+    || user.availableOrganizations.find(item=>item.id===user.organizationId)?.name
+    || `部门 ${id}`
+})
+let sceneRequest=0
 const trendCaption=computed(()=>appliedFilters.value.range.length?`${appliedFilters.value.range.join(' 至 ')} · 按计划开始时间${trendItems.value[0]?.date.length===7?'（按月汇总）':''}`:'近 7 日任务与异常变化')
 const statistics = ref<Partial<BusinessDashboardStatistics>>()
 const tasks = ref<GovernanceTask[]>([])
@@ -195,8 +201,7 @@ async function loadData() {
   let query:ReturnType<typeof overviewStatisticsQuery>
   try{query=overviewStatisticsQuery(appliedFilters.value)}catch(error){statisticsError.value=error instanceof Error?error.message:'筛选条件无效';statisticsLoading.value=false;tasksLoading.value=false;return}
   const {deptId,sceneCode,startTime,endTime}=query
-  const department=departments.value.find(item=>item.deptId===deptId)
-  const organization=user.availableOrganizations.find(item=>department?.deptName.includes(item.shortName)||department?.deptName.includes(item.name))
+  const organization=user.availableOrganizations.find(item=>currentDeptName.value.includes(item.shortName)||currentDeptName.value.includes(item.name))
   const [statisticsResult, tasksResult] = await Promise.allSettled([
     getBusinessDashboardStatisticsResults(query),
     collectPages((pageNum, pageSize) => getGovernanceTaskPage({ pageNum, pageSize, deptId,sceneCode,startTime,endTime })),
@@ -240,22 +245,9 @@ async function loadScenes(){
   catch(error){if(request===sceneRequest)filterError.value=error instanceof Error?error.message:'场景列表读取失败'}
   finally{if(request===sceneRequest)sceneLoading.value=false}
 }
-async function loadDepartments(){
-  const request=++departmentRequest
-  try{
-    const result=isSuperAdmin.value?await getDepartmentOptions():user.currentUser?.deptList||[]
-    if(request===departmentRequest){
-      departments.value=result.map(item=>({...item,deptId:String(item.deptId)})).filter(item=>isSuperAdmin.value
-        ?['DEPT_NYNCJ','DEPT_ZRZY'].includes(item.deptCode||'')||['农业农村局','自然资源和规划局'].includes(item.deptName)
-        :item.deptId===String(user.activeDeptId||''))
-      if(!isSuperAdmin.value&&!departments.value.length&&user.activeDeptId)departments.value=[{deptId:String(user.activeDeptId),deptName:user.currentUser?.deptName||user.organization.name}]
-    }
-  }catch(error){if(request===departmentRequest)filterError.value=error instanceof Error?error.message:'部门列表读取失败'}
-}
 function applyFilters(){
   filterError.value=''
-  if(!isSuperAdmin.value)filters.deptId=String(user.activeDeptId||'')
-  else if(!departments.value.some(item=>item.deptId===filters.deptId)){filterError.value='请选择有权限查看的统计部门。';return}
+  filters.deptId=String(user.activeDeptId||'')
   try{overviewStatisticsQuery(filters)}catch(error){filterError.value=error instanceof Error?error.message:'筛选条件无效';return}
   appliedFilters.value={...filters,range:[...(filters.range||[])]};void loadData()
 }
@@ -273,20 +265,19 @@ function initializeCharts() {
 }
 
 watch(()=>filters.deptId,()=>{filters.sceneCode='';filterError.value='';void loadScenes()})
-watch([() => user.organizationId, () => user.activeDeptId,()=>user.currentUser?.id,()=>user.currentUser?.role], () => {requestVersion++;resetFilters();void loadDepartments();void loadScenes()})
+watch([() => user.organizationId, () => user.activeDeptId,()=>user.currentUser?.id,()=>user.currentUser?.role], () => {requestVersion++;resetFilters();void loadScenes()})
 watch([trendItems, statusItems], () => {
   renderTrendChart()
   renderStatusChart()
 }, { deep: true })
 onMounted(() => {
   initializeCharts()
-  void loadDepartments()
   void loadScenes()
   void loadData()
 })
 onBeforeUnmount(() => {
   requestVersion++
-  sceneRequest++;departmentRequest++
+  sceneRequest++
   resizeObserver?.disconnect()
   trendChart?.dispose()
   statusChart?.dispose()
@@ -296,7 +287,7 @@ onBeforeUnmount(() => {
 <template>
   <TaskCenterLayout class="task-overview-page" title="任务总览" hide-heading>
     <form class="overview-filters" aria-label="任务总览筛选" @submit.prevent="applyFilters">
-      <label>统计部门<ElSelect v-model="filters.deptId" :disabled="!isSuperAdmin" class="system-select" popper-class="system-select-options" aria-label="统计部门"><ElOption v-for="item in departments" :key="item.deptId" :value="item.deptId" :label="item.deptName" /></ElSelect></label>
+      <label>统计部门<span class="overview-department" :title="currentDeptName">{{ currentDeptName }}</span></label>
       <label>业务场景<ElSelect v-model="filters.sceneCode" filterable :empty-values="[null,undefined]" class="system-select" popper-class="system-select-options" aria-label="业务场景" :loading="sceneLoading"><ElOption value="" label="全部场景"/><ElOption v-for="item in scenes" :key="item.code" :value="item.code" :label="item.name"/></ElSelect></label>
       <label class="overview-period">计划开始时间<ElDatePicker :model-value="filters.range" @update:model-value="filters.range=$event||[]" type="daterange" value-format="YYYY-MM-DD" format="YYYY/MM/DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" unlink-panels popper-class="overview-date-popper" aria-label="计划开始时间范围" /></label>
       <div class="overview-filter-actions"><button class="filter-query" type="submit">查询</button><button class="filter-reset" type="button" @click="resetFilters">重置</button></div>
@@ -373,6 +364,7 @@ onBeforeUnmount(() => {
 <style scoped lang="scss">
 .overview-filters{flex:none;display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:10px 12px;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-panel-background)}
 .overview-filters>label{display:flex;flex-direction:column;gap:6px;width:160px;min-width:140px;color:var(--ui-text);font-size:12px}.overview-filters>label:nth-child(2){flex:1;min-width:180px}.overview-filters .overview-period{width:280px}.overview-period :deep(.el-date-editor){width:100%;box-sizing:border-box;background:var(--ui-input);box-shadow:0 0 0 1px var(--ui-border) inset}.overview-period :deep(input){color:var(--ui-text)}.overview-period :deep(.el-range-separator){color:var(--ui-muted)}.overview-filter-actions{display:flex;gap:8px;flex:none}
+.overview-department{height:36px;box-sizing:border-box;display:flex;align-items:center;overflow:hidden;padding:0 10px;color:var(--ui-body);background:var(--ui-input);border:1px solid var(--ui-border);border-radius:var(--ui-control-radius);white-space:nowrap;text-overflow:ellipsis}
 .overview-filters button{height:34px;padding:0 18px;border:1px solid var(--ui-border);border-radius:5px;cursor:pointer}.filter-query{background:#138bad;color:#fff}.filter-reset{background:var(--ui-input);color:var(--ui-text)}.overview-filter-error{color:#ffb39e;font-size:12px;margin:0 0 12px}.overview-filters :deep(.el-select__wrapper.is-disabled){background:var(--ui-hover);opacity:.55;cursor:not-allowed}.overview-filters :deep(.is-disabled .el-select__selected-item){color:var(--ui-muted)}
 :global(.overview-date-popper){--el-bg-color-overlay:var(--ui-modal-background);--el-text-color-regular:var(--ui-text);--el-text-color-primary:var(--ui-text);--el-border-color-lighter:var(--ui-border);--el-fill-color-blank:var(--ui-modal-background);--el-datepicker-inrange-bg-color:#1a607480;background:var(--ui-modal-background)!important;color:var(--ui-text)}
 .overview-actions { display: flex; align-items: center; gap: 14px; }

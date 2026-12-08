@@ -6,6 +6,7 @@ import TaskRangeMap from '@/components/TaskRangeMap.vue'
 import { monitorPage, monitorCreate, monitorRanges, saveMonitorRange, type MonitorTask, type MonitorSceneCode } from '@/api/monitor'
 import { getTaskWorkflow } from '@/api/task-workflow'
 import { myTaskWorkState } from '@/utils/task-workflow-state'
+import { canManageReclamationTask } from '@/composables/useTaskWorkbenchAccess'
 import { defaultMonitorNodes } from '@/utils/monitor-node-defaults'
 import { monitorErrorMessage, monitorNodeTime } from '@/utils/monitor-time'
 import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
@@ -30,7 +31,7 @@ async function load() {
     const userId = String(user.currentUser?.id || '')
     if (userId && user.currentUser?.role !== 'ADMIN') {
       const checks = await Promise.all(tasks.value.map(async task => {
-        try { return myTaskWorkState(await getTaskWorkflow(String(task.id)), userId) ? String(task.id) : undefined }
+        try { return (props.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? await canManageReclamationTask(String(task.id), userId, user.currentUser?.role, user.activeDeptId) : myTaskWorkState(await getTaskWorkflow(String(task.id)), userId)) ? String(task.id) : undefined }
         catch { return undefined }
       }))
       if (request === accessVersion && userId === String(user.currentUser?.id || '')) accessibleTasks.value = new Set(checks.filter((id): id is string => Boolean(id)))

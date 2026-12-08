@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
 import { computed, ref, watch } from 'vue'
-import { addRecognitionSpot, getRecognitionSpotTypes, recognitionSpotServiceError } from '@/api/recognition-spot'
-import type { RecognitionAbnormalType, RecognitionSpotCreateResult, RecognitionSpotAddInput } from '@/api/recognition-spot'
+import { addRecognitionSpot, createReclamationSpot, getRecognitionSpotTypes, recognitionSpotServiceError } from '@/api/recognition-spot'
+import { ApiBusinessError } from '@/api/client'
+import { defaultMonitorNodes } from '@/utils/monitor-node-defaults'
+import { monitorNodeTime } from '@/utils/monitor-time'
+import type { RecognitionAbnormalType, RecognitionSpotCreateResult, RecognitionSpotAddInput, ReclamationSpotCreateInput } from '@/api/recognition-spot'
 import type { MapServiceItem } from '@/api/map-service'
 import type { SceneDictionaryItem } from '@/api/scene'
 import SpotDateTimePicker from './SpotDateTimePicker.vue'
@@ -23,6 +26,7 @@ const props = withDefaults(defineProps<{
   submitHandler?: (input: RecognitionSpotAddInput) => Promise<RecognitionSpotCreateResult>
   minMapServices?: number
   singleMapService?: boolean
+  reclamationMonitor?: boolean
   disabled?: boolean
 }>(), {
   minMapServices: 1, sceneCode: '', scenes: () => [], deptId: '', mapServices: () => [], initialMapServiceIds: () => [], drawingAvailable: false, drawing: false, coordinates: () => [],
@@ -35,6 +39,7 @@ const emit = defineEmits<{
   'undo-point': []
   'clear-drawing': []
   'map-service-selection-change': [ids: Array<string | number>]
+  'submission-lock-change': [locked: boolean]
   created: [result: RecognitionSpotCreateResult]
 }>()
 
@@ -51,10 +56,22 @@ const selectedMapServiceIds = ref<Array<string | number>>([])
 const submitting = ref(false)
 const submitError = ref('')
 const submitSuccess = ref('')
+const monitorNodes = ref(defaultMonitorNodes('LAND_RECLAMATION_SUPERVISE'))
+const pendingReclamation = ref<ReclamationSpotCreateInput>()
+watch([submitting, pendingReclamation], ([busy, pending]) => emit('submission-lock-change', busy || !!pending), { flush: 'sync' })
+const invalidMonitorIntervals = computed(() => monitorNodes.value.map((node, index) => {
+  if (!index) return false
+  const current = monitorNodeTime(node.time), previous = monitorNodeTime(monitorNodes.value[index - 1]!.time)
+  return Boolean(current && previous && new Date(current).getTime() - new Date(previous).getTime() <= 7 * 86400000)
+}))
+const monitorTimesValid = computed(() => {
+  const times = monitorNodes.value.map(node => monitorNodeTime(node.time))
+  return times.every(Boolean) && !invalidMonitorIntervals.value.some(Boolean)
+})
 const boundaryReady = computed(() => props.coordinates.length >= 3)
 const draftLocation = computed(() => boundaryReady.value ? { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, geometry: { type: 'Polygon', coordinates: [props.coordinates.concat([props.coordinates[0]!])] }, properties: {} }] } : undefined)
 const canSubmit = computed(() => Boolean(selectedSceneCode.value && abnormalType.value && title.value.trim() && boundaryReady.value
-  && (!props.topicMode || description.value.trim()) && selectedMapServiceIds.value.length >= props.minMapServices && !props.drawing && !submitting.value && !props.disabled))
+  && (!props.topicMode || description.value.trim()) && (!props.reclamationMonitor || monitorTimesValid.value) && selectedMapServiceIds.value.length >= props.minMapServices && !props.drawing && !submitting.value && !props.disabled))
 const drawStatus = computed(() => {
   if (!props.drawing && boundaryReady.value) return `已绘制 ${props.coordinates.length} 个边界点`
   if (!props.drawing) return '尚未绘制图斑边界'
@@ -98,18 +115,19 @@ function validate() {
   if (props.topicMode && !description.value.trim()) return '请填写疑似问题描述。'
   if (selectedMapServiceIds.value.length < props.minMapServices) return `请至少选择 ${props.minMapServices} 个参考影像地图服务。`
   if (props.singleMapService && selectedMapServiceIds.value.length !== 1) return '请选择一期参考影像。'
+  if (props.reclamationMonitor && !monitorTimesValid.value) return '请填写四个有效监测时间，并确保按顺序排列且相邻时间间隔超过 7 天。'
   if (!boundaryReady.value) return '请先点击“绘制”，并在影像窗口中点选至少 3 个边界点。'
   return ''
 }
 
 async function submitSpot() {
   if(submitting.value||props.disabled)return
-  submitError.value = validate()
+  submitError.value = pendingReclamation.value ? '' : validate()
   submitSuccess.value = ''
   if (submitError.value) return
   submitting.value = true
   try {
-    const result = await (props.submitHandler || addRecognitionSpot)({
+    const input: RecognitionSpotAddInput = {
       deptId: props.deptId || undefined,
       mapServiceIds: [...new Set(selectedMapServiceIds.value.map(String))],
       sceneCode: selectedSceneCode.value,
@@ -118,7 +136,14 @@ async function submitSpot() {
       title: title.value.trim(),
       description: description.value.trim() || undefined,
       foundTime: foundTime.value || undefined,
-    })
+    }
+    let result: RecognitionSpotCreateResult
+    if (props.reclamationMonitor) {
+      const key = globalThis.crypto?.randomUUID?.() || `reclamation-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      const request = pendingReclamation.value || { ...input, nodes: monitorNodes.value.map(node => ({ name: node.name, nodeTime: monitorNodeTime(node.time)! })), idempotencyKey: key }
+      try { result = await createReclamationSpot(request); pendingReclamation.value = undefined }
+      catch (error) { if (!(error instanceof ApiBusinessError)) pendingReclamation.value = request; throw error }
+    } else result = await (props.submitHandler || addRecognitionSpot)(input)
     submitSuccess.value = result.spotNos?.length ? `新增成功：${result.spotNos.join('、')}` : `已成功新增 ${result.count || 1} 个异常图斑。`
     emit('created', result)
     title.value = ''
@@ -127,7 +152,7 @@ async function submitSpot() {
     description.value = ''
     foundTime.value = ''
   } catch (error) {
-    submitError.value = recognitionSpotServiceError(error, '异常图斑新增失败。')
+    submitError.value = recognitionSpotServiceError(error, '异常图斑新增失败。') + (pendingReclamation.value ? ' 创建结果尚未确认，请使用下方按钮重试同一请求，避免重复创建。' : '')
   } finally {
     submitting.value = false
   }
@@ -186,9 +211,9 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
   <section v-else class="manual-spot-panel panel">
     <div class="manual-spot-heading">
       <span>新增异常图斑</span>
-      <button type="button" class="cancel-create" :disabled="submitting" @click="emit('cancel-drawing')">取消</button>
+      <button type="button" class="cancel-create" :disabled="submitting || !!pendingReclamation" @click="emit('cancel-drawing')">取消</button>
     </div>
-    <div class="manual-spot-form" :inert="submitting||disabled">
+    <div class="manual-spot-form" :inert="submitting||disabled||!!pendingReclamation">
       <div class="geometry-card field--wide" :class="{ ready: boundaryReady, drawing }">
         <div><b>{{ drawStatus }}</b><small v-if="drawing" class="drawing-tip">点选至少三个边界点，右键或点击“完成绘制”结束。</small></div>
         <button v-if="!drawing" type="button" :disabled="!drawingAvailable" @click="emit('start-drawing')">{{ boundaryReady ? '重绘' : '绘制' }}</button>
@@ -207,16 +232,22 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
         <span id="reference-services-label" class="reference-services__label">参考影像地图服务 <WorkbenchRequiredMark /></span>
         <div class="reference-services__content">
         <div v-if="mapServices.length" class="reference-service-list">
-          <label v-for="service in mapServices" :key="service.id"><input :type="singleMapService ? 'radio' : 'checkbox'" :name="singleMapService ? 'reclamation-imagery' : undefined" :disabled="drawing" :checked="selectedMapServiceIds.some((id) => String(id) === String(service.id))" @change="toggleMapServiceSelection(service.id, ($event.target as HTMLInputElement).checked)" /><span :title="service.name">{{ service.name }}</span><small v-if="!singleMapService && selectedMapServiceIds.some((id) => String(id) === String(service.id))">第 {{ selectedMapServiceIds.findIndex((id) => String(id) === String(service.id)) + 1 }} 期</small></label>
+          <label v-for="service in mapServices" :key="service.id"><input :type="singleMapService ? 'radio' : 'checkbox'" :name="singleMapService ? 'reclamation-imagery' : undefined" :disabled="drawing && !singleMapService" :checked="selectedMapServiceIds.some((id) => String(id) === String(service.id))" @change="toggleMapServiceSelection(service.id, ($event.target as HTMLInputElement).checked)" /><span :title="service.name">{{ service.name }}</span><small v-if="!singleMapService && selectedMapServiceIds.some((id) => String(id) === String(service.id))">第 {{ selectedMapServiceIds.findIndex((id) => String(id) === String(service.id)) + 1 }} 期</small></label>
         </div>
         <small v-else>暂无影像地图服务</small>
         </div>
+      </div>
+      <div v-if="reclamationMonitor" class="monitor-node-fields field--wide">
+        <span class="reference-services__label">监测时间节点 <WorkbenchRequiredMark /></span>
+        <p>按顺序设置四期时间，相邻节点间隔须超过 7 天。</p>
+        <label v-for="(node, index) in monitorNodes" :key="node.name"><span>{{ node.name }}</span><SpotDateTimePicker v-model="node.time" :aria-label="`${node.name}监测时间`" compact /><small v-if="invalidMonitorIntervals[index]" class="field-error" role="alert">“{{ node.name }}”须晚于“{{ monitorNodes[index - 1]?.name }}”超过 7 天。</small></label>
       </div>
       <label class="field field--wide"><span>图斑描述</span><textarea v-model="description" maxlength="500" placeholder="请输入图斑描述"></textarea></label>
       <p v-if="submitError" class="submit-message submit-message--error">{{ submitError }}</p>
       <p v-if="submitSuccess" class="submit-message submit-message--success">{{ submitSuccess }}</p>
       <button class="submit-button field--wide" type="button" :disabled="!canSubmit" @click="submitSpot">{{ submitting ? '正在提交…' : '新增异常图斑' }}</button>
     </div>
+    <div v-if="pendingReclamation" class="retry-reclamation" role="alert"><p>{{ submitError }}</p><button type="button" class="submit-button" :disabled="submitting" @click="submitSpot">{{ submitting ? '正在重试…' : '重试创建' }}</button></div>
   </section>
 </template>
 
@@ -226,6 +257,7 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
 .cancel-create{padding:6px 10px;color:var(--ui-body);background:var(--ui-input);border:1px solid var(--ui-border);border-radius:5px;font-size:12px;cursor:pointer}.cancel-create:hover:not(:disabled){background:var(--ui-hover)}button:disabled{opacity:.5;cursor:not-allowed}
 .manual-spot-form{min-height:0;flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-content:start;gap:12px;padding:12px;overflow-x:hidden;overflow-y:auto;scrollbar-width:none}.manual-spot-form::-webkit-scrollbar{display:none}.field--wide{grid-column:1/-1}.field{min-width:0;display:flex;flex-direction:column;gap:6px}.field>span,.reference-services__label{color:var(--ui-body);font-size:13px;font-weight:600}.field>span{display:flex;align-items:center;gap:4px}.field input,.field textarea{width:100%;min-width:0;box-sizing:border-box;color:var(--ui-text);background:var(--ui-input);border:1px solid var(--ui-border);border-radius:5px;outline:none;font:inherit;font-size:13px}.field input{height:38px;padding:0 10px}.field textarea{height:72px;padding:10px;resize:vertical;line-height:1.5}.field input:focus,.field textarea:focus{border-color:var(--ui-accent);box-shadow:0 0 0 2px #22d3ee15}.field input::placeholder,.field textarea::placeholder{color:var(--ui-muted)}.field-error{color:#ffadb1;font-size:12px;line-height:1.4}.manual-spot-form :deep(.system-select){width:100%;min-width:0;flex:none}
 .reference-services{display:flex;flex-direction:column;gap:6px;min-width:0}.reference-services__content{min-width:0;padding:10px;border:1px solid var(--ui-border);border-radius:5px;background:var(--ui-input)}.reference-services__content>small{color:var(--ui-muted);font-size:12px}.reference-service-list{max-height:150px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-scroll-thumb) transparent}.reference-service-list label{min-width:0;display:flex;align-items:center;gap:8px;color:var(--ui-body);font-size:12px;line-height:1.4;cursor:pointer}.reference-service-list input{flex:none;width:15px;height:15px;margin:0;accent-color:var(--ui-accent)}.reference-service-list span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.reference-service-list small{flex:none;padding:2px 5px;color:#73e9f5;background:var(--ui-selected);border-radius:3px;font-size:12px}
+.monitor-node-fields{display:grid;gap:8px}.monitor-node-fields p{margin:0;color:var(--ui-muted);font-size:12px}.monitor-node-fields label{display:grid;gap:5px;color:var(--ui-body);font-size:12px}.retry-reclamation{padding:10px 12px;color:#ffb3b6;font-size:12px}.retry-reclamation p{margin:0 0 8px}.retry-reclamation button{width:100%}
 .geometry-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:9px;padding:11px;background:var(--ui-input);border:1px dashed #4d879e;border-radius:6px}.geometry-card.ready{background:#20c99712;border-color:#36b995}.geometry-card.drawing{background:#22d3ee10;border-color:var(--ui-accent)}.geometry-card b,.geometry-card small{display:block}.geometry-card b{color:var(--ui-text);font-size:13px}.geometry-card small{margin-top:4px;color:var(--ui-muted);font-size:12px;line-height:1.5}.geometry-card .drawing-tip{color:#ffd47b}.geometry-card button,.drawing-actions button,.submit-button{border:1px solid var(--ui-border);border-radius:5px;cursor:pointer}.geometry-card button{min-width:58px;padding:8px 10px;color:#e9fbff;background:#168eb3;font-size:12px;font-weight:600}.geometry-card button.cancel{background:#315569}.drawing-actions{display:flex;gap:7px}.drawing-actions button{min-height:34px;padding:0 10px;color:var(--ui-body);background:var(--ui-input);font-size:12px}.drawing-actions button.finish{margin-left:auto;color:#e9fbff;background:#168eb3;border-color:#2bbbcf}.submit-message{grid-column:1/-1;margin:0;padding:9px 10px;border-radius:4px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.submit-message--error{color:#ffb3b6;background:#a5425026}.submit-message--success{color:#84e5c7;background:#16866226}.submit-button{height:40px;color:#e9fbff;background:linear-gradient(135deg,#168db2,#146d91);font-size:14px;font-weight:700}.submit-button:hover:not(:disabled){background:#188fac}@media(max-width:1180px){.manual-spot-form{grid-template-columns:1fr;padding:10px}.field--wide{grid-column:auto}.field textarea{height:60px}}
 @container(max-width:330px){.manual-spot-form{grid-template-columns:minmax(0,1fr)}.field--wide{grid-column:1/-1}}
 </style>

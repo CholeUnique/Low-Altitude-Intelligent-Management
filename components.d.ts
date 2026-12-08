@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AdminResourceManagementPanel: typeof import('./src/components/AdminResourceManagementPanel.vue')['default']
     BusinessTrendChart: typeof import('./src/components/BusinessTrendChart.vue')['default']
     CollectionPhotoMap: typeof import('./src/components/collection/CollectionPhotoMap.vue')['default']
     CollectionVideoProjection: typeof import('./src/components/collection/CollectionVideoProjection.vue')['default']
