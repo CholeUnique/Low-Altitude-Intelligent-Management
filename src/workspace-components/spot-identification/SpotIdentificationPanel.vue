@@ -407,6 +407,10 @@ function openForestTaskDialog() {
   forestTaskSpotId.value = spot.id; forestTaskName.value = forestDefaultTaskName(spot)
   forestTaskError.value = ''; forestTaskUncertain.value = false; forestPriority.value = 1; forestTaskDialog.value = true
 }
+function openForestImagery() {
+  forestBeforeId.value = scopedBeforeId.value; forestAfterId.value = scopedAfterId.value
+  forestImageryDialog.value = true
+}
 function confirmForestImagery() {
   if (!forestBeforeId.value || !forestAfterId.value || forestBeforeId.value === forestAfterId.value) return
   if (![forestBeforeId.value, forestAfterId.value].every(id => formMapServices.value.some(service => String(service.id) === id))) return

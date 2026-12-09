@@ -46,7 +46,7 @@ const renderer = Vue.createRenderer({
 })
 const overlayInstances = [], srtInstances = []
 let closedOverlays = 0
-const Overlay = Vue.defineComponent({ props: ['media', 'mediaList', 'video', 'playbackStarted', 'fullscreen'], emits: ['close'], setup(props, { emit }) {
+const Overlay = Vue.defineComponent({ props: ['media', 'mediaList', 'video', 'playbackStarted', 'fullscreen', 'liveLocation'], emits: ['close'], setup(props, { emit }) {
   overlayInstances.push({ props, close: () => emit('close') })
   Vue.onBeforeUnmount(() => closedOverlays++)
   return () => Vue.h('section', { class: 'stub-overlay' })
@@ -139,6 +139,7 @@ assert.equal(overlayInstances.at(-1).props.media.id, videoA.id)
 assert.equal(overlayInstances.at(-1).props.media.taskId, taskA.id)
 assert.equal(Vue.toRaw(overlayInstances.at(-1).props.video), firstVideo)
 assert.equal(overlayInstances.at(-1).props.fullscreen, true)
+assert.equal(overlayInstances.at(-1).props.liveLocation, true, 'Collected-data playback enables live addresses instead of pause-only lookup')
 assert(overlayInstances.at(-1).props.mediaList.some(item => item.fileName.endsWith('.SRT')))
 await firstVideo.play(); await Vue.nextTick()
 assert.equal(overlayInstances.at(-1).props.playbackStarted, true, 'Collection player remembers initial play just like the review player')

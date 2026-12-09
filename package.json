@@ -10,7 +10,7 @@
     "test:workflow-access": "node scripts/workbench-users.test.mjs && node scripts/department-preference.test.mjs && node scripts/workspace-navigation.test.mjs && node scripts/task-workflow-state.test.mjs",
     "test:component-capabilities": "node scripts/uav-component-capabilities.test.mjs",
     "test:collection-pagination": "node scripts/collection-media-pagination.test.mjs && node scripts/collection-photo-map.test.mjs && node scripts/collection-map-inventory.test.mjs && node scripts/collection-inventory.test.mjs && node scripts/video-projection-clock.test.mjs && node scripts/video-visual-motion.test.mjs && node scripts/video-ground-projection.test.mjs",
-    "test:video-telemetry": "node scripts/video-telemetry.test.mjs && node scripts/telemetry-location.test.mjs && node scripts/telemetry-panel.test.mjs && node scripts/photo-location-placement.test.mjs && node scripts/srt-inspector.test.mjs && node scripts/collection-video-telemetry.test.mjs",
+    "test:video-telemetry": "node scripts/video-telemetry.test.mjs && node scripts/telemetry-location.test.mjs && node scripts/telemetry-panel.test.mjs && node scripts/photo-location-placement.test.mjs && node scripts/srt-inspector.test.mjs && node scripts/collection-video-telemetry.test.mjs && node scripts/collection-map-controls.test.mjs",
     "test:dashboard-media": "node scripts/dashboard-media-summary.test.mjs",
     "test:dashboard-loading": "node scripts/dashboard-loading.test.mjs && node scripts/dashboard-topics.test.mjs",
     "test:map-service-editor": "node scripts/map-service-editor.test.mjs",

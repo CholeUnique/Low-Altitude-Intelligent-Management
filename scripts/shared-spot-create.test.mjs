@@ -33,4 +33,3 @@ failOnce=true;await reclamation.vm.submitSpot();assert(reclamation.vm.pendingRec
 const first=saved.at(-1).input;assert.equal(first.nodes[0].nodeTime,'2027-01-01T10:00:00');assert.equal(first.mapServiceIds.length,1)
 await reclamation.vm.submitSpot();assert.deepEqual(saved.at(-1).input,first,'Retry uses the same payload and idempotency key');assert.equal(events.at(-1).taskId,'task-1');reclamation.app.unmount()
 console.log('PASS: shared creation form validates imagery and closed geometry while keeping scene-specific persistence and success events')
-

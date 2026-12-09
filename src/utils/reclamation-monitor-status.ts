@@ -3,7 +3,8 @@ import type { MonitorNode } from '@/api/monitor'
 
 export type ReclamationMonitorState = 'pending' | 'monitoring' | 'paused' | 'completed' | 'unavailable'
 
-export function reclamationMonitorState(task: Pick<GovernanceTask, 'taskStatus'>, nodes: MonitorNode[]): ReclamationMonitorState {
+// Monitor detail returns a numeric status and may be unavailable (-1); it does not share the governance enum contract.
+export function reclamationMonitorState(task: { taskStatus: number }, nodes: MonitorNode[]): ReclamationMonitorState {
   if (!nodes.length) return 'unavailable'
   if (nodes.length && nodes.every(node => node.fetchStatus === 'PAUSED')) return 'paused'
   if (task.taskStatus === 0 && nodes.every(node => node.fetchStatus === 'PENDING')) return 'pending'

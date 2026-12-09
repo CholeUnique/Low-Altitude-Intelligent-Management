@@ -620,7 +620,7 @@ onBeforeUnmount(() => {
       <button class="preview-close" title="退出全屏（Esc）" aria-label="退出全屏" @click="closePreview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
       <button class="preview-nav preview-prev" :disabled="previewSwitching" title="上一张（← / ↑）" aria-label="上一张" @click.stop="switchPreview(-1)">‹</button>
       <section v-if="isVideoMedia(previewMedia)" class="preview-video-stage" @click.stop>
-        <SharedVideoPlayer v-if="videoPlaybackUrl && previewReviewMedia && !videoPlaybackFailed" ref="videoPlayer" :key="`${previewTask?.id}:${previewMedia.id}:${videoPlayerVersion}`" :media="previewReviewMedia" :media-list="previewTaskMedia" :src="videoPlaybackUrl" autoplay fullscreen @ready="markVideoReady" @error="markVideoFailed" />
+        <SharedVideoPlayer v-if="videoPlaybackUrl && previewReviewMedia && !videoPlaybackFailed" ref="videoPlayer" :key="`${previewTask?.id}:${previewMedia.id}:${videoPlayerVersion}`" :media="previewReviewMedia" :media-list="previewTaskMedia" :src="videoPlaybackUrl" autoplay fullscreen live-location @ready="markVideoReady" @error="markVideoFailed" />
         <div v-if="!videoPlaybackReady && !videoPlaybackFailed" class="video-loading" role="status"><i></i><span>{{ videoLoadingText }}</span></div>
         <section v-if="videoPlaybackFailed" class="hevc-notice">
           <i>!</i>

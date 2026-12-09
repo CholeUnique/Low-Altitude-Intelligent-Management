@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     AdminResourceManagementPanel: typeof import('./src/components/AdminResourceManagementPanel.vue')['default']
     BusinessTrendChart: typeof import('./src/components/BusinessTrendChart.vue')['default']
+    CollectionBasemapControl: typeof import('./src/components/collection/CollectionBasemapControl.vue')['default']
     CollectionPhotoMap: typeof import('./src/components/collection/CollectionPhotoMap.vue')['default']
     CollectionVideoProjection: typeof import('./src/components/collection/CollectionVideoProjection.vue')['default']
     ContinuousScrollList: typeof import('./src/components/ContinuousScrollList.vue')['default']
@@ -83,6 +84,7 @@ declare module 'vue' {
     TopicStatisticsSummary: typeof import('./src/components/TopicStatisticsSummary.vue')['default']
     TopicUploadedLayers: typeof import('./src/components/TopicUploadedLayers.vue')['default']
     UserAccountMenu: typeof import('./src/components/UserAccountMenu.vue')['default']
+    VideoPlaybackLocation: typeof import('./src/components/collection/VideoPlaybackLocation.vue')['default']
     WorkflowActorBadge: typeof import('./src/components/WorkflowActorBadge.vue')['default']
   }
 }

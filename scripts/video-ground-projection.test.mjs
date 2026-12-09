@@ -56,7 +56,7 @@ const shape=()=>({addTo(){return this},setLatLng(){},setLatLngs(){}})
 const L={Layer,layerGroup:()=>group,circleMarker:shape,polygon(){throw Error('Do not create a separate outline layer')},polyline:shape,latLng:(lat,lng)=>[lat,lng],latLngBounds:x=>x}
 let source=readFileSync('src/components/collection/CollectionVideoProjection.vue','utf8').replace('</script>','defineExpose({video,points,status,time,sync,startProjection,flatGround,fov,calibration});\n</script>')
 const component=load('',{
- vue:Vue,leaflet:L,'@/api/flight-review':{getFlightReviewVideoSrtFile:async(id,signal)=>{assert.equal(id,'123');signal.addEventListener('abort',()=>aborted=true);return new Blob([srt()])}},
+ vue:Vue,leaflet:L,'./VideoPlaybackLocation.vue':{},'@/api/flight-review':{getFlightReviewVideoSrtFile:async(id,signal)=>{assert.equal(id,'123');signal.addEventListener('abort',()=>aborted=true);return new Blob([srt()])}},
  '@/utils/video-telemetry':telemetry,'@/utils/video-transcode':{prepareTranscodedVideo:async(media)=>{assert.equal(media.id,'123');return '/video.mp4'}},
  '@/utils/collection-photo-map':{photoQuadMatrix:()=> 'matrix3d(test)'},'@/utils/video-ground-projection':projection,
  '@/utils/video-projection-clock':load('src/utils/video-projection-clock.ts'),
