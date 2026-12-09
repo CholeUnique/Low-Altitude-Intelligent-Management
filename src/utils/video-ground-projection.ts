@@ -2,6 +2,7 @@ import { inspectSrt, srtField } from './srt-inspector'
 import { interpolatedTelemetryAtTime, type VideoTelemetryPoint } from './video-telemetry'
 
 export interface ProjectionPoint extends VideoTelemetryPoint {
+  aircraftYaw?: number
   yaw?: number
   pitch?: number
   roll?: number
@@ -27,6 +28,7 @@ export function parseProjectionSrt(text: string): ProjectionPoint[] {
   return inspectSrt(text).records.filter(record => record.point).map(record => ({ ...record.point!,
     // Camera orientation must not be substituted with aircraft attitude or course.
     yaw: number(record, 'gb_yaw|gimbal_yaw|camera_yaw'),
+    aircraftYaw: number(record, 'drone_yaw|aircraft_yaw'),
     pitch: number(record, 'gb_pitch|gimbal_pitch|camera_pitch'),
     roll: number(record, 'gb_roll|gimbal_roll|camera_roll'),
     horizontalFov: number(record, 'hfov|h_fov|horizontal_fov'),
@@ -54,7 +56,52 @@ export function projectionAtTime(points: ProjectionPoint[], time: number): Proje
   if(!first || !next || position===first) return position
   const ratio=Math.max(0,Math.min(1,(time-first.start)/(next.start-first.start)))
   const angle=(a?:number,b?:number)=>a===undefined||b===undefined?a:a+(((b-a+540)%360)-180)*ratio
-  return {...position,yaw:angle(first.yaw,next.yaw),pitch:angle(first.pitch,next.pitch),roll:angle(first.roll,next.roll)}
+  return {...position,yaw:angle(first.yaw,next.yaw),aircraftYaw:angle(first.aircraftYaw,next.aircraftYaw),pitch:angle(first.pitch,next.pitch),roll:angle(first.roll,next.roll)}
+}
+/** Aircraft heading is independent of the gimbal. Without it, depict the GPS course.
+ * A short symmetric window suppresses sub-metre GPS quantization; never bridge gaps.
+ */
+export function projectionFlightHeading(points:ProjectionPoint[],time:number):number|undefined{
+  const current=projectionAtTime(points,time)
+  if(!current)return
+  if(current.aircraftYaw!==undefined&&Number.isFinite(current.aircraftYaw))return current.aircraftYaw
+  const start=Math.max(points[0]!.start,time-.5),end=Math.min(points[points.length-1]!.end-1e-6,time+.5)
+  const before=projectionAtTime(points,start),after=projectionAtTime(points,end)
+  if(!before||!after||end<=start)return
+  // Inspect only the nearby cues, rather than scanning a whole flight every frame.
+  let low=0,high=points.length-1,index=0
+  while(low<=high){const middle=(low+high)>>>1;if(points[middle]!.start<=start){index=middle;low=middle+1}else high=middle-1}
+  for(let i=index;i+1<points.length&&points[i+1]!.start<=end;i++){
+    const a=points[i]!,b=points[i+1]!,elapsed=b.start-a.start
+    if(elapsed<=0||elapsed>2||b.start-a.end>.05)return
+    if(Math.hypot((b.longitude-a.longitude)*Math.cos(a.latitude*Math.PI/180),b.latitude-a.latitude)*111320/elapsed>100)return
+  }
+  const radians=Math.PI/180,lat1=before.latitude*radians,lat2=after.latitude*radians,delta=(after.longitude-before.longitude)*radians
+  const distance=Math.hypot(delta*Math.cos((lat1+lat2)/2),lat2-lat1)*6371000
+  if(distance<.35||distance/(end-start)>100)return
+  return Math.atan2(Math.sin(delta)*Math.cos(lat2),Math.cos(lat1)*Math.sin(lat2)-Math.sin(lat1)*Math.cos(lat2)*Math.cos(delta))/radians
+}
+/** Calibrate a fixed nose/view offset on steady flight. During playback both the
+ * footprint and model then use the exact same current-frame yaw, without a second
+ * GPS-course smoother postponing or anticipating a visible turn.
+ */
+export function projectionModelHeadingOffset(points:ProjectionPoint[]):number{
+  if(points.length<2)return 0
+  const offsets:number[]=[],angle=(value:number)=>((value+540)%360)-180
+  for(let t=points[0]!.start+.5;t<points[points.length-1]!.end-.5;t+=.5){
+    const point=projectionAtTime(points,t),before=projectionAtTime(points,t-.5),after=projectionAtTime(points,t+.5)
+    if(point?.yaw===undefined||before?.yaw===undefined||after?.yaw===undefined||(point.pitch??0)>-75)continue
+    if(Math.abs(angle(after.yaw-before.yaw))>3)continue
+    const speed=Math.hypot((after.longitude-before.longitude)*Math.cos(point.latitude*Math.PI/180),after.latitude-before.latitude)*111320
+    if(point.aircraftYaw===undefined&&speed<2)continue
+    const heading=projectionFlightHeading(points,t),previousHeading=projectionFlightHeading(points,t-.25),nextHeading=projectionFlightHeading(points,t+.25)
+    if(heading===undefined||previousHeading===undefined||nextHeading===undefined||Math.abs(angle(nextHeading-previousHeading))>5)continue
+    offsets.push(angle(heading-point.yaw))
+    if(offsets.length===8)break
+  }
+  if(!offsets.length)return 0
+  const radians=Math.PI/180
+  return Math.atan2(offsets.reduce((sum,value)=>sum+Math.sin(value*radians),0),offsets.reduce((sum,value)=>sum+Math.cos(value*radians),0))/radians
 }
 export function projectionMissing(point: ProjectionPoint | undefined, calibration: ProjectionCalibration): string[] {
   if(!point)return ['当前时刻的有效 GPS']

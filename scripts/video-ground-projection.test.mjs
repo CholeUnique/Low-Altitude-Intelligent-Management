@@ -9,6 +9,13 @@ const inspector=load('src/utils/srt-inspector.ts',{'./video-telemetry':telemetry
 const projection=load('src/utils/video-ground-projection.ts',{'./srt-inspector':inspector,'./video-telemetry':telemetry})
 const srt=(yaw=0)=>`1\n00:00:00,000 --> 00:00:01,000\n[latitude: 32] [longitude: 120] [rel_alt: 100] [gb_yaw: ${yaw}] [gb_pitch: -90] [gb_roll: 0] [hfov: 90]\n\n2\n00:00:01,000 --> 00:00:02,000\n[latitude: 32.00001] [longitude: 120] [rel_alt: 102] [gb_yaw: 1] [gb_pitch: -90] [gb_roll: 0] [hfov: 90]`
 const points=projection.parseProjectionSrt(srt(359)),calibration={flatGround:true,takeoffHeight:0}
+assert.equal(projection.projectionFlightHeading(points,.5),0,'A northbound aircraft faces north, regardless of the camera looking sideways')
+assert(Math.abs(projection.projectionFlightHeading(points.map((p,i)=>({...p,latitude:32,longitude:120+i*.00001})),.5)-90)<1e-4)
+assert.equal(projection.projectionFlightHeading(points.map(p=>({...p,latitude:32,longitude:120})),.5),undefined,'Hovering must not invent a course from GPS noise')
+assert.equal(projection.projectionFlightHeading(points.map(p=>({...p,aircraftYaw:45})),.5),45,'Actual aircraft heading takes priority over GPS course')
+assert.equal(projection.projectionFlightHeading([points[0],{...points[1],start:1.2,end:2.2}],.9),undefined,'Do not infer a course across subtitle gaps')
+const steadyFlight=Array.from({length:15},(_,i)=>({...points[0],start:i,end:i+1,latitude:32+i*.00005,longitude:120,yaw:i<8?180:180+(i-8)*20}))
+assert(Math.abs(Math.abs(projection.projectionModelHeadingOffset(steadyFlight))-180)<1e-6,'Backward-looking footage keeps a fixed 180-degree nose/view offset calibrated on steady flight')
 assert.equal(points[0].yaw,359);assert.equal(points[0].horizontalFov,90)
 assert(Math.abs(projection.projectionAtTime(points,.5).yaw-360)<1e-8,'Yaw crosses north through 360, not through 180')
 assert.equal(projection.projectionAtTime(points,3),undefined,'No stale position outside telemetry coverage')
@@ -49,14 +56,16 @@ const frames=new Map(),events=new Map(),videoEvents=new Map(),drawnTimes=[]
 const canvas={style:{},width:0,height:0,attributes:{},getContext:()=>({clearRect(){},drawImage(video){draws++;drawnTimes.push(video.frameTime)},strokeRect(){borders++}}),setAttribute(key,value){this.attributes[key]=value},remove(){}}
 let canvasCount=0
 globalThis.document={createElement:()=>canvasCount++===0?canvas:{getContext:()=>null}}
-const map={getPane:()=>({appendChild(){}}),on(names,fn){events.set(names,fn)},off(names){events.delete(names)},getSize:()=>({x:1200,y:700}),fitBounds(){},setView(){},getBounds:()=>({pad:()=>({contains:()=>true})}),latLngToLayerPoint:([lat,lng])=>({x:lng*1000,y:-lat*1000})}
+const pans=[];let center={lat:31,lng:119},markerOptions,droneRotation={style:{}},droneHeading,modelDisposed=false
+const map={getCenter:()=>center,panTo(target,options){pans.push({target,options});center={lat:target[0],lng:target[1]}},getPane:()=>({appendChild(){}}),on(names,fn){events.set(names,fn)},off(names){events.delete(names)},getSize:()=>({x:1200,y:700}),fitBounds(){},setView(){},getBounds:()=>({pad:()=>({contains:()=>true})}),latLngToLayerPoint:([lat,lng])=>({x:lng*1000,y:-lat*1000})}
 class Layer{addTo(group){this.group=group;group.addLayer?.(this);this.onAdd?.(map);return this}remove(){this.onRemove?.();removed++;return this}}
 const group={addTo(){return this},addLayer(){},removeLayer(){},hasLayer:()=>true,remove(){removed++}}
 const shape=()=>({addTo(){return this},setLatLng(){},setLatLngs(){}})
-const L={Layer,layerGroup:()=>group,circleMarker:shape,polygon(){throw Error('Do not create a separate outline layer')},polyline:shape,latLng:(lat,lng)=>[lat,lng],latLngBounds:x=>x}
-let source=readFileSync('src/components/collection/CollectionVideoProjection.vue','utf8').replace('</script>','defineExpose({video,points,status,time,sync,startProjection,flatGround,fov,calibration});\n</script>')
+const L={Layer,layerGroup:()=>group,circleMarker(){throw Error('Use the drone icon instead of a yellow dot')},divIcon:options=>options,marker(position,options){markerOptions=options;return {...shape(),getElement:()=>({querySelector:()=>droneRotation})}},polygon(){throw Error('Do not create a separate outline layer')},polyline:shape,latLng:(lat,lng)=>[lat,lng],latLngBounds:x=>x}
+let source=readFileSync('src/components/collection/CollectionVideoProjection.vue','utf8').replace('</script>','defineExpose({video,points,status,time,sync,startProjection,flatGround,fov,calibration,follow,visualYaw,currentCorners});\n</script>')
 const component=load('',{
- vue:Vue,leaflet:L,'./VideoPlaybackLocation.vue':{},'@/api/flight-review':{getFlightReviewVideoSrtFile:async(id,signal)=>{assert.equal(id,'123');signal.addEventListener('abort',()=>aborted=true);return new Blob([srt()])}},
+ vue:Vue,leaflet:L,'@/assets/icons/drone.svg':{__esModule:true,default:'/drone.svg'},'./VideoPlaybackLocation.vue':{},'@/api/flight-review':{getFlightReviewVideoSrtFile:async(id,signal)=>{assert.equal(id,'123');signal.addEventListener('abort',()=>aborted=true);return new Blob([srt()])}},
+ '@/utils/drone-model-marker':{mountDroneModel:element=>({element,setHeading(value){droneHeading=value},dispose(){modelDisposed=true}})},
  '@/utils/video-telemetry':telemetry,'@/utils/video-transcode':{prepareTranscodedVideo:async(media)=>{assert.equal(media.id,'123');return '/video.mp4'}},
  '@/utils/collection-photo-map':{photoQuadMatrix:()=> 'matrix3d(test)'},'@/utils/video-ground-projection':projection,
  '@/utils/video-projection-clock':load('src/utils/video-projection-clock.ts'),
@@ -74,10 +83,21 @@ vm.flatGround=true;await flush();vm.sync();assert(draws>0)
 assert.equal(canvas.style.width,'960px');assert.equal(canvas.style.height,'480px','Use native canvas dimensions instead of a subpixel 1px texture')
 player.currentTime=99;vm.sync();assert.equal(vm.time,0,'Map movement cannot advance pose to a different time than the captured bitmap')
 present(1500,1.5);assert.equal(vm.time,1.5);assert.equal(canvas.attributes['data-frame-time'],'1.5')
-assert.equal(drawnTimes.at(-1),1.5,'Bitmap, SRT pose and data-frame-time all use the actual presented frame')
+assert(pans.length>=2,'Follow recenters each updated pose even when it remains inside the viewport')
+assert.deepEqual(pans.at(-1).target,[projection.projectionAtTime(vm.points,1.5).latitude,projection.projectionAtTime(vm.points,1.5).longitude])
+assert.equal(pans.at(-1).options.animate,true,'Normal flight uses short smooth pans')
+assert.match(markerOptions.icon.html,/drone.svg/);assert.deepEqual(markerOptions.icon.iconAnchor,[26,26]);assert.equal(droneHeading,1,'The model turns with the very same presented-frame yaw as the footprint')
+vm.follow=false;await flush();const panCount=pans.length;present(1700,1.7);assert.equal(pans.length,panCount,'Free viewing does not force the map back to the aircraft')
+center={lat:31,lng:119};vm.follow=true;await flush();assert.equal(pans.length,panCount+1,'Re-enabling follow while paused recenters immediately')
+assert.equal(drawnTimes.at(-1),1.7,'Bitmap, SRT pose and data-frame-time all use the actual presented frame')
+vm.visualYaw=70;vm.sync();assert.equal(droneHeading,70,'A current-frame optical turn drives the model immediately even if SRT yaw is delayed')
+assert.deepEqual(vm.currentCorners,projection.videoGroundCorners({...projection.projectionAtTime(vm.points,vm.time),yaw:70},2,vm.calibration),'The footprint uses the same optical turn as the model')
+vm.visualYaw=undefined;vm.sync()
 player.paused=false;player.currentTime=99;const before=draws
 for(let i=0;i<30;i++)present(2000+i*1000/30,1+i/30)
 assert(draws-before<=11,'Ground imagery updates at 10 fps rather than every display refresh')
+const wrappedHeading=((projection.projectionAtTime(vm.points,vm.time).yaw%360)+360)%360
+assert(Math.abs(((droneHeading-wrappedHeading+540)%360)-180)<1e-7,'GPS course cannot introduce a separate turn delay')
 assert.equal(borders,draws,'Every border is drawn on the exact same bitmap as its video frame')
 const frameTime=vm.time,previousDraws=draws;vm.sync();assert.equal(vm.time,frameTime);assert.equal(draws,previousDraws,'Reprojecting cannot replace pixels or change frame time')
 player.seeking=true;videoEvents.get('seeking')();assert.equal(canvas.style.display,'none')
@@ -86,5 +106,5 @@ player.currentTime=1.8;player.frameTime=1.8;player.seeking=false;player.paused=t
 vm.points=[{...points[0],pitch:0},{...points[1],pitch:-90}];player.currentTime=0;vm.flatGround=false;await vm.startProjection()
 assert.equal(player.currentTime,1,'Start projection skips the horizon-facing opening to a downward-facing segment')
 assert.equal(vm.flatGround,true);assert.equal(player.paused,false)
-app.unmount();assert(aborted);assert.equal(events.size,0);assert.equal(videoEvents.size,0);assert.equal(frames.size,0);assert(removed>=1);assert(paused>0)
+app.unmount();assert(modelDisposed);assert(aborted);assert.equal(events.size,0);assert.equal(videoEvents.size,0);assert.equal(frames.size,0);assert(removed>=1);assert(paused>0)
 console.log('PASS: SRT camera fields, angle wrap, ray-plane geometry, invalid footprint guards, track gaps, frame throttle, seek/pause and cleanup')

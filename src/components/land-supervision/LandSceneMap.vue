@@ -7,7 +7,7 @@ import type { MapServiceItem } from '@/api/map-service'
 import { createMapServiceLayer, MAP_SERVICE_IMAGERY_PANE, MAP_SERVICE_VECTOR_PANE } from '@/utils/map-service-layer'
 import { createDrawingFeature } from '@/utils/map-drawing'
 import OverviewMapScale from '@/components/OverviewMapScale.vue'
-const props = defineProps<{ regions: SupervisionRegion[]; objects?:LandTopicObject[]; tasks: Array<Pick<LandTask, 'id' | 'name' | 'geometry' | 'stage'>>; selectedId?: string; selectedObjectId?: string; focus?: LandGeometry; imagery?: MapServiceItem; draft?: LandGeometry; drawMode?:boolean; editable?:boolean; fitImagery?:boolean; allTasks?:boolean; view?: {center:[number,number];zoom:number;source:symbol} }>()
+const props = defineProps<{ regions: SupervisionRegion[]; objects?:LandTopicObject[]; tasks: Array<Pick<LandTask, 'id' | 'name' | 'geometry' | 'stage'>>; selectedId?: string; selectedObjectId?: string; focus?: LandGeometry; imagery?: MapServiceItem; backgroundControls?:boolean; draft?: LandGeometry; drawMode?:boolean; editable?:boolean; fitImagery?:boolean; allTasks?:boolean; view?: {center:[number,number];zoom:number;source:symbol} }>()
 const emit = defineEmits<{ select: [id: string]; 'select-object':[id:string]; drawn: [kind: 'region'|'plot', geometry: GeoJSON.Polygon]; drawing: [active: boolean]; 'update:draft':[geometry:LandGeometry]; 'view-change':[view:{center:[number,number];zoom:number;source:symbol}] }>()
 const canvas = ref<HTMLElement>(), drawing = ref<'region'|'plot'>(), message = ref(''), mapError = ref('')
 const scaleMap = shallowRef<L.Map>()
@@ -57,7 +57,7 @@ function render() {
 }
 async function loadImagery(){
   const request=++imageVersion; imageryLayer?.remove(); imageryLayer=undefined; mapError.value=''
-  if(!map||!props.imagery)return
+  if(!map||props.backgroundControls||!props.imagery)return
   try{const handle=await createMapServiceLayer(props.imagery);if(request!==imageVersion||!map)return;imageryLayer=handle.layer;imageryLayer.addTo(map);if(props.fitImagery&&!props.focus&&!props.regions.length&&handle.bounds?.isValid())map.fitBounds(handle.bounds,{padding:[20,20],maxZoom:18,animate:false})}
   catch(error){if(request===imageVersion)mapError.value=error instanceof Error?error.message:'影像加载失败。'}
 }
@@ -67,8 +67,8 @@ onMounted(()=>{
   scaleMap.value=map
   map.createPane(MAP_SERVICE_IMAGERY_PANE).style.zIndex='250'; map.createPane(MAP_SERVICE_VECTOR_PANE).style.zIndex='350'
   const token=import.meta.env.VITE_TIANDITU_TOKEN
-  if(token)for(const type of ['img','cia'])L.tileLayer(`https://t{s}.tianditu.gov.cn/${type}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${type}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILECOL={x}&TILEROW={y}&TILEMATRIX={z}&tk=${token}`,{subdomains:['0','1','2','3'],maxNativeZoom:18,maxZoom:22}).addTo(map)
-  else mapError.value='未配置底图，请选择已授权的背景影像。'
+  if(token&&!props.backgroundControls)for(const type of ['img','cia'])L.tileLayer(`https://t{s}.tianditu.gov.cn/${type}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${type}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILECOL={x}&TILEROW={y}&TILEMATRIX={z}&tk=${token}`,{subdomains:['0','1','2','3'],maxNativeZoom:18,maxZoom:22}).addTo(map)
+  else if(!token)mapError.value='未配置底图，请选择已授权的背景影像。'
   geometryLayer=L.layerGroup().addTo(map); sketch=L.layerGroup().addTo(map)
   map.on('click',event=>{if(drawing.value){vertices.push(event.latlng);sketchAt()}})
   map.on('mousemove',event=>{if(drawing.value)sketchAt(event.latlng)})
@@ -85,7 +85,7 @@ watch(()=>props.focus,locate);watch(()=>props.imagery,loadImagery)
 watch(()=>props.view,applyView)
 watch(()=>props.drawMode,value=>{if(value)start('plot');else stop(true)})
 watch(()=>props.editable,render)
-defineExpose({start,stop,locate})
+defineExpose({start,stop,locate,map:scaleMap})
 </script>
 <template><div class="land-scene-map"><div ref="canvas" class="land-scene-canvas" /><OverviewMapScale :map="scaleMap" /><div v-if="message" class="land-map-hint" role="status">{{ message }}<button @click="finish">完成绘制</button><button @click="stop()">取消</button></div><p v-if="mapError" class="land-map-error" role="alert">{{ mapError }}</p><div class="land-map-key"><span v-if="regions.length||objects?.some(item=>item.objectType==='SCOPE')" class="key-region">┄ 监管范围</span><span v-if="tasks.length" class="key-task">■ {{ allTasks?'全部任务':'当前页任务' }}</span><span v-if="draft||selectedId||selectedObjectId" class="key-selected">■ 选中地块</span></div></div></template>
 <style scoped>

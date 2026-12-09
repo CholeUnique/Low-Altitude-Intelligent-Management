@@ -2,6 +2,8 @@ import type { BusinessStatisticsQuery, BusinessTrendItem, BusinessStatisticsResu
 import type { GovernanceTask } from '@/api/governance-task'
 
 export interface TaskOverviewFilters { deptId:string; sceneCode?:string; sceneCodes?:string[]; range:string[] }
+type TaskOverviewScene=Pick<BusinessDashboardStatistics['sceneStats'][number],'sceneId'|'sceneCode'|'sceneName'|'taskCount'|'taskStatusCounts'>
+export type TaskOverviewStatistics=Pick<Partial<BusinessDashboardStatistics>,'taskSummary'|'trend'>&{sceneStats?:TaskOverviewScene[]}
 export function overviewStatisticsQuery(filters:TaskOverviewFilters):BusinessStatisticsQuery {
   if(!filters.deptId)throw new Error('请选择统计部门。')
   const [start,end]=filters.range
@@ -47,9 +49,26 @@ export function mergeOverviewStatistics(groups:BusinessStatisticsResults[]):Part
   return result
 }
 
-/** Statistics and task-page both filter planStartTime, not createTime. Custom
- * periods are drawn from their complete task result; never relabel the API's
- * fixed "last N days" series as an arbitrary historical period. */
+/** Backend startTime currently filters nullable planStartTime. Overview periods instead use the actual creation date. */
+export function overviewTasksInRange(tasks:GovernanceTask[],range:string[]):GovernanceTask[]{
+  const [start,end]=range
+  return start&&end?tasks.filter(task=>{const date=task.createTime?.slice(0,10);return !!date&&date>=start&&date<=end}):tasks
+}
+export function overviewTaskStatistics(tasks:GovernanceTask[]):TaskOverviewStatistics{
+  const taskSummary:BusinessDashboardStatistics['taskSummary']={total:tasks.length,pending:0,executing:0,pendingVerify:0,failed:0,canceled:0,finished:0}
+  const keys=['pending','executing','pendingVerify','failed','canceled','finished'] as const
+  const scenes=new Map<string,TaskOverviewScene>()
+  for(const task of tasks){
+    taskSummary[keys[task.taskStatus]!]++
+    const scene=scenes.get(task.sceneCode)||{sceneId:task.sceneCode,sceneCode:task.sceneCode,sceneName:task.sceneName||task.sceneCode,taskCount:0,taskStatusCounts:[]}
+    scene.taskCount++
+    let count=scene.taskStatusCounts!.find(item=>item.status===task.taskStatus)
+    if(!count){count={status:task.taskStatus,desc:['待执行','执行中','待核查','已失败','已取消','已完成'][task.taskStatus]!,count:0};scene.taskStatusCounts!.push(count)}
+    count.count++;scenes.set(task.sceneCode,scene)
+  }
+  return {taskSummary,sceneStats:[...scenes.values()]}
+}
+/** Custom periods are drawn from complete task results, not a relabeled last-N-days API series. */
 export function overviewTrend(tasks:GovernanceTask[],items:BusinessTrendItem[],range:string[]):Array<{date:string;taskCount:number;abnormalCount?:number}>{
   const [start,end]=range
   if(!start||!end){
@@ -61,7 +80,7 @@ export function overviewTrend(tasks:GovernanceTask[],items:BusinessTrendItem[],r
   if(!Number.isFinite(first.getTime())||!Number.isFinite(last.getTime())||first>last)return []
   const monthly=(last.getTime()-first.getTime())/86400000>=90
   const counts=new Map<string,number>()
-  for(const task of tasks){const date=task.planStartTime?.slice(0,10);if(!date||date<start||date>end)continue;const key=monthly?date.slice(0,7):date;counts.set(key,(counts.get(key)||0)+1)}
+  for(const task of tasks){const date=task.createTime?.slice(0,10);if(!date||date<start||date>end)continue;const key=monthly?date.slice(0,7):date;counts.set(key,(counts.get(key)||0)+1)}
   const result:Array<{date:string;taskCount:number}>=[]
   if(monthly)first.setUTCDate(1)
   for(const date=new Date(first);date<=last;monthly?date.setUTCMonth(date.getUTCMonth()+1):date.setUTCDate(date.getUTCDate()+1)){

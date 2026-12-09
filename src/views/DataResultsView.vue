@@ -610,14 +610,9 @@ onBeforeUnmount(() => {
         <div v-if="loading" class="page-state">正在读取采集任务…</div>
         <template v-else>
           <div v-if="error" class="collection-map-error" role="alert"><span>{{ error }}</span><button @click="pager ? scanCollectionMap() : loadTasks(true)">重试读取</button></div>
-          <CollectionPhotoMap :total="mapSummaryTotal" :media-type="mediaTypeFilter" :initial-view="mapView" @view-change="rememberMapView" :entries="filteredMedia" :loading="mediaScanLoading||inventoryLoading" :complete="inventoryReady||!hasMoreMedia" :source="entry=>mediaSource(entry.media)" :original="entry=>localMediaUrl(entry.media)||entry.media.originalUrl||''" @preview="entry=>openMedia(entry.media,entry.task,filteredMedia)" @srt="entry=>openSrtInfo(entry.media,entry.task)"/>
-        </template>
-      </section>
-      <div v-else class="page-state">识别成果暂不可用</div>
-    </main>
-
+          <CollectionPhotoMap :total="mapSummaryTotal" :media-type="mediaTypeFilter" :initial-view="mapView" @view-change="rememberMapView" :entries="filteredMedia" :loading="mediaScanLoading||inventoryLoading" :complete="inventoryReady||!hasMoreMedia" :source="entry=>mediaSource(entry.media)" :original="entry=>localMediaUrl(entry.media)||entry.media.originalUrl||''" @preview="entry=>openMedia(entry.media,entry.task,filteredMedia)" @srt="entry=>openSrtInfo(entry.media,entry.task)"><template #overlay>
     <div v-if="previewMedia" class="preview-mask" :class="{ 'is-video': isVideoMedia(previewMedia) }" role="dialog" aria-modal="true" @click.self="closePreview">
-      <button class="preview-close" title="退出全屏（Esc）" aria-label="退出全屏" @click="closePreview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+      <button class="preview-close" title="关闭预览（Esc）" aria-label="关闭预览" @click="closePreview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
       <button class="preview-nav preview-prev" :disabled="previewSwitching" title="上一张（← / ↑）" aria-label="上一张" @click.stop="switchPreview(-1)">‹</button>
       <section v-if="isVideoMedia(previewMedia)" class="preview-video-stage" @click.stop>
         <SharedVideoPlayer v-if="videoPlaybackUrl && previewReviewMedia && !videoPlaybackFailed" ref="videoPlayer" :key="`${previewTask?.id}:${previewMedia.id}:${videoPlayerVersion}`" :media="previewReviewMedia" :media-list="previewTaskMedia" :src="videoPlaybackUrl" autoplay fullscreen live-location @ready="markVideoReady" @error="markVideoFailed" />
@@ -649,6 +644,13 @@ onBeforeUnmount(() => {
       <footer class="preview-caption"><strong>{{ previewMedia.name }}</strong><span>{{ previewIndex + 1 }} / {{ previewItems.length }}{{ hasMoreMedia ? '+' : '' }}</span><small>{{ isVideoMedia(previewMedia) ? '方向键切换　Esc 退出' : `滚轮缩放　拖拽平移　双击复位　${Math.round(previewScale * 100)}%` }}</small><small v-if="isVideoMedia(previewMedia) && mediaCacheHint(previewMedia)" class="preview-cache-hint" :title="mediaCacheHint(previewMedia)">{{ mediaCacheHint(previewMedia) }}</small><a v-if="isVideoMedia(previewMedia) && videoDownloadUrl(previewMedia)" class="preview-video-download" :href="videoDownloadUrl(previewMedia)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" download>下载原视频</a></footer>
     </div>
     <SrtInfoDialog v-if="srtContext" :plan-name="srtContext.planName" :media="srtContext.media" @close="srtContext = undefined" />
+          </template></CollectionPhotoMap>
+        </template>
+      </section>
+      <div v-else class="page-state">识别成果暂不可用</div>
+    </main>
+
+
   </div>
 </template>
 
@@ -811,4 +813,8 @@ onBeforeUnmount(() => {
 @media(max-width:760px){.collection-media-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-pagination{height:auto;min-height:68px;align-items:flex-start;flex-direction:column;gap:8px}.collection-pagination nav{max-width:100%;overflow-x:auto}}
 
 .collection-page{padding:10px;gap:8px;background:var(--ui-page-background)}.collection-heading{flex:none;margin:0}.collection-toolbar{flex:none;margin:0;background:var(--ui-panel-background);border-color:var(--ui-border);padding:8px}.summary-strip{gap:8px}.summary-card{min-height:60px;padding:8px 12px;background:var(--ui-panel-background);border-color:var(--ui-border);box-shadow:none}.summary-card b{color:var(--ui-text);font-size:21px}.summary-card small,.summary-card em{color:var(--ui-body)}.summary-card p{display:none}.summary-card i{background:#22b9d918;color:#65d8eb;width:32px;height:32px;flex-basis:32px}.results-page{background:var(--ui-bg);color:var(--ui-text)}.collection-map-error{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#71374455;color:#ffc2b5;font-size:12px}.collection-map-error button{border:1px solid var(--ui-border);background:var(--ui-input);color:var(--ui-text);border-radius:5px;padding:5px 9px;cursor:pointer}
+</style>
+
+<style scoped>
+.preview-mask{z-index:2000}
 </style>

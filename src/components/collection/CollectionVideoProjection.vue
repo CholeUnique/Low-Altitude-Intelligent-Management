@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import L from 'leaflet'
+import droneIconUrl from '@/assets/icons/drone.svg'
+import { mountDroneModel, type DroneModelMarker } from '@/utils/drone-model-marker'
 import type { CollectionMediaEntry } from '@/utils/collection-media-pager'
 import { generateFlightReviewSrt, getFlightReviewVideoSrtFile } from '@/api/flight-review'
 import { decodeVideoSrt } from '@/utils/video-telemetry'
@@ -8,13 +10,14 @@ import { prepareTranscodedVideo } from '@/utils/video-transcode'
 import { photoQuadMatrix } from '@/utils/collection-photo-map'
 import { bindProjectionFrameClock, projectionMediaOrigin, PROJECTION_FPS } from '@/utils/video-projection-clock'
 import { imageMotion, measuredTelemetryOffset, type GrayFrame, type TurnSample } from '@/utils/video-visual-motion'
-import { parseProjectionSrt, projectionAtTime, projectionHorizontalFov, projectionMissing, videoGroundCorners, videoTrackSegments, type ProjectionPoint } from '@/utils/video-ground-projection'
+import { parseProjectionSrt, projectionAtTime, projectionModelHeadingOffset, projectionHorizontalFov, projectionMissing, videoGroundCorners, videoTrackSegments, type ProjectionPoint } from '@/utils/video-ground-projection'
 import VideoPlaybackLocation from './VideoPlaybackLocation.vue'
 
 const props=defineProps<{map:L.Map;entry:CollectionMediaEntry}>()
 const emit=defineEmits<{close:[]}>()
 const video=ref<HTMLVideoElement>(),url=ref(''),busy=ref(true),error=ref(''),srtError=ref(''),frameError=ref(''),time=ref(0)
 const points=shallowRef<ProjectionPoint[]>([]),flatGround=ref(false),fov=ref<number|string>(''),takeoffHeight=ref<number|string>(0),opacity=ref(.8),follow=ref(true)
+const modelHeadingOffset=computed(()=>projectionModelHeadingOffset(points.value))
 const trackBusy=ref(false),trackSource=ref('后端配套 SRT'),generating=ref(false)
 const automaticOffset=ref<number>(),manualOffset=ref<number|string>(''),visualYaw=ref<number>()
 const telemetryOffset=computed(()=>manualOffset.value===''?(automaticOffset.value??0):Number(manualOffset.value))
@@ -34,7 +37,8 @@ const currentCorners=computed(()=>videoGroundCorners(position.value,aspect.value
 const status=computed(()=>srtError.value||frameError.value||(dataMissing.value.length?`需补充投影参数：${dataMissing.value.join('、')}`:!aspect.value?'正在读取视频尺寸…':!flatGround.value?'数据已就绪，点击“开始叠加到地图”即可按平地近似显示。':!currentCorners.value?'当前镜头接近地平线，暂不铺地；下视后自动叠加。':`正在叠加到地图 · 画面与边框同步 · ${PROJECTION_FPS} 帧/秒`))
 const controller=new AbortController()
 const layers=L.layerGroup().addTo(props.map)
-let marker:L.CircleMarker|undefined,lastFollow=-Infinity,disposed=false,fallback=false,frameReady=false,fitNextFrame=false
+let marker:L.Marker|undefined,disposed=false,fallback=false,frameReady=false,fitNextFrame=false
+let droneModel:DroneModelMarker|undefined
 let mediaOrigin=0,originKnown=false
 let motionFrame:GrayFrame|undefined,motionTime:number|undefined,quietSince:number|undefined,lastOffsetCheck=-Infinity
 let motionCanvas:HTMLCanvasElement|undefined,motionContext:CanvasRenderingContext2D|null=null,acceptedOffset:number|undefined,acceptedCount=0
@@ -101,8 +105,16 @@ function updateGeometry(){
   if(disposed)return
   const point=position.value
   if(!point){if(marker)layers.removeLayer(marker);hideSurface();return}
-  if(!marker)marker=L.circleMarker([point.latitude,point.longitude],{radius:7,color:'#fff',weight:2,fillColor:'#ffe24b',fillOpacity:1}).addTo(layers)
+  if(!marker)marker=L.marker([point.latitude,point.longitude],{icon:L.divIcon({className:'projection-drone-marker',html:`<span class="projection-drone-model"><img src="${droneIconUrl}" alt=""/></span>`,iconSize:[52,52],iconAnchor:[26,26]}),interactive:false,keyboard:false,zIndexOffset:1000,title:'无人机位置',alt:'无人机'}).addTo(layers)
   else{marker.setLatLng([point.latitude,point.longitude]);if(!layers.hasLayer(marker))marker.addTo(layers)}
+  const model=marker.getElement()?.querySelector<HTMLElement>('.projection-drone-model')
+  if(model&&droneModel?.element!==model){droneModel?.dispose();droneModel=mountDroneModel(model)}
+  const cameraHeading=point.yaw===undefined?undefined:point.yaw+(calibration.value.yawOffset||0)
+  if(cameraHeading!==undefined){
+    droneModel?.setHeading(cameraHeading+modelHeadingOffset.value)
+    surface?.setAttribute('data-camera-heading',String(cameraHeading))
+    surface?.setAttribute('data-model-heading-offset',String(modelHeadingOffset.value))
+  }
   const corners=currentCorners.value
   if(!corners||!surface||!frameReady||frameError.value){hideSurface();return}
   const matrix=photoQuadMatrix(corners.map(([lng,lat])=>{const p=props.map.latLngToLayerPoint([lat,lng]);return [p.x,p.y]}),[surface.width,surface.height])
@@ -141,10 +153,20 @@ function captureFrame(mediaTime:number){
   surface.setAttribute('data-srt-start',point?String(point.start):'')
   surface.setAttribute('data-srt-end',point?String(point.end):'')
   updateGeometry()
-  if(fitNextFrame&&currentCorners.value){fitNextFrame=false;fitCurrentFrame()}
-  const now=performance.now()
-  if(follow.value&&point&&now-lastFollow>=1000){lastFollow=now;if(!props.map.getBounds().pad(-.2).contains([point.latitude,point.longitude]))props.map.panTo([point.latitude,point.longitude],{animate:false})}
+  if(fitNextFrame&&currentCorners.value){fitNextFrame=false;fitCurrentFrame();centerOnDrone(true)}
+  else centerOnDrone()
 }
+// Follow the same decoded frame as the ground image, including paused seeks.
+// Short pans smooth normal flight; large timeline jumps recenter immediately.
+function centerOnDrone(immediate=false){
+  const point=position.value
+  if(!follow.value||!point)return
+  const center=props.map.getCenter()
+  const distance=Math.hypot((center.lng-point.longitude)*Math.cos(point.latitude*Math.PI/180),center.lat-point.latitude)*111320
+  if(distance<.01)return
+  props.map.panTo([point.latitude,point.longitude],{animate:!immediate&&distance<80,duration:.1,easeLinearity:1,noMoveStart:true})
+}
+watch(follow,value=>{if(value)centerOnDrone(true)})
 // Map movement and parameter edits reproject the last captured frame only.
 function sync(){if(video.value)aspect.value=video.value.videoHeight?video.value.videoWidth/video.value.videoHeight:0;readMediaOrigin();updateGeometry()}
 function fitCurrentFrame(){if(currentCorners.value){const bounds=L.latLngBounds(currentCorners.value.map(([lng,lat])=>[lat,lng])),width=props.map.getSize().x;props.map.fitBounds(bounds,{paddingTopLeft:[Math.min(430,width*.35),60],paddingBottomRight:[Math.min(360,width*.3),90],maxZoom:19})}}
@@ -167,7 +189,7 @@ async function startProjection(){
     if(first)player.currentTime=first.start+mediaOrigin
   }
   sync()
-  if(frameReady&&currentCorners.value&&!player.seeking){fitNextFrame=false;fitCurrentFrame()}
+  if(frameReady&&currentCorners.value&&!player.seeking){fitNextFrame=false;fitCurrentFrame();centerOnDrone(true)}
   try{await player.play()}catch{error.value='请点击视频的播放按钮开始播放。'}
 }
 function fitTrack(){const segments=videoTrackSegments(points.value);if(segments.length)props.map.fitBounds(L.latLngBounds(segments.flat()),{paddingTopLeft:[80,80],paddingBottomRight:[360,90],maxZoom:18});else if(points.value[0])props.map.setView([points.value[0].latitude,points.value[0].longitude],18)}
@@ -220,7 +242,7 @@ onMounted(async()=>{
   props.map.on('move zoom viewreset',updateGeometry)
   await nextTick();await Promise.allSettled([loadVideo(),loadTrack()])
 })
-onBeforeUnmount(()=>{disposed=true;controller.abort();video.value?.pause();props.map.off('move zoom viewreset',updateGeometry);surfaceLayer?.remove();layers.remove();if(video.value){video.value.removeAttribute('src');video.value.load()}})
+onBeforeUnmount(()=>{disposed=true;controller.abort();droneModel?.dispose();video.value?.pause();props.map.off('move zoom viewreset',updateGeometry);surfaceLayer?.remove();layers.remove();if(video.value){video.value.removeAttribute('src');video.value.load()}})
 </script>
 <template>
  <section class="video-projection-panel" aria-label="视频航迹投影">
@@ -252,6 +274,7 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();video.value?.pause();props
    <label>起飞点距该地面高度（米）<input v-model="takeoffHeight" type="number" step=".1"/></label>
    <label>画面透明度<input v-model.number="opacity" type="range" min=".1" max="1" step=".05"/></label>
    <p>地形高差、镜头畸变和定位误差会影响贴合精度。画面和边框使用同一实际帧同步更新，每秒最多 {{ PROJECTION_FPS }} 次。</p>
+   <p class="model-credit">无人机模型：<a href="https://sketchfab.com/3d-models/dji-fpv-by-sdc-high-performance-drone-d471ea8c6235457b8e131842e2cf3783" target="_blank" rel="noopener noreferrer">SDC PERFORMANCE · DJI FPV</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>），已减面处理。</p>
   </details>
   </div>
   <VideoPlaybackLocation :point="position" />
@@ -259,6 +282,9 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();video.value?.pause();props
 </template>
 <style scoped>
 .video-projection-panel{position:absolute;z-index:470;left:12px;bottom:80px;width:min(390px,calc(100% - 380px));max-height:calc(100% - 160px);overflow:auto;scrollbar-width:none;padding:12px;box-sizing:border-box;border:1px solid #78b7cf66;border-radius:12px;background:var(--ui-modal-background);color:var(--ui-text);box-shadow:0 10px 30px #00182466;font-size:12px}.video-projection-panel header,.track-tools{display:flex;align-items:center;justify-content:space-between;gap:8px}.video-projection-panel header b{font-size:14px}.video-projection-panel button{padding:6px 9px;border:1px solid var(--ui-border);border-radius:6px;background:var(--ui-input);color:var(--ui-text);cursor:pointer}.video-projection-panel button:disabled{opacity:.5}.video-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:8px 0;color:var(--ui-muted)}video{display:block;width:100%;max-height:210px;background:#000}.track-tools{margin-top:8px}.track-tools label,.flat-confirm{display:flex!important;align-items:center;gap:5px}.projection-state{color:#ffdf83;line-height:1.6}.error{color:#ffa88e}.video-projection-panel details{border-top:1px solid var(--ui-border);padding-top:8px}.video-projection-panel summary{cursor:pointer;color:#72e2eb}.video-projection-panel details label{display:grid;gap:5px;margin:10px 0}.video-projection-panel input[type=number]{width:100%;box-sizing:border-box;padding:6px;border:1px solid var(--ui-border);border-radius:5px;background:var(--ui-input);color:var(--ui-text)}.video-projection-panel p{line-height:1.6}.video-projection-panel details p{color:var(--ui-muted)}@media(max-width:900px){.video-projection-panel{width:calc(100% - 320px)}}@media(max-width:700px){.video-projection-panel{left:8px;right:8px;top:60px;bottom:auto;width:auto;max-height:calc(56% - 60px)}}
+</style>
+<style>
+.projection-drone-marker{border:0;background:transparent;pointer-events:none}.projection-drone-model{position:relative;display:grid;place-items:center;width:52px;height:52px;filter:drop-shadow(0 2px 2px #00121cb3) drop-shadow(0 0 1px #eaffff)}.projection-drone-model>img{position:absolute;width:24px;height:24px;filter:brightness(0) invert(1)}.projection-drone-canvas{position:relative;display:block;width:52px;height:52px}.projection-drone-model[data-model-state=ready]>img{display:none}.model-credit a{color:#7bdeec}
 </style>
 <style scoped>
 .srt-file{position:relative;overflow:hidden;padding:6px 9px;border:1px solid var(--ui-border);border-radius:6px;background:var(--ui-input);color:var(--ui-text);cursor:pointer}.srt-file input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
