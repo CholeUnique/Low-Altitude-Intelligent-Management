@@ -5,7 +5,7 @@ import { useUserStore } from '@/stores/user'
 import { ApiBusinessError } from '@/api/client'
 import { uploadLandShp,importLandDataset,savedLandDatasets,deleteLandDataset,verifyLandDatasetPlacement,landShpFiles,type LandShpSceneCode,type LandUploadDataset } from '@/api/land-shp-upload'
 import { geometryLocation } from '@/utils/geometry-location'
-import { parseTopicShapefile,assertTopicGeometry,uploadIsPolygon,type ParsedTopicUpload } from '@/utils/topic-upload'
+import { parseTopicShapefile,uploadIsPolygon,type ParsedTopicUpload } from '@/utils/topic-upload'
 import { projectedLandShp } from '@/utils/land-shp-coordinate'
 import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
 import type { TaskGeometryFeatureCollection } from '@/api/governance-task'
@@ -36,11 +36,10 @@ async function choose(event:Event){
   if(!items.length)return
   const request=++version;error.value='';parsed.value=undefined;files.value=[];busy.value=true;step.value='正在检查文件…'
   try{
-    const parts=landShpFiles(items),shp=parts.get('shp')!,dbf=parts.get('dbf')!
+    const parts=landShpFiles(items,null),shp=parts.get('shp')!,dbf=parts.get('dbf')!
     const [shape,attributes,prj,cpg]=await Promise.all([shp.arrayBuffer(),dbf.arrayBuffer(),parts.get('prj')?.text(),parts.get('cpg')?.text()])
     if(request!==version)return
-    const preview=parseTopicShapefile({shp:shape,dbf:attributes,prj,cpg,crs:prj?'prj':'EPSG:4326',encoding:'auto'})
-    assertTopicGeometry(preview.data,2000)
+    const preview=parseTopicShapefile({shp:shape,dbf:attributes,prj,cpg,crs:prj?'prj':'EPSG:4326',encoding:'auto'},{maxBytes:null,maxFeatures:null,maxVertices:null})
     if(!uploadIsPolygon(preview.data))throw new Error(scope.value?'监管范围必须是面或多面，不能上传点、线图层。':'问题图斑必须是面或多面，不能上传点、线图层。')
     if(preview.skippedCount)throw new Error('文件含空几何或已删除记录，请清理后上传，避免遗漏图斑。')
     const projected=projectedLandShp({shp:shape,dbf:attributes,prj,cpg,crs:prj?'prj':'EPSG:4326',encoding:'auto'})
@@ -89,7 +88,7 @@ async function removeDataset(){
 <template>
   <Teleport to="body"><div v-if="open" class="land-dialog-mask"><form class="land-dialog land-shp-dialog" role="dialog" aria-modal="true" :aria-label="uploadTitle" @submit.prevent="submit"><header><h2>{{ uploadTitle }}</h2><button type="button" :disabled="busy" aria-label="关闭图斑上传" @click="emit('close')">×</button></header>
     <p>保存至后端，当前专题用户可共享查看。{{ scope?'按“监管范围”导入，仅作范围展示，不作为疑似问题或生成任务。':warning?'按“疑似问题”导入，人工审核后生成核查任务。':'按“已确认问题”导入，可逐图斑生成整改任务。' }}</p>
-    <template v-if="!dataset"><label class="land-shp-file"><Upload/><span>选择 Shapefile 文件组</span><input type="file" accept=".shp,.dbf,.shx,.prj,.cpg" multiple :disabled="busy||uncertain" @change="choose"/></label><p>至少包含同名 .shp、.dbf；建议同时选择 .shx、.prj、.cpg。仅支持面图斑，最多 2,000 个，总大小不超过 50MB。</p><ul v-if="files.length"><li v-for="file in files" :key="file.name">{{ file.name }}</li></ul><label>数据集名称<input v-model="name" maxlength="100" :disabled="busy||uncertain"/></label><p v-if="parsed">已检查 {{ parsed.data.features.length }} 个面图斑 · {{ parsed.sourceCrs }}</p></template>
+    <template v-if="!dataset"><label class="land-shp-file"><Upload/><span>选择 Shapefile 文件组</span><input type="file" accept=".shp,.dbf,.shx,.prj,.cpg" multiple :disabled="busy||uncertain" @change="choose"/></label><p>至少包含同名 .shp、.dbf；建议同时选择 .shx、.prj、.cpg。仅支持面图斑，数据量由后端校验，大数据处理可能需要更长时间。</p><ul v-if="files.length"><li v-for="file in files" :key="file.name">{{ file.name }}</li></ul><label>数据集名称<input v-model="name" maxlength="100" :disabled="busy||uncertain"/></label><p v-if="parsed">已检查 {{ parsed.data.features.length }} 个面图斑 · {{ parsed.sourceCrs }}</p></template>
     <p v-else>已保存数据集：<b>{{ dataset.datasetName }}</b> · {{ dataset.datasetNo }} · {{ dataset.featureCount }} 个要素</p>
     <template v-if="parsed&&!dataset"><p>上传前将几何统一转换为 CGCS2000 / 120°E 投影并附带匹配的 .prj，属性完整保留。请核对下方位置。</p><TaskLocationPreview :geo-json="previewGeometry" title="上传位置预览" cgcs2000 /></template>
     <label v-if="parsed&&!datasetImported">图斑名称字段（可选）<select v-model="nameField" :disabled="busy||uncertain"><option value="">自动识别，缺省使用数据集名与序号</option><option v-for="field in parsed.fields" :key="field.name" :value="field.name">{{ field.alias||field.name }}</option></select></label>

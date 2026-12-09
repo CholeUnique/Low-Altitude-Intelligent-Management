@@ -19,6 +19,7 @@ proj4.defs('EPSG:4528','+proj=tmerc +lat_0=0 +lon_0=120 +k=1 +x_0=40500000 +y_0=
 proj4.defs('EPSG:4490','+proj=longlat +ellps=GRS80 +no_defs')
 
 export interface ShpPayload {shp:ArrayBuffer;dbf:ArrayBuffer;prj?:string;cpg?:string;crs:string;encoding:string}
+export interface TopicUploadLimits {maxBytes?:number|null;maxFeatures?:number|null;maxVertices?:number|null}
 export interface ParsedTopicUpload {data:GeoJSON.FeatureCollection;sourceCrs:string;encoding:string;skippedCount:number;analyzable:boolean;fields:SpatialField[]}
 export interface UploadedTopicLayer extends ParsedTopicUpload {id:string;name:string;fileName:string;color:string;mode:'filled'|'boundary';selected:boolean;createdAt:string;origin?:'upload'|'drawing'}
 
@@ -56,13 +57,13 @@ function automaticEncoding(dbf:ArrayBuffer,structure:ReturnType<typeof dbfStruct
     return 'utf-8'
   }catch{return 'gb18030'}
 }
-export function assertTopicGeometry(data:GeoJSON.FeatureCollection,maxFeatures=SHP_MAX_FEATURES) {
+export function assertTopicGeometry(data:GeoJSON.FeatureCollection,maxFeatures:number|null=SHP_MAX_FEATURES,maxVertices:number|null=SHP_MAX_VERTICES) {
   if(data?.type!=='FeatureCollection'||!Array.isArray(data.features)||!data.features.length)throw new Error('图层没有有效要素')
-  if(data.features.length>maxFeatures)throw new Error(`图层超过 ${maxFeatures} 个要素，请分批处理`)
+  if(maxFeatures!==null&&data.features.length>maxFeatures)throw new Error(`图层超过 ${maxFeatures} 个要素，请分批处理`)
   let vertices=0
   const position=(point:unknown)=>{
     if(!Array.isArray(point)||point.length<2||!point.slice(0,2).every(value=>typeof value==='number'&&Number.isFinite(value))||Math.abs(point[0])>180||Math.abs(point[1])>90)throw new Error('转换后坐标不在有效经纬度范围内，请检查源坐标系')
-    if(++vertices>SHP_MAX_VERTICES)throw new Error('图层坐标点过多，请简化几何后重新上传')
+    if(maxVertices!==null&&++vertices>maxVertices)throw new Error('图层坐标点过多，请简化几何后重新上传')
   }
   const line=(points:unknown,min:number)=>{if(!Array.isArray(points)||points.length<min)throw new Error('图层存在不完整的线或面');points.forEach(position)}
   const polygon=(rings:unknown)=>{if(!Array.isArray(rings)||!rings.length)throw new Error('图层存在空面');rings.forEach(ring=>{line(ring,4);const points=ring as number[][];if(points[0]![0]!==points[points.length-1]![0]||points[0]![1]!==points[points.length-1]![1])throw new Error('图层存在未闭合的面边界')})}
@@ -81,10 +82,13 @@ export function assertTopicGeometry(data:GeoJSON.FeatureCollection,maxFeatures=S
   }
 }
 export function uploadIsPolygon(data:GeoJSON.FeatureCollection):data is SpatialCollection {return !!data.features.length&&data.features.every(feature=>['Polygon','MultiPolygon'].includes(feature.geometry?.type||''))}
-export function parseTopicShapefile(payload:ShpPayload):ParsedTopicUpload {
-  if(payload.shp.byteLength+payload.dbf.byteLength>SHP_MAX_BYTES)throw new Error('SHP 与 DBF 总大小不能超过 50MB')
+export function parseTopicShapefile(payload:ShpPayload,limits:TopicUploadLimits={}):ParsedTopicUpload {
+  const maxBytes=limits.maxBytes===undefined?SHP_MAX_BYTES:limits.maxBytes
+  const maxFeatures=limits.maxFeatures===undefined?SHP_MAX_FEATURES:limits.maxFeatures
+  const maxVertices=limits.maxVertices===undefined?SHP_MAX_VERTICES:limits.maxVertices
+  if(maxBytes!==null&&payload.shp.byteLength+payload.dbf.byteLength>maxBytes)throw new Error(`SHP 与 DBF 总大小不能超过 ${Math.round(maxBytes/1024/1024)}MB`)
   const structure=dbfStructure(payload.dbf)
-  if(structure.count>SHP_MAX_FEATURES)throw new Error(`单个图层最多 ${SHP_MAX_FEATURES} 条记录`)
+  if(maxFeatures!==null&&structure.count>maxFeatures)throw new Error(`单个图层最多 ${maxFeatures} 条记录`)
   const view=new DataView(payload.shp)
   if(payload.shp.byteLength<100||view.getInt32(0)!==9994||view.getInt32(24)*2!==payload.shp.byteLength)throw new Error('SHP 文件头无效或文件已截断')
   let shapeCount=0
@@ -115,7 +119,7 @@ export function parseTopicShapefile(payload:ShpPayload):ParsedTopicUpload {
     features.push({type:'Feature',id:index+1,geometry,properties})
   })
   const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features}
-  assertTopicGeometry(data)
+  assertTopicGeometry(data,maxFeatures,maxVertices)
   return {data,encoding,sourceCrs:payload.crs==='prj'?(projection.match(/(?:PROJCS|GEOGCS|PROJCRS|GEOGCRS)\s*\[\s*"([^"]+)"/i)?.[1]||'PRJ 坐标系'):payload.crs,skippedCount,analyzable:uploadIsPolygon(data),fields:[...names].filter(Boolean).map(name=>({name,alias:name,type:features.some(feature=>typeof feature.properties?.[name]==='number')?'number':'text'}))}
 }
 

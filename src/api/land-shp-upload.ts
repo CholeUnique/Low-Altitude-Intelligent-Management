@@ -23,7 +23,7 @@ export function landObjectType(scene:LandShpSceneCode, purpose?:'SCOPE') {
   if(scene===LAND_RECTIFICATION_SCENE)return 'CONFIRMED'
   throw new Error('不支持的违法用地专题。')
 }
-export function landShpFiles(files:File[]) {
+export function landShpFiles(files:File[],maxBytes:number|null=50*1024*1024) {
   const parts=new Map<string,File>(),names=new Set<string>()
   for(const file of files){
     const match=file.name.match(/^(.+)\.(shp|dbf|shx|prj|cpg)$/i)
@@ -33,11 +33,11 @@ export function landShpFiles(files:File[]) {
     parts.set(ext,file)
   }
   if(names.size!==1||!parts.has('shp')||!parts.has('dbf'))throw new Error('须选择同名的 .shp 与 .dbf 文件，可同时附带其他组件。')
-  if(files.reduce((sum,file)=>sum+file.size,0)>50*1024*1024)throw new Error('文件组总大小不能超过 50MB。')
+  if(maxBytes!==null&&files.reduce((sum,file)=>sum+file.size,0)>maxBytes)throw new Error(`文件组总大小不能超过 ${Math.round(maxBytes/1024/1024)}MB。`)
   return parts
 }
 export async function uploadLandShp(deptId:string,scene:LandShpSceneCode,files:File[],datasetName:string):Promise<LandUploadDataset> {
-  landObjectType(scene);landShpFiles(files)
+  landObjectType(scene);landShpFiles(files,null)
   const form=new FormData()
   files.forEach(file=>form.append('files',file))
   form.append('shareScope','TOPIC');form.append('topicCode',scene)

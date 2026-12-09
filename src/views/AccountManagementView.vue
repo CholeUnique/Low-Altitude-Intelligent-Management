@@ -164,6 +164,7 @@ async function savePassword() {
 const departments = ref<DepartmentInfo[]>([])
 const departmentFilters = reactive<{ keyword: string; status: number | '' }>({ keyword: '', status: '' })
 const departmentLoading = ref(false)
+const collapsedDepartmentIds = ref(new Set<string>())
 
 async function loadDepartments(silent = false) {
   if (!canManageDepartment.value) return
@@ -213,10 +214,35 @@ function departmentParentName(dept: DepartmentInfo) {
   if (!dept.parentId || String(dept.parentId) === '0') return '顶级部门'
   return departments.value.find((item) => String(item.id) === String(dept.parentId))?.name || `部门 ${dept.parentId}`
 }
+function departmentHasChildren(dept: DepartmentInfo) {
+  return managedDepartments.value.some((item) => String(item.parentId || '') === String(dept.id))
+}
+function departmentCollapsed(dept: DepartmentInfo) {
+  return collapsedDepartmentIds.value.has(String(dept.id))
+}
+function toggleDepartmentExpanded(dept: DepartmentInfo) {
+  const id = String(dept.id)
+  const next = new Set(collapsedDepartmentIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  collapsedDepartmentIds.value = next
+}
+function departmentIsVisible(dept: DepartmentInfo) {
+  const seen = new Set<string>()
+  let parentId = dept.parentId == null ? '' : String(dept.parentId)
+  while (parentId && parentId !== '0' && !seen.has(parentId)) {
+    if (collapsedDepartmentIds.value.has(parentId)) return false
+    seen.add(parentId)
+    const parent = managedDepartments.value.find((item) => String(item.id) === parentId)
+    parentId = parent?.parentId == null ? '' : String(parent.parentId)
+  }
+  return true
+}
 const departmentRows = computed(() => (isAdmin.value ? managedDepartments.value
   : managedDepartments.value.filter((dept) => String(dept.id) !== String(userStore.activeDeptId)))
   .filter((dept) => (!departmentFilters.keyword || `${dept.name} ${dept.code || ''}`.toLowerCase().includes(departmentFilters.keyword.toLowerCase()))
-    && (departmentFilters.status === '' || Number(dept.status) === departmentFilters.status))
+    && (departmentFilters.status === '' || Number(dept.status) === departmentFilters.status)
+    && departmentIsVisible(dept))
   .sort((left, right) => departmentPath(left).join('/').localeCompare(departmentPath(right).join('/'), 'zh-CN')))
 const departmentParentOptions = computed(() => isAdmin.value ? departments.value : managedDepartments.value)
 function canEditDepartment(row: DepartmentInfo) {
@@ -230,11 +256,11 @@ function canEditUser(row: CurrentUser) {
     && canDepartmentAdminManageUser(row, String(userStore.currentUser?.id || ''), managedDepartments.value.map((dept) => String(dept.id)))
 }
 
-const userFilters = reactive<{ keyword: string; role: 'ADMIN' | 'USER' | ''; status: number | ''; defaultDeptId: string }>({
+const userFilters = reactive<{ keyword: string; role: 'ADMIN' | 'USER' | ''; status: number | ''; deptId: string }>({
   keyword: '',
   role: '',
   status: '',
-  defaultDeptId: '',
+  deptId: '',
 })
 const users = ref<CurrentUser[]>([])
 const userTotal = ref(0)
@@ -252,8 +278,9 @@ async function loadUsers() {
     const result = await getUserPage({
       ...userFilters,
       role: isDepartmentAdmin.value ? 'USER' : userFilters.role,
-      defaultDeptId: isAdmin.value ? userFilters.defaultDeptId : '',
-      deptId: isAdmin.value ? undefined : userStore.activeDeptId,
+      deptId: isAdmin.value ? userFilters.deptId || undefined : userStore.activeDeptId,
+      // 管理员选部门时精确匹配用户-部门关联，与删除部门的成员校验口径一致。
+      includeChild: isAdmin.value && userFilters.deptId ? false : undefined,
       pageNum: userPageNum.value,
       pageSize: userPageSize.value,
     })
@@ -544,6 +571,10 @@ type StatusTarget =
 
 const statusTarget = ref<StatusTarget | null>(null)
 const statusBusy = ref(false)
+const deleteUserTarget = ref<CurrentUser | null>(null)
+const deleteUserBusy = ref(false)
+const deleteDepartmentTarget = ref<DepartmentInfo | null>(null)
+const deleteDepartmentBusy = ref(false)
 const statusSubject = computed(() => statusTarget.value?.kind === 'user' ? '用户' : '部门')
 const statusDescription = computed(() => {
   const target = statusTarget.value
@@ -625,15 +656,29 @@ async function submitPasswordReset() {
   }
 }
 
-async function removeUser(row: CurrentUser) {
+function removeUser(row: CurrentUser) {
   if (!canEditUser(row)) return showError(new Error('无权管理该用户'))
-  if (!window.confirm(`确认删除用户“${row.username}”吗？该操作不可撤销。`)) return
+  deleteUserTarget.value = row
+}
+
+async function confirmDeleteUser() {
+  const row = deleteUserTarget.value
+  if (!row || deleteUserBusy.value) return
+  if (!canEditUser(row)) {
+    deleteUserTarget.value = null
+    return showError(new Error('无权管理该用户'))
+  }
+  deleteUserBusy.value = true
   try {
     await deleteUser(String(row.id), isAdmin.value ? undefined : userStore.activeDeptId)
+    deleteUserTarget.value = null
     showResult('用户已删除')
     await loadUsers()
   } catch (error) {
+    deleteUserTarget.value = null
     showUserOperationError(error)
+  } finally {
+    deleteUserBusy.value = false
   }
 }
 
@@ -710,15 +755,29 @@ function toggleDepartment(row: DepartmentInfo) {
   statusTarget.value = { kind: 'department', row, nextStatus: row.status === 0 ? 1 : 0 }
 }
 
-async function removeDepartment(row: DepartmentInfo) {
+function removeDepartment(row: DepartmentInfo) {
   if (!canEditDepartment(row)) return showError(new Error('只能管理本部门下级部门'))
-  if (!window.confirm(`确认删除部门“${row.name}”吗？该操作不可撤销。`)) return
+  deleteDepartmentTarget.value = row
+}
+
+async function confirmDeleteDepartment() {
+  const row = deleteDepartmentTarget.value
+  if (!row || deleteDepartmentBusy.value) return
+  if (!canEditDepartment(row)) {
+    deleteDepartmentTarget.value = null
+    return showError(new Error('只能管理本部门下级部门'))
+  }
+  deleteDepartmentBusy.value = true
   try {
     await deleteDepartment(String(row.id), isAdmin.value ? undefined : userStore.activeDeptId)
+    deleteDepartmentTarget.value = null
     showResult('部门已删除')
     await loadDepartments()
   } catch (error) {
+    deleteDepartmentTarget.value = null
     showError(error)
+  } finally {
+    deleteDepartmentBusy.value = false
   }
 }
 
@@ -829,7 +888,7 @@ onMounted(loadProfile)
         </button>
       </aside>
 
-      <section class="management-content" :class="{ 'management-content--resource': activeSection === 'tasks' || activeSection === 'spots' }">
+      <section class="management-content" :class="{ 'management-content--resource': activeSection === 'tasks' || activeSection === 'spots', 'management-content--panel': activeSection === 'users' || activeSection === 'permissions' || activeSection === 'departments' }">
         <div v-if="notice" class="message message--success">{{ notice }}</div>
         <div v-if="errorMessage" class="message message--error">{{ errorMessage }}<button type="button" @click="errorMessage = ''">×</button></div>
 
@@ -882,9 +941,9 @@ onMounted(loadProfile)
               <input class="ui-filter-search" v-model.trim="userFilters.keyword" placeholder="搜索账号、姓名或手机号">
               <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-if="isAdmin" v-model="userFilters.role"><ElOption value="" label="全部账号角色" /><ElOption value="ADMIN" label="系统管理员" /><ElOption value="USER" label="普通用户及部门管理员" /></ElSelect>
               <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="userFilters.status"><ElOption value="" label="全部状态" /><ElOption :value="1" label="启用" /><ElOption :value="0" label="禁用" /></ElSelect>
-              <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-if="isAdmin" v-model="userFilters.defaultDeptId"><ElOption value="" label="全部部门" /><ElOption v-for="dept in departments" :key="dept.id" :value="String(dept.id)" :label="String(dept.name)" /></ElSelect>
+              <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-if="isAdmin" v-model="userFilters.deptId"><ElOption value="" label="全部部门" /><ElOption v-for="dept in departments" :key="dept.id" :value="String(dept.id)" :label="String(dept.name)" /></ElSelect>
               <button class="button button--primary" type="submit">查询</button>
-              <button class="button button--ghost" type="button" @click="Object.assign(userFilters, { keyword: '', role: '', status: '', defaultDeptId: '' }); searchUsers()">重置</button>
+              <button class="button button--ghost" type="button" @click="Object.assign(userFilters, { keyword: '', role: '', status: '', deptId: '' }); searchUsers()">重置</button>
             </form>
             <div class="table-wrap">
               <table>
@@ -927,7 +986,7 @@ onMounted(loadProfile)
                   <tr v-if="departmentLoading"><td colspan="9" class="empty-cell">正在加载部门数据…</td></tr>
                   <tr v-else-if="!departmentRows.length"><td colspan="9" class="empty-cell">暂无符合条件的部门</td></tr>
                   <tr v-for="row in departmentRows" v-else :key="row.id">
-                    <td><strong :style="{ paddingLeft: `${Math.min(departmentPath(row).length - 1, 6) * 12}px` }">{{ departmentPath(row).length > 1 ? '└ ' : '' }}{{ row.name }}</strong><small>ID：{{ row.id }}</small></td><td>{{ departmentParentName(row) }}</td><td>{{ row.code || '-' }}</td><td>{{ row.leader || '-' }}</td><td>{{ row.phone || '-' }}</td><td>{{ row.sort ?? 0 }}</td>
+                    <td><div class="department-name" :style="{ paddingLeft: `${Math.min(departmentPath(row).length - 1, 6) * 12}px` }"><button v-if="departmentHasChildren(row)" class="hierarchy-toggle" type="button" :aria-label="`${departmentCollapsed(row) ? '展开' : '收起'}${row.name}下级部门`" :aria-expanded="!departmentCollapsed(row)" @click="toggleDepartmentExpanded(row)">{{ departmentCollapsed(row) ? '+' : '−' }}</button><span v-else class="hierarchy-placeholder"></span><strong>{{ row.name }}</strong></div><small class="department-id" :style="{ paddingLeft: `${Math.min(departmentPath(row).length - 1, 6) * 12 + 23}px` }">ID：{{ row.id }}</small></td><td>{{ departmentParentName(row) }}</td><td>{{ row.code || '-' }}</td><td>{{ row.leader || '-' }}</td><td>{{ row.phone || '-' }}</td><td>{{ row.sort ?? 0 }}</td>
                     <td><span class="status" :class="row.status === 0 ? 'status--off' : 'status--on'">{{ row.status === 0 ? '停用' : '启用' }}</span></td><td>{{ formatBeijingDateTime(row.updateTime || row.createTime) }}</td>
                     <td class="row-actions"><button type="button" @click="openDepartmentEditor('view', row)">详情</button><button type="button" @click="openDepartmentEditor('edit', row)">编辑</button><button type="button" @click="toggleDepartment(row)">{{ row.status === 0 ? '启用' : '停用' }}</button><button class="danger-link" type="button" @click="removeDepartment(row)">删除</button></td>
                   </tr>
@@ -1038,6 +1097,8 @@ onMounted(loadProfile)
       </section>
     </div>
     <StatusConfirmDialog :open="!!statusTarget" :action="statusTarget?.nextStatus === 1 ? 'enable' : 'disable'" :subject="statusSubject" :target="statusTarget?.kind === 'user' ? statusTarget.row.username : statusTarget?.row.name || ''" :description="statusDescription" :disable-label="statusTarget?.kind === 'user' ? '禁用' : '停用'" :busy="statusBusy" @cancel="statusTarget = null" @confirm="confirmStatusChange" />
+    <StatusConfirmDialog :open="!!deleteUserTarget" action="delete" subject="用户" :target="deleteUserTarget?.username || ''" description="该操作不可撤销，确认后将永久删除此用户账号。" :busy="deleteUserBusy" @cancel="deleteUserTarget = null" @confirm="confirmDeleteUser" />
+    <StatusConfirmDialog :open="!!deleteDepartmentTarget" action="delete" subject="部门" :target="deleteDepartmentTarget?.name || ''" description="该操作不可撤销，确认后将永久删除此部门。" :busy="deleteDepartmentBusy" @cancel="deleteDepartmentTarget = null" @confirm="confirmDeleteDepartment" />
     <div v-if="passwordDialogOpen" class="modal-mask" @mousedown.self="closePasswordDialog">
       <section class="modal-card change-password-card" role="dialog" aria-modal="true" aria-labelledby="change-password-title" @keydown.esc.stop="closePasswordDialog">
         <header><div><h2 id="change-password-title">修改密码</h2><p>验证当前密码后设置新的登录密码</p></div><button type="button" aria-label="关闭修改密码" :disabled="busy" @click="closePasswordDialog">×</button></header>
@@ -1057,6 +1118,17 @@ onMounted(loadProfile)
 .management-content.management-content--resource { display:flex; flex-direction:column; overflow:hidden; }
 .management-content--resource :deep(.admin-resources) { flex:1; min-height:0; }
 @media (max-width:720px) { .management-body:has(.management-content--resource) { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); } }
+.management-content.management-content--panel { display:flex; flex-direction:column; overflow:hidden; }
+.management-content--panel :deep(.table-panel), .management-content--panel :deep(.permission-panel) { flex:1; min-height:0; }
+@media (max-width:720px) { .management-body:has(.management-content--panel) { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); } }
+.management-content--panel :deep(.table-panel) { display:flex; flex-direction:column; overflow:hidden; }
+.management-content--panel :deep(.filter-bar), .management-content--panel :deep(.pagination) { flex:none; }
+.management-content--panel :deep(.table-wrap) { flex:1; min-height:0; overscroll-behavior:contain; }
+.department-name { display:flex; align-items:center; gap:5px; }
+.department-id { box-sizing:border-box; }
+.hierarchy-toggle,.hierarchy-placeholder { width:18px; height:18px; flex:0 0 18px; display:inline-grid; place-items:center; }
+.hierarchy-toggle { padding:0; color:#8edff2; background:#0b3a50; border:1px solid #28647a; border-radius:3px; font-size:13px; line-height:1; cursor:pointer; }
+.hierarchy-toggle:hover { color:#fff; background:#14516a; border-color:#42b9d5; }
 .management-shell { height:100%;min-height:0;overflow:auto;color: #dceef5; background: radial-gradient(circle at 18% 0, #12394d 0, transparent 32%), #071a28; font-family: var(--ui-font); }
 .management-context { position: relative; height: 56px; padding: 0 24px; display: grid; grid-template-columns: 220px 1fr auto; align-items: center; border-bottom: 1px solid #1d6886; background: #08263aee; box-shadow: 0 3px 18px #00131e88; }
 .management-context h1,.management-context p,.page-heading h2,.page-heading p,.panel h3,.modal-card h2,.modal-card p { margin: 0; }.management-context h1 { color: #f4fbff; font-size: 23px; letter-spacing: 2px; }.management-context p { margin-top: 3px; color: #6fa7bb; font-size: 12px; }

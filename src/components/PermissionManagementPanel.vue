@@ -367,7 +367,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.permission-panel{color:var(--ui-body)}
+.permission-panel{height:100%;min-height:0;display:flex;flex-direction:column;color:var(--ui-body)}
 .permission-heading{min-height:54px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between}
 .permission-heading h2,.permission-heading p,.permission-card h3,.user-card h3{margin:0}
 .permission-heading h2{font-size:25px;color:var(--ui-text)}
@@ -375,8 +375,8 @@ onMounted(async () => {
 .button{min-height:40px;padding:0 17px;color:var(--ui-text);background:var(--ui-input);border:1px solid var(--ui-border);border-radius:var(--ui-control-radius);cursor:pointer;transition:background var(--ui-motion),border-color var(--ui-motion)}
 .button:hover:not(:disabled){background:var(--ui-hover);border-color:var(--ui-accent)}
 .button:disabled{opacity:.45;cursor:not-allowed}
-.permission-layout{display:grid;grid-template-columns:310px minmax(0,1fr);gap:18px}
-.user-card,.permission-card{min-height:680px;display:flex;flex-direction:column;overflow:hidden;background:var(--ui-panel-background);border:1px solid var(--ui-border);border-radius:var(--ui-radius);box-shadow:var(--ui-shadow)}
+.permission-layout{flex:1;min-height:0;display:grid;grid-template-columns:310px minmax(0,1fr);gap:18px}
+.user-card,.permission-card{min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--ui-panel-background);border:1px solid var(--ui-border);border-radius:var(--ui-radius);box-shadow:var(--ui-shadow)}
 .user-card>header,.selected-user-header{flex:none;min-height:68px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;background:transparent;border-bottom:1px solid var(--ui-divider)}
 .user-card>header>div{display:flex;align-items:center;gap:9px}
 .user-card h3,.permission-card h3{font-size:20px;color:var(--ui-text)}
@@ -427,7 +427,7 @@ onMounted(async () => {
 .permission-actions button.danger{color:var(--ui-danger);border-color:rgb(245 108 108 / 42%)}
 .permission-actions button.danger:hover:not(:disabled){background:rgb(245 108 108 / 12%);border-color:var(--ui-danger);color:var(--ui-danger)}
 .permission-actions button:disabled{opacity:.4;cursor:not-allowed}
-.permission-matrix{flex:1;min-height:0;overflow:auto;padding:0 16px 16px}
+.permission-matrix{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 16px}
 .matrix-head,.module-row{display:grid;grid-template-columns:220px minmax(0,1fr)}
 .matrix-head{position:sticky;top:0;z-index:2;min-height:42px;align-items:center;color:var(--ui-muted);background:var(--ui-input);border-bottom:1px solid var(--ui-divider);font-size:12px;margin:0 -16px;padding:0 16px}
 .matrix-head strong:last-child{padding-left:18px}

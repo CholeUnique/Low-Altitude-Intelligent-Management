@@ -3,6 +3,7 @@ import type { CurrentUser } from '@/types'
 
 export interface UserPageQuery {
   deptId?: string
+  includeChild?: boolean
   pageNum?: number
   pageSize?: number
   keyword?: string
@@ -69,6 +70,7 @@ export interface DepartmentInfo {
   remark?: string
   createTime?: string
   updateTime?: string
+  children?: DepartmentInfo[]
 }
 
 export interface DepartmentInput {
@@ -143,7 +145,18 @@ export function deleteUser(id: string, deptId?: string) {
 }
 
 export function getDepartmentList(query: DepartmentQuery = {}) {
-  return apiClient.post<never, DepartmentInfo[]>('/v1/dept/list', withoutEmptyFilter(query as Record<string, unknown>))
+  return apiClient.post<never, DepartmentInfo[]>('/v1/dept/list', withoutEmptyFilter(query as Record<string, unknown>)).then((items) => {
+    const flattened: DepartmentInfo[] = []
+    const visit = (nodes: DepartmentInfo[]) => {
+      for (const node of nodes || []) {
+        const { children, ...department } = node
+        flattened.push({ ...department, id: String(node.id), parentId: node.parentId == null ? undefined : String(node.parentId) })
+        if (Array.isArray(children) && children.length) visit(children)
+      }
+    }
+    visit(items || [])
+    return flattened
+  })
 }
 
 export function getDepartmentDetail(id: string, deptId?: string) {
