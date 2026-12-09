@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MapBackgroundControl from '@/components/collection/CollectionBasemapControl.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { myTaskWorkState } from '@/utils/task-workflow-state'
@@ -13,6 +14,7 @@ import { LAND_WARNING_SCENE, LAND_SCENE_CONFIG, type LandSceneCode, type LandTas
 import { landStageLabels, landTaskStatusLabels, formatLandTime, formatLandMetric } from '@/utils/land-supervision'
 import { landSupervisionEnabled, listAllLandTaskRanges } from '@/api/land-supervision'
 import '@/styles/land-supervision.scss'
+const backdropMap=ref<InstanceType<typeof LandSceneMap>>()
 const props=defineProps<{sceneCode:LandSceneCode}>()
 const store=useLandSupervisionStore(),user=useUserStore(),router=useRouter()
 const warning=computed(()=>props.sceneCode===LAND_WARNING_SCENE)
@@ -31,7 +33,10 @@ let rangesRequest=0
 let request=0,queryTimer:ReturnType<typeof setTimeout>|undefined
 const imagery=computed(()=>services.value.find(s=>String(s.id)===imageryId.value))
 const stats=computed(()=>result.value?.statistics)
+const statisticsFailure=computed(()=>result.value?.warnings?.find(message=>message.startsWith('场景统计：')))
+
 const overviewMetrics=[{key:'taskCount',name:'任务总数',unit:'个'},{key:'taskStatus1',name:'执行中',unit:'个'},{key:'taskStatus5',name:'已完成',unit:'个'}] as const
+const visibleMetrics=computed(()=>[...overviewMetrics,...sceneConfig.value.metrics].filter(metric=>formatLandMetric(stats.value?.[metric.key],metric.unit)!=='—'))
 const stageOptions=computed(()=>!store.demo?Object.keys(landTaskStatusLabels):warning.value?['DISPATCH','INSPECTION','CONFIRM','TRANSFERRED','CLOSED']:['DISPATCH','RECTIFY','REVIEW','CLOSED'])
 const stageLabel=(value:string)=>store.demo?landStageLabels[value as keyof typeof landStageLabels]:landTaskStatusLabels[value]
 const taskGeometry=computed(()=>selected.value?.geometry)
@@ -121,14 +126,14 @@ onBeforeUnmount(()=>{request++;rangesRequest++;selectionRequest++;mapSelectionRe
     <div v-if="store.demo" class="land-demo-banner">任务及流转均为演示样例，刷新后可能重置；后台配置的负责人在接口接入后生效。</div>
     <div class="land-topic-layout">
       <main class="land-map-panel" :aria-busy="rangesLoading">
-        <LandSceneMap :regions="[]" :tasks="mapTasks" all-tasks :selected-id="selected?.id" :focus="focus" :imagery="imagery" @select="chooseMapTask" />
-        <nav class="land-map-toolbar" aria-label="场景地图操作"><label><Picture />背景影像<ElSelect v-model="imageryId" :empty-values="[null,undefined]" class="system-select land-imagery-select" popper-class="system-select-options" aria-label="背景影像"><ElOption value="" label="天地图底图" /><ElOption v-for="service in services" :key="String(service.id)" :value="String(service.id)" :label="service.name" /></ElSelect></label></nav>
+        <LandSceneMap ref="backdropMap" :background-controls="true" :regions="[]" :tasks="mapTasks" all-tasks :selected-id="selected?.id" :focus="focus" :imagery="imagery" @select="chooseMapTask" />
+        <nav class="land-map-toolbar" aria-label="场景地图操作"><MapBackgroundControl v-if="backdropMap?.map" :map="backdropMap.map"/></nav>
         <div v-if="error||rangesError" class="land-map-notice" role="alert">{{ error||rangesError }}<button v-if="!store.demo&&!landSupervisionEnabled" @click="demo">查看交互演示</button></div>
         <div v-if="imageError" class="land-image-error">影像目录：{{ imageError }}</div>
         <article v-if="selected" class="land-selected-card"><header><h2>{{ selected.name }}</h2><button aria-label="关闭选中图斑" @click="selected=undefined;selectionRequest++">×</button></header><p>{{ selected.taskNo }} · {{ selected.statusLabel||landStageLabels[selected.stage] }} · {{ Number.isFinite(selected.areaSqm)?(selected.areaSqm/666.6666667).toFixed(2):'—' }} 亩</p><p v-if="selected.description">{{ selected.description }}</p><p v-if="taskContextError" class="land-error" role="alert">{{ taskContextError }}</p><p v-if="!selected.geometry">{{ selected.geometryIssue||'后端尚未返回任务面范围，当前无法地图定位。' }}</p><footer><button @click="router.push({name:'task-detail',params:{taskId:selected.id}})">任务详情</button><button :disabled="!selected.geometry||taskContextLoading" @click="comparison=true"><Picture />历史影像对比</button><button v-if="canOpenSelectedTask" class="primary" @click="openTask(selected)">进入工作台 →</button></footer></article>
       </main>
       <aside class="land-right-panel" :class="{'statistics-collapsed':statisticsCollapsed,'tasks-collapsed':tasksCollapsed}">
-        <section class="land-statistics land-panel" :class="{'panel-collapsed':statisticsCollapsed}"><header><button class="land-panel-toggle" :aria-expanded="!statisticsCollapsed" @click="statisticsCollapsed=!statisticsCollapsed"><h2>场景统计</h2><span>{{ statisticsCollapsed?'＋':'−' }}</span></button></header><div class="land-stat-grid"><div v-for="metric in [...overviewMetrics,...sceneConfig.metrics]" :key="metric.key"><span>{{ metric.name }}</span><div class="land-stat-value"><b>{{ formatLandMetric(stats?.[metric.key],metric.unit) }}</b><small>{{ metric.unit }}</small></div></div></div></section>
+        <section class="land-statistics land-panel" :class="{'panel-collapsed':statisticsCollapsed}"><header><button class="land-panel-toggle" :aria-expanded="!statisticsCollapsed" @click="statisticsCollapsed=!statisticsCollapsed"><h2>场景统计</h2><span>{{ statisticsCollapsed?'＋':'−' }}</span></button></header><div class="land-stat-grid"><div v-for="metric in visibleMetrics" :key="metric.key"><span>{{ metric.name }}</span><div class="land-stat-value"><b>{{ formatLandMetric(stats?.[metric.key],metric.unit) }}</b><small>{{ metric.unit }}</small></div></div></div><p v-if="busy&&!visibleMetrics.length" role="status">正在读取统计…</p><p v-else-if="statisticsFailure" class="land-error" role="alert">{{ statisticsFailure }}</p></section>
         <section class="land-task-panel land-panel" :class="{'panel-collapsed':tasksCollapsed}"><header><button class="land-panel-toggle" :aria-expanded="!tasksCollapsed" @click="tasksCollapsed=!tasksCollapsed"><h2>{{ warning?'核查任务':'整改任务' }}</h2><span>{{ tasksCollapsed?'＋':'−' }}</span></button></header><div class="land-task-filters"><input v-model="keyword" placeholder="搜索任务名称、编号" aria-label="搜索场景任务" /><ElSelect v-model="stage" :empty-values="[null,undefined]" class="system-select" popper-class="system-select-options" aria-label="筛选任务状态"><ElOption value="" label="全部状态" /><ElOption v-for="value in stageOptions" :key="value" :value="value" :label="stageLabel(value)" /></ElSelect></div><div ref="taskItems" class="land-task-items" :aria-busy="busy"><p v-if="busy" class="land-loading" role="status">正在加载…</p><p v-else-if="!result?.records.length">当前条件下暂无任务</p><button v-for="task in result?.records||[]" :key="task.id" class="land-task-item" :data-task-id="task.id" :class="{selected:selected?.id===task.id}" @click="chooseTask(task)"><span class="land-task-title">{{ task.name }}</span><span class="land-task-stage">{{ task.statusLabel||landStageLabels[task.stage] }}</span><small>{{ task.taskNo }} · {{ task.currentHandlerName||'未指定' }}</small><small v-if="task.deadline">期限：{{ formatLandTime(task.deadline) }}</small></button></div><footer class="land-pagination"><button :disabled="pageNum===1||busy" @click="pageNum--;loadPage()">上一页</button><span>{{ pageNum }} / {{ Math.max(1,Math.ceil((result?.total||0)/10)) }}</span><button :disabled="pageNum*10>=(result?.total||0)||busy" @click="pageNum++;loadPage()">下一页</button></footer></section>
       </aside>
     </div>

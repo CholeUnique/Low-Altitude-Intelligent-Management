@@ -6,13 +6,14 @@ import {parse,compileScript} from '@vue/compiler-sfc'
 
 function load(code,deps){const module={exports:{}};new Function('require','module','exports',ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert(name in deps,`Missing dependency ${name}`);return deps[name]},module,module.exports);return module.exports}
 const types=load(readFileSync('src/types/land-supervision.ts','utf8'),{})
+const landUtils=load(readFileSync('src/utils/land-supervision.ts','utf8'),{'@/types/land-supervision':types})
 const workflowState=load(readFileSync('src/utils/task-workflow-state.ts','utf8'),{'../workspace/config/non-grain-workflow':{NON_GRAIN_WORKFLOW:[]}})
 const scene=types.LAND_WARNING_SCENE
 const shape={type:'Polygon',coordinates:[[[119.9,32.5],[119.91,32.5],[119.91,32.51],[119.9,32.5]]]}
 const rows=Array.from({length:25},(_,i)=>({id:String(i+1),sceneCode:scene,name:`任务 ${i+1}`,geometry:shape,history:[],stage:'DISPATCH'}))
 const routes=[],pages=[]
 const store={demo:false,objects:()=>assert.fail('The regulatory page must not load scope objects'),page:async(_,regions,keyword,stage,pageNum=1)=>{pages.push({keyword,stage,pageNum});return {records:rows.slice((pageNum-1)*10,pageNum*10),total:rows.length}},detail:async id=>({...rows.find(item=>item.id===id),beforeImageId:`before-${id}`,afterImageId:`after-${id}`})}
-const base={'@/workspace-components/spot-identification/ManualSpotCreatePanel.vue':{},'@/workspace-components/spot-identification/SpotDistributionMap.vue':{},'@/utils/task-workflow-state':workflowState,'@/api/task-workflow':{getTaskWorkflow:async()=>({timeline:[{assigneeId:'viewer',status:'COMPLETED'}]})},vue:Vue,'vue-router':{useRouter:()=>({push:route=>routes.push(route),currentRoute:{value:{fullPath:'/recognition/topics?topic=ILLEGAL_LAND_EARLY_WARN&view=recognition'}}})},'@element-plus/icons-vue':{},'@/components/land-supervision/LandSceneMap.vue':{},'@/components/land-supervision/LandShpUploadDialog.vue':{},'@/stores/land-supervision':{useLandSupervisionStore:()=>store},'@/stores/user':{useUserStore:()=>({currentUser:{id:'viewer'},activeDeptId:'2',hasPermission:()=>true})},'@/api/map-service':{listEnabledMapServices:async()=>[]},'@/utils/geographic-topic':{},'@/types/land-supervision':types,'@/utils/land-supervision':{},'@/styles/land-supervision.scss':{}}
+const base={'@/workspace-components/spot-identification/ManualSpotCreatePanel.vue':{},'@/workspace-components/spot-identification/SpotDistributionMap.vue':{},'@/utils/task-workflow-state':workflowState,'@/api/task-workflow':{getTaskWorkflow:async()=>({timeline:[{assigneeId:'viewer',status:'COMPLETED'}]})},vue:Vue,'vue-router':{useRouter:()=>({push:route=>routes.push(route),currentRoute:{value:{fullPath:'/recognition/topics?topic=ILLEGAL_LAND_EARLY_WARN&view=recognition'}}})},'@element-plus/icons-vue':{},'@/components/collection/CollectionBasemapControl.vue':{},'@/components/land-supervision/LandSceneMap.vue':{},'@/components/land-supervision/LandShpUploadDialog.vue':{},'@/stores/land-supervision':{useLandSupervisionStore:()=>store},'@/stores/user':{useUserStore:()=>({currentUser:{id:'viewer'},activeDeptId:'2',hasPermission:()=>true})},'@/api/map-service':{listEnabledMapServices:async()=>[]},'@/utils/geographic-topic':{},'@/types/land-supervision':types,'@/utils/land-supervision':landUtils,'@/styles/land-supervision.scss':{}}
 const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null})
 function mount(file,deps,expose,props){
   const source=readFileSync(file,'utf8').replace('</script>',`defineExpose({${expose}});\n</script>`)
@@ -24,10 +25,15 @@ function mount(file,deps,expose,props){
   return {app,get vm(){return vm}}
 }
 const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await Vue.nextTick()}}
-const overview=mount('src/views/LandSupervisionTopicView.vue',{...base,'@/components/land-supervision/LandImageComparison.vue':{},'@/api/land-supervision':{landSupervisionEnabled:true,listAllLandTaskRanges:async()=>rows}},'allTasks,result,selected,keyword,stage,pageNum,chooseTask,chooseMapTask,beforeId,afterId,tasksCollapsed,taskContextLoading,canOpenSelectedTask,openTask',{sceneCode:scene})
+const overview=mount('src/views/LandSupervisionTopicView.vue',{...base,'@/components/land-supervision/LandImageComparison.vue':{},'@/api/land-supervision':{landSupervisionEnabled:true,listAllLandTaskRanges:async()=>rows}},'allTasks,result,selected,keyword,stage,pageNum,chooseTask,chooseMapTask,beforeId,afterId,tasksCollapsed,taskContextLoading,canOpenSelectedTask,openTask,visibleMetrics',{sceneCode:scene})
 await flush()
 assert.equal(overview.vm.allTasks.length,25)
 assert.equal(overview.vm.result.records.length,10)
+overview.vm.result={...overview.vm.result,statistics:{taskCount:7,taskStatus5:0},warnings:[]}
+assert.deepEqual(overview.vm.visibleMetrics.map(item=>item.key),['taskCount','taskStatus5'],'Missing metrics are omitted while a real zero remains visible')
+overview.vm.result={...overview.vm.result,statistics:{taskCount:7,violationArea:0,abnormalCount:2,earlyWarnCount:-1}}
+assert.deepEqual(overview.vm.visibleMetrics.map(item=>item.key),['taskCount','abnormalCount','violationArea'],'Returned specialty metrics display automatically; invalid negative counts remain hidden')
+
 await overview.vm.chooseTask(rows[2])
 assert.equal(overview.vm.canOpenSelectedTask,false,'仅可查看任务的用户不获得工作台入口');overview.vm.openTask(overview.vm.selected);assert.equal(routes.length,0);
 overview.vm.selected={...overview.vm.selected,workflow:{timeline:[{assigneeId:'viewer',status:'COMPLETED'}]}};assert.equal(overview.vm.canOpenSelectedTask,true,'本人已办节点允许回看工作台');

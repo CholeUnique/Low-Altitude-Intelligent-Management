@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import SidebarCollapseButton from '@/components/SidebarCollapseButton.vue'
+import SidebarSubmenu from '@/components/SidebarSubmenu.vue'
+import { useSidebarCollapse } from '@/composables/useSidebarCollapse'
+import '@/styles/collapsible-sidebar.css'
+const sidebarCollapsed=useSidebarCollapse()
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Cpu, DocumentChecked, Files, MapLocation } from '@element-plus/icons-vue'
@@ -169,17 +174,17 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
 </script>
 <template>
   <div class="recognition-page" :data-map-labels="mode==='topics'?'layer':undefined">
-    <main>
-      <aside>
+    <main :style="sidebarCollapsed?{gridTemplateColumns:'64px minmax(0,1fr)'}:undefined">
+      <aside class="app-sidebar" :class="{'is-collapsed':sidebarCollapsed}">
         <nav>
           <template v-for="item in recognitionNavItems" :key="item.key">
             <div v-if="item.key==='topics'" class="topic-menu-row topic-primary-row">
-              <button class="topic-primary-button" :class="{active:mode==='topics'}" :aria-expanded="mode==='topics'&&topicsExpanded" @click="setMode('topics')"><i aria-hidden="true"><MapLocation /></i><span><b>专题分析</b></span><em>›</em></button>
+              <button title="专题分析" aria-label="专题分析" class="topic-primary-button sidebar-nav-button" :class="{active:mode==='topics'}" :aria-expanded="mode==='topics'&&topicsExpanded" @click="setMode('topics')"><i aria-hidden="true"><MapLocation /></i><span><b>专题分析</b></span><em>›</em></button>
             </div>
-            <button v-else class="primary-nav-button" :class="{ active: mode === item.key }" @click="setMode(item.key)"><i aria-hidden="true">
+            <button v-else :title="item.label" :aria-label="item.label" class="primary-nav-button sidebar-nav-button" :class="{ active: mode === item.key }" @click="setMode(item.key)"><i aria-hidden="true">
                 <component :is="item.icon" />
               </i><span><b>{{ item.label }}</b></span><em>›</em></button>
-            <div v-if="item.key==='topics'&&mode==='topics'&&topicsExpanded" class="recognition-task-submenu topic-root-menu" aria-label="专题分析目录">
+            <SidebarSubmenu v-if="item.key==='topics'&&mode==='topics'&&topicsExpanded" :collapsed="sidebarCollapsed"><div class="recognition-task-submenu topic-root-menu" aria-label="专题分析目录">
               <template v-for="topic in visibleTopics" :key="topic.id">
                 <button class="task-button" :class="{selected:selectedTopic?.id===topic.id,'land-topic-button':isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id)}" :title="topic.name" :aria-label="topic.name" :aria-current="selectedTopic?.id===topic.id&&topic.id!==FACILITIES_TOPIC_ID?'page':undefined" @click="selectTopic(topic.id)"><b>{{ topic.name }}</b></button>
                 <div v-if="topic.id===FACILITIES_TOPIC_ID&&selectedTopic?.id===topic.id" class="topic-scene-menu facility-submenu" aria-label="工程设施管理">
@@ -193,21 +198,21 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
                   <button :class="{selected:route.query.view==='recognition'}" @click="selectLandPage(topic.id,true)">分析管理</button>
                 </div>
               </template>
-            </div>
-            <div v-if="item.key === 'spots' && mode === 'spots'"
+            </div></SidebarSubmenu>
+            <SidebarSubmenu v-if="item.key === 'spots' && mode === 'spots'" :collapsed="sidebarCollapsed"><div
               class="recognition-task-submenu recognition-analysis-submenu">
               <button v-for="analysis in recognitionAnalysisItems" :key="analysis.key" class="task-button"
                 :class="{ selected: activeRecognitionMode === analysis.key, unavailable: analysis.disabled }"
                 :disabled="analysis.disabled" @click="setRecognitionMode(analysis.key)"><b>{{ analysis.label
                   }}</b></button>
-            </div>
-            <div v-if="item.key === 'data' && mode === 'data'"
+            </div></SidebarSubmenu>
+            <SidebarSubmenu v-if="item.key === 'data' && mode === 'data'" :collapsed="sidebarCollapsed"><div
               class="recognition-task-submenu recognition-data-submenu">
               <button v-for="tab in dataNavItems" :key="tab.key" class="task-button" :class="{selected:activeDataTab===tab.key,unavailable:tab.disabled}" :disabled="tab.disabled" @click="setDataTab(tab.key)"><b>{{ tab.label }}</b></button>
-            </div>
+            </div></SidebarSubmenu>
           </template>
         </nav>
-      </aside>
+      <SidebarCollapseButton/></aside>
       <section class="recognition-content">
         <SpotIdentificationPanel v-if="mode === 'spots' && activeRecognitionMode === 'scene'" :task="selected"
           :tasks="governanceTasks" :selected-task-id="selectedId" :task-loading="loading" :task-error="error"

@@ -1,0 +1,9 @@
+DJI FPV by SDC - High performance drone
+Author: SDC PERFORMANCE (https://sketchfab.com/3Duae)
+Source: https://sketchfab.com/3d-models/dji-fpv-by-sdc-high-performance-drone-d471ea8c6235457b8e131842e2cf3783
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Modified for this application's map marker: mesh decimation, baked transforms,
+normalized size, calibrated rotor-centre pivot/level attitude, simplified materials and removed texture coordinates/texture.
+Original model attribution is also retained inside drone-map.glb.

@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import MapBackgroundControl from '@/components/collection/CollectionBasemapControl.vue'
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Raw } from 'vue'
 import L from 'leaflet'
+import { styleMapOverlay } from '@/utils/map-overlay-style'
 import { arcgisToGeoJSON } from '@terraformer/arcgis'
 import TopicAdministrativeTree from '@/components/TopicAdministrativeTree.vue'
 import type { RegionSelection } from '@/api/region-clip'
@@ -57,6 +59,10 @@ function updateUploads(items:UploadedTopicLayer[]){uploadedLayers.value=items;re
 const topicStore = useGeographicTopicsStore()
 const root = ref<HTMLElement>(), canvas = ref<HTMLElement>()
 const layers = ref<TopicLayer[]>([])
+const imageryOpacity=ref<Record<string,number>>({}),imageryOrder=ref<string[]>([])
+function applyImageryStyles(){const order=[...imageryOrder.value,...imageryLayers.value.filter(item=>item.visible&&!imageryOrder.value.includes(item.key)).map(item=>item.key)];order.forEach((key,index)=>{const item=layers.value.find(row=>row.key===key);if(item?.visible&&item.handle)styleMapOverlay(item.handle.layer,imageryOpacity.value[key]??1,index+1)})}
+function bringImageryToFront(key:string){imageryOrder.value=[...imageryOrder.value.filter(value=>value!==key),key];applyImageryStyles()}
+
 const legendCollapsed=ref(false)
 const analysisLegend=ref<SpatialResultLegend[]>([])
 const resultLayerKeys=ref<string[]>([])
@@ -698,15 +704,16 @@ async function setVisible(item: TopicLayer, visible: boolean, remember = false) 
   clearFeatureSelection()
   if (remember) topicStore.setPreference(props.topic.id,item.key,{visible})
   item.visible = visible
+  if(item.role==='imagery'){imageryOrder.value=imageryOrder.value.filter(key=>key!==item.key);if(visible)imageryOrder.value.push(item.key)}
   item.analysisHidden = false
   if (visible) {
     let job = inFlight.get(item.key)
     if (!job) { job = prepare(item); inFlight.set(item.key, job); void job.finally(() => { if (inFlight.get(item.key) === job) inFlight.delete(item.key) }) }
     await job
-    if (layers.value.some(layer => layer === item)) { applyFilter(item);syncPublishedLayer(item) }
+    if (layers.value.some(layer => layer === item)) { applyFilter(item);syncPublishedLayer(item);if(item.role==='imagery')applyImageryStyles() }
   } else {item.handle?.layer.remove();regionClipDisplays.get(item.key)?.layer.remove()}
 }
-async function selectImagery(key: string) { await Promise.all(imageryLayers.value.map(item => setVisible(item, item.key === key,true))) }
+
 let initialSceneScope=''
 let preloadTimer:ReturnType<typeof setTimeout>|undefined
 function preloadFarmlandLayers(){
@@ -807,8 +814,6 @@ onMounted(() => {
   featureHover=createTopicFeatureHover(map,hoverTargets,()=>drawingToolActive.value||configOpen.value||overlayOpen.value||uploadDialogOpen.value)
   map.on('click',identifyFeature)
   toolsMap.value = markRaw(map)
-  const token = import.meta.env.VITE_TIANDITU_TOKEN
-  if (token) L.tileLayer(`https://t{s}.tianditu.gov.cn/img_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=img&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILECOL={x}&TILEROW={y}&TILEMATRIX={z}&tk=${token}`, {subdomains:['0','1','2','3','4','5','6','7'],maxNativeZoom:18,maxZoom:22,updateWhenIdle:true,updateWhenZooming:false,keepBuffer:2}).addTo(map)
   resizeObserver = new ResizeObserver(() => map?.invalidateSize({pan:false})); resizeObserver.observe(canvas.value)
   document.addEventListener('fullscreenchange', updateFullscreen)
   void loadData()
@@ -826,7 +831,7 @@ const statisticsCollapsed = ref(false)
     <TopicMapToolbar v-if="toolsMap" :key="uploadScope" :map="toolsMap" :load-drawing="loadDrawing" :suspended="configOpen || overlayOpen || uploadDialogOpen" :coverage-enabled="topic.id===HIGH_STANDARD_TOPIC_ID" :analysis-label="isFarmland?'高标田与永农对比分析':undefined" @drawing="setDrawingTool" @overlay="openOverlay('difference')" @coverage="openOverlay('coverage')">
       <button v-if="topic.id===HIGH_STANDARD_TOPIC_ID" type="button" aria-label="上传 SHP 图层" title="上传 SHP 图层" @click="openUpload()"><UploadIcon aria-hidden="true" /><span>上传</span></button>
       <button :aria-label="fullscreen ? '退出全屏' : '全屏展示'" :title="fullscreen ? '退出全屏' : '全屏展示'" @click="toggleFullscreen"><FullScreen /></button>
-      <button :class="{active:configOpen}" :aria-expanded="configOpen" title="场景配置" @click="configOpen = !configOpen"><Setting /><span>场景配置</span></button>
+      <MapBackgroundControl :map="toolsMap" :imagery-enabled="false"/><button :class="{active:configOpen}" :aria-expanded="configOpen" title="增加影像" @click="configOpen = !configOpen"><Setting /><span>增加影像</span></button>
     </TopicMapToolbar>
     <div v-if="error" class="topic-status" role="alert">{{ error }}<button @click="loadData">重试</button></div>
     <div v-else-if="pending" class="topic-status" role="status">正在准备专题数据…</div>
@@ -877,11 +882,11 @@ const statisticsCollapsed = ref(false)
     </aside>
     <TopicMapLegend :groups="mapLegendGroups" interactive @select="locateLegend" />
     <TopicAnalysisProgress v-if="regionClipBusy || regionStatisticsBusy" :title="regionClipBusy?'行政区筛选中':'区域统计计算中'" :message="regionClipBusy?(regionClipMessage||'正在读取符合条件的地块…'):regionStatisticsMessage" :progress="regionClipBusy?regionClipProgress:regionStatisticsProgress" />
-    <Transition name="topic-drawer"><aside v-if="configOpen" class="topic-config" aria-label="场景配置">
-      <header><div><small>SCENE SETTINGS</small><h2>场景配置</h2></div><button aria-label="关闭场景配置" @click="configOpen=false"><Close /></button></header>
+    <Transition name="topic-drawer"><aside v-if="configOpen" class="topic-config" aria-label="影像图层">
+      <header><div><small>IMAGERY LAYERS</small><h2>影像图层</h2></div><button aria-label="关闭影像图层" @click="configOpen=false"><Close /></button></header>
       <div class="config-body">
         <p v-if="topicStore.storageError" role="alert">{{ topicStore.storageError }}</p>
-        <section><h3>背景影像</h3><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="背景影像" :model-value="imageryLayers.find(item=>item.visible)?.key || ''" @change="selectImagery(String($event))"><ElOption value="" label="仅基础底图" /><ElOption v-for="item in imageryLayers" :key="item.key" :value="item.key" :label="String(item.service.name)" /></ElSelect></section>
+        <section><h3>影像叠加 <small>可选择多层</small></h3><article v-for="item in imageryLayers" :key="item.key"><label class="imagery-layer-choice"><input type="checkbox" :checked="item.visible" @change="setVisible(item,($event.target as HTMLInputElement).checked,true)"/><span>{{ item.service.name }}</span><small v-if="item.pending">加载中…</small></label><p v-if="item.error" role="alert">{{ item.error }}</p><div v-if="item.visible" class="imagery-layer-options"><input type="range" min="0.1" max="1" step="0.1" :value="imageryOpacity[item.key]??1" :aria-label="`${item.service.name}透明度`" @input="imageryOpacity[item.key]=Number(($event.target as HTMLInputElement).value);applyImageryStyles()"/><button type="button" @click="bringImageryToFront(item.key)">置顶</button><button type="button" :aria-label="`移除${item.service.name}`" @click="setVisible(item,false,true)">×</button></div></article></section>
 
       </div>
     </aside></Transition>
@@ -889,6 +894,8 @@ const statisticsCollapsed = ref(false)
 </template>
 
 <style scoped>
+.imagery-layer-options{display:flex;gap:8px;align-items:center;padding:0 0 9px 22px}.imagery-layer-options input{min-width:60px;flex:1;accent-color:#38cbdc}.imagery-layer-options button{padding:3px 7px;border:1px solid #527c9155;border-radius:4px;background:var(--ui-input);color:var(--ui-text);cursor:pointer}.imagery-layer-choice{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #527c912b;cursor:pointer}.imagery-layer-choice span{flex:1;min-width:0;overflow-wrap:anywhere}.imagery-layer-choice small{color:#8ec9d2}
+
 .topic-service-picker{display:grid;flex:none;gap:6px;margin:12px 12px 0;color:#b9dce5;font-size:12px}.topic-service-picker .system-select{width:100%}.topic-service-picker small{color:#9dbbc7}
 .region-clip-summary{flex:none;margin:10px 12px 0;padding:10px;border:1px solid #6bc6df40;border-radius:6px;background:#173e5180;font-size:12px;max-height:150px;overflow:auto}.region-clip-summary>div{display:flex;align-items:center;justify-content:space-between;gap:8px}.region-clip-summary b{font-size:14px;font-weight:500}.region-clip-summary button{padding:2px 0;border:0;background:none;color:#7de1e9;font-size:12px;cursor:pointer}.geographic-topics .region-clip-summary p{margin:6px 0 0;font-size:12px}.region-clip-summary details{margin-top:6px;color:#ffba98}.region-clip-summary details p{color:#ffba98;overflow-wrap:anywhere}.region-clip-switch{display:flex;align-items:center;gap:8px;padding-bottom:10px;color:#86e1e7;font-size:12px;cursor:pointer}.geographic-topics .region-clip-layer-state{margin:0 0 8px;color:#8bd9cf;font-size:12px}.geographic-topics .region-clip-layer-state.is-error{color:#ffba98}
 .geographic-topics{--details-width:320px;--left-panel-top:110px;--left-panel-bottom:22px;--details-height:clamp(200px,calc((100% - var(--left-panel-top) - var(--left-panel-bottom)) * .68),560px)}.topic-details-toggle{position:absolute;z-index:515;left:calc(20px + var(--details-width));top:calc(var(--left-panel-top) + 10px);display:flex;align-items:center;justify-content:center;width:24px;height:44px;padding:0;border:1px solid #78b8ce40;border-left:0;border-radius:0 7px 7px 0;background:#103745ee;color:#c8edf7;font-size:26px;line-height:1;cursor:pointer;transition:left .24s ease}.topic-details-toggle.collapsed{left:0}.topic-legend{transition:translate .24s ease,opacity .24s ease}.topic-legend.is-collapsed{translate:calc(-100% - 24px) 0;opacity:0;pointer-events:none}@media(max-width:1100px){.geographic-topics{--details-width:300px;--left-panel-top:160px}}@media(prefers-reduced-motion:reduce){.topic-details-toggle,.topic-legend{transition:none}}

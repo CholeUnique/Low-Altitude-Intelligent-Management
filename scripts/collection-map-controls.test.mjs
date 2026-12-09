@@ -60,17 +60,28 @@ const layers=[],pending=new Map()
 const layer=name=>{const value={name,removed:false,addTo(){value.added=true;return value},remove(){value.removed=true;return value}};layers.push(value);return value}
 const map={getPane:()=>({style:{}}),createPane:()=>({style:{}}),getBounds:()=> 'current-viewport'}
 const Basemap=component('src/components/collection/CollectionBasemapControl.vue',{
+  '@/utils/map-overlay-style':load(readFileSync('src/utils/map-overlay-style.ts','utf8')),
   leaflet:{__esModule:true,default:{layerGroup:()=>layer('basic'),tileLayer:()=>layer('tile')}},'@/stores/user':{useUserStore:()=>user},
   '@/api/map-service':{listEnabledMapServices:async dept=>{catalogCalls++;assert.equal(dept,'dept-A');return [{id:'a',name:'影像A',type:'WMTS'},{id:'b',name:'影像B',type:'XYZ'},{id:'vector',name:'行政区划',type:'ARCGIS_MAPSERVER'}]}},
   '@/utils/map-service-layer':{MAP_SERVICE_IMAGERY_PANE:'imagery',inspectMapService:async service=>{if(service.id==='b')throw Error('temporary metadata error');return {isImagery:service.id!=='vector'}},createMapServiceLayer:async service=>{const request=deferred();pending.set(service.id,request);return request.promise}},
 })
 const mapRoot=node('root'),mapApp=renderer.createApp(Basemap,{map});mapApp.mount(mapRoot);await tick();assert.equal(catalogCalls,0,'Do not fetch the imagery catalog on every page visit')
 const button=name=>all(mapRoot,item=>item.type==='button'&&text(item)===name)[0]
-button('▧ 切换底图').props.onClick();await tick();assert.equal(catalogCalls,1);assert(button('影像B'),'Explicit imagery protocols remain selectable when metadata probing is temporarily unavailable');assert(!button('行政区划'))
-button('电子底图').props.onClick();await tick();assert(layers.filter(item=>item.name==='basic').at(-1).added)
-button('▧ 切换底图').props.onClick();await tick();button('影像A').props.onClick();button('影像B').props.onClick();await tick()
+button('▧ 切换底图').props.onClick();await tick();assert.equal(catalogCalls,0,'Switching basic maps does not fetch the imagery catalog')
+button('电子底图').props.onClick();await tick()
+const imageryButton=()=>all(mapRoot,item=>item.type==='button'&&item.props['aria-label']==='增加影像')[0]
+imageryButton().props.onClick();await tick();assert.equal(catalogCalls,1)
+const checkbox=name=>{const label=all(mapRoot,item=>item.type==='label'&&text(item)===name)[0];return all(label,item=>item.type==='input')[0]}
+assert(checkbox('影像B'),'Explicit imagery remains available when metadata probing fails')
+checkbox('影像A').props.onChange();checkbox('影像B').props.onChange();await tick()
 const a=layer('A'),b=layer('B');pending.get('b').resolve({layer:b});await tick();pending.get('a').resolve({layer:a});await tick()
-assert(b.added&&!b.removed);assert(a.removed&&!a.added,'A late imagery response cannot replace the latest selection')
-button('▧ 切换底图').props.onClick();await tick();assert.equal(button('影像B').props['aria-pressed'],true);assert.equal(catalogCalls,1)
+assert(b.added&&!b.removed);assert(a.added&&!a.removed,'Independent imagery requests keep both selected layers')
+button('▧ 切换底图').props.onClick();await tick();button('卫星底图').props.onClick();await tick()
+assert(!a.removed&&!b.removed,'Changing the basemap must preserve all imagery overlays')
+imageryButton().props.onClick();await tick();assert.equal(checkbox('影像A').props.checked,true);assert.equal(checkbox('影像B').props.checked,true)
+checkbox('影像A').props.onChange();await tick();assert(a.removed&&!b.removed,'Removing one overlay preserves other layers')
+checkbox('影像A').props.onChange();await tick();checkbox('影像A').props.onChange();await tick()
+const late=layer('late-A');pending.get('a').resolve({layer:late});await tick();assert(late.removed&&!late.added,'A removed pending layer cannot return after its request completes')
+assert.equal(catalogCalls,1)
 mapApp.unmount();assert(b.removed,'Owned map layers are removed on teardown')
-console.log('PASS: village islands/holes, bounded address lookup, live altitude/address, navigation snapshot, lazy permission-scoped basemaps and switch races')
+console.log('PASS: live village/altitude/navigation, separate basemaps, concurrent imagery overlays, independent removal and stale-load protection')

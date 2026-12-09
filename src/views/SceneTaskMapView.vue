@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MapBackgroundControl from '@/components/collection/CollectionBasemapControl.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Picture } from '@element-plus/icons-vue'
@@ -14,6 +15,7 @@ import { useUserStore } from '@/stores/user'
 import { useTaskWorkbenchAccess } from '@/composables/useTaskWorkbenchAccess'
 import '@/styles/land-supervision.scss'
 
+const backdropMap=ref<InstanceType<typeof LandSceneMap>>()
 const props = defineProps<{ sceneCode: string }>()
 const emit = defineEmits<{ monitor: [] }>()
 const user = useUserStore(), router = useRouter()
@@ -86,8 +88,8 @@ onBeforeUnmount(()=>{version++})
   <section class="land-topic land-regulatory-topic" data-map-labels="layer" :aria-label="supply?(sceneCode==='LAND_RECLAMATION_SUPERVISE'?'土地复垦专题地图':'土地供后专题地图'):'林业执法专题地图'">
     <div class="land-topic-layout">
       <main class="land-map-panel" :aria-busy="busy">
-        <LandSceneMap :regions="[]" :tasks="tasks" all-tasks :selected-id="selected?.id" :focus="focus" :imagery="imagery" @select="choose" />
-        <nav class="land-map-toolbar" aria-label="场景地图操作"><label><Picture />背景影像<ElSelect v-model="imageryId" :empty-values="[null,undefined]" class="system-select land-imagery-select" popper-class="system-select-options" aria-label="背景影像"><ElOption value="" label="天地图底图"/><ElOption v-for="service in services" :key="String(service.id)" :value="String(service.id)" :label="service.name"/></ElSelect></label><button v-if="supply" class="primary" @click="emit('monitor')">监测任务</button></nav>
+        <LandSceneMap ref="backdropMap" :background-controls="true" :regions="[]" :tasks="tasks" all-tasks :selected-id="selected?.id" :focus="focus" :imagery="imagery" @select="choose" />
+        <nav class="land-map-toolbar" aria-label="场景地图操作"><MapBackgroundControl v-if="backdropMap?.map" :map="backdropMap.map"/><button v-if="supply" class="primary" @click="emit('monitor')">监测任务</button></nav>
         <div v-if="error||geometryWarning" class="land-map-notice" role="alert">{{ error||geometryWarning }}<button v-if="error" @click="load">重试</button></div><div v-if="imageError" class="land-image-error">影像目录：{{ imageError }}</div>
         <article v-if="selected" class="land-selected-card"><header><h2>{{ selected.name }}</h2><button aria-label="关闭选中任务" @click="selected=undefined;comparison=false">×</button></header><p>{{ selected.taskNo||'暂无编号' }} · {{ selected.statusName||'状态未返回' }}</p><p v-if="selected.description">{{ selected.description }}</p><p v-if="!selected.geometry">{{ selected.geometryError||'暂无可显示的任务范围。' }}</p><footer><button :disabled="!selected.geometry" @click="comparison=true"><Picture />历史影像对比</button><button v-if="canOpenTask" class="primary" @click="openTask(selected)">进入工作台 →</button></footer></article>
       </main>
