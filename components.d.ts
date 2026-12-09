@@ -58,6 +58,8 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SceneManagementPanel: typeof import('./src/components/SceneManagementPanel.vue')['default']
+    SidebarCollapseButton: typeof import('./src/components/SidebarCollapseButton.vue')['default']
+    SidebarSubmenu: typeof import('./src/components/SidebarSubmenu.vue')['default']
     StatusConfirmDialog: typeof import('./src/components/StatusConfirmDialog.vue')['default']
     TaskHistory: typeof import('./src/components/task-center/TaskHistory.vue')['default']
     TaskLinkedMedia: typeof import('./src/components/task-center/TaskLinkedMedia.vue')['default']

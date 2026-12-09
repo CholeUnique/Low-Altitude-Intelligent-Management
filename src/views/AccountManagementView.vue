@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import SidebarCollapseButton from '@/components/SidebarCollapseButton.vue'
+import { useSidebarCollapse } from '@/composables/useSidebarCollapse'
+import '@/styles/collapsible-sidebar.css'
+const sidebarCollapsed=useSidebarCollapse()
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getCurrentUser } from '@/api/auth'
@@ -797,37 +801,37 @@ onMounted(loadProfile)
       </div>
     </section>
 
-    <div class="management-body">
-      <aside class="management-sidebar">
+    <div class="management-body" :style="sidebarCollapsed?{gridTemplateColumns:'64px minmax(0,1fr)'}:undefined">
+      <aside class="management-sidebar app-sidebar" :class="{'is-collapsed':sidebarCollapsed}"><nav class="app-sidebar-items">
         <p class="sidebar-caption">账户与组织</p>
-        <button type="button" :class="{ active: activeSection === 'profile' }" @click="selectSection('profile')">
+        <button class="app-nav-item sidebar-nav-button" title="个人资料" aria-label="个人资料" type="button" :class="{ active: activeSection === 'profile' }" @click="selectSection('profile')">
           <ManagementNavIcon name="profile" /><i>个人资料</i>
         </button>
-        <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'users' }" @click="selectSection('users')">
+        <button class="app-nav-item sidebar-nav-button" title="用户管理" aria-label="用户管理" v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'users' }" @click="selectSection('users')">
           <ManagementNavIcon name="users" /><i>用户管理</i>
         </button>
-        <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'departments' }" @click="selectSection('departments')">
+        <button class="app-nav-item sidebar-nav-button" title="部门管理" aria-label="部门管理" v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'departments' }" @click="selectSection('departments')">
           <ManagementNavIcon name="departments" /><i>部门管理</i>
         </button>
-        <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'scenes' }" @click="selectSection('scenes')">
+        <button class="app-nav-item sidebar-nav-button" title="场景管理" aria-label="场景管理" v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'scenes' }" @click="selectSection('scenes')">
           <ManagementNavIcon name="scenes" /><i>场景管理</i>
         </button>
-        <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'permissions' }" @click="selectSection('permissions')">
+        <button class="app-nav-item sidebar-nav-button" title="权限管理" aria-label="权限管理" v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'permissions' }" @click="selectSection('permissions')">
           <ManagementNavIcon name="permissions" /><i>权限管理</i>
         </button>
         <p v-if="canManageDepartment" class="sidebar-caption sidebar-caption--resource">资源管理</p>
-        <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'tasks' }" @click="selectSection('tasks')"><ManagementNavIcon name="tasks" /><i>任务管理</i></button>
-        <button v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'spots' }" @click="selectSection('spots')"><ManagementNavIcon name="spots" /><i>图斑管理</i></button>
-        <button v-if="isAdmin" type="button" :class="{ active: activeSection === 'metadata' }" @click="selectSection('metadata')">
+        <button class="app-nav-item sidebar-nav-button" title="任务管理" aria-label="任务管理" v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'tasks' }" @click="selectSection('tasks')"><ManagementNavIcon name="tasks" /><i>任务管理</i></button>
+        <button class="app-nav-item sidebar-nav-button" title="图斑管理" aria-label="图斑管理" v-if="canManageDepartment" type="button" :class="{ active: activeSection === 'spots' }" @click="selectSection('spots')"><ManagementNavIcon name="spots" /><i>图斑管理</i></button>
+        <button class="app-nav-item sidebar-nav-button" title="元数据管理" aria-label="元数据管理" v-if="isAdmin" type="button" :class="{ active: activeSection === 'metadata' }" @click="selectSection('metadata')">
           <ManagementNavIcon name="metadata" /><i>元数据管理</i>
         </button>
-        <button v-if="isAdmin" type="button" :class="{ active: activeSection === 'map-services' }" @click="selectSection('map-services')">
+        <button class="app-nav-item sidebar-nav-button" title="地图服务管理" aria-label="地图服务管理" v-if="isAdmin" type="button" :class="{ active: activeSection === 'map-services' }" @click="selectSection('map-services')">
           <ManagementNavIcon name="map-services" /><i>地图服务管理</i>
         </button>
-        <button v-if="isAdmin" type="button" :class="{ active: activeSection === 'logs' }" @click="selectSection('logs')">
+        <button class="app-nav-item sidebar-nav-button" title="操作日志" aria-label="操作日志" v-if="isAdmin" type="button" :class="{ active: activeSection === 'logs' }" @click="selectSection('logs')">
           <ManagementNavIcon name="logs" /><i>操作日志</i>
         </button>
-      </aside>
+      </nav><SidebarCollapseButton/></aside>
 
       <section class="management-content" :class="{ 'management-content--resource': activeSection === 'tasks' || activeSection === 'spots' }">
         <div v-if="notice" class="message message--success">{{ notice }}</div>
@@ -1063,7 +1067,7 @@ onMounted(loadProfile)
 .management-title { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; }
 .back-button { justify-self: start; min-height: 38px; padding: 0 16px; color: #bdefff; background: #0b4665; border: 1px solid #2587a8; border-radius: 4px; cursor: pointer; }.back-button:hover { color: #fff; background: #0f668b; }
 .account-summary { position: absolute; right: 24px; display: flex; align-items: center; gap: 9px; color: #d7edf5; font-size: 13px; }.account-summary__avatar { width: 32px; height: 32px; display: grid; place-items: center; color: #eafdff; background: linear-gradient(135deg,#1783aa,#13b8c9); border-radius: 50%; }.account-summary b { padding: 3px 7px; color: #67d4f5; background: #0b4b68; border-radius: 3px; font-size: 12px; }
-.management-body { height: calc(100% - 56px); min-height: 0; display: grid; grid-template-columns: 220px minmax(0,1fr); }.management-sidebar { position: relative; min-height: 0; overflow: auto; padding: 23px 13px; background: #0a202f; border-right: 1px solid #174b62; }.sidebar-caption { margin: 0 12px 14px; color: #5f93a7; font-size: 12px; }.management-sidebar > button { width: 100%; min-height: 48px; padding: 0 14px; display: flex; align-items: center; gap: 12px; color: #a9c8d4; background: transparent; border: 0; border-left: 3px solid transparent; border-radius: 3px; cursor: pointer; }.management-sidebar > button:hover { color: #eafaff; background: #0c3045; }.management-sidebar > button.active { color: #fff; background: linear-gradient(90deg,#165b7a,#0d364b); border-left-color: #41d1ff; }.management-sidebar > button span { width: 22px; color: #4ed6ff; font-style: normal; font-size: 19px; }.management-sidebar > button i { font-style: normal; font-size: 15px; }
+.management-body { height: calc(100% - 56px); min-height: 0; display: grid; grid-template-columns: 220px minmax(0,1fr); }.management-sidebar { position: relative; min-height: 0; overflow: auto; padding: 23px 13px; background: #0a202f; border-right: 1px solid #174b62; }.sidebar-caption { margin: 0 12px 14px; color: #5f93a7; font-size: 12px; }.management-sidebar .app-nav-item { width: 100%; min-height: 48px; padding: 0 14px; display: flex; align-items: center; gap: 12px; color: #a9c8d4; background: transparent; border: 0; border-left: 3px solid transparent; border-radius: 3px; cursor: pointer; }.management-sidebar .app-nav-item:hover { color: #eafaff; background: #0c3045; }.management-sidebar .app-nav-item.active { color: #fff; background: linear-gradient(90deg,#165b7a,#0d364b); border-left-color: #41d1ff; }.management-sidebar .app-nav-item span { width: 22px; color: #4ed6ff; font-style: normal; font-size: 19px; }.management-sidebar .app-nav-item i { font-style: normal; font-size: 15px; }
 .sidebar-caption--resource { margin-top:18px; margin-bottom:6px; padding-top:14px; border-top:1px solid #153e50; }
 .management-content { min-width: 0; min-height: 0; overflow: auto; padding: 27px 30px 40px; }.page-heading { min-height: 54px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }.page-heading h2 { color: #fff; font-size: 22px; }.page-heading p { margin-top: 6px; color: #75a2b4; font-size: 13px; }.panel { background: #0b2638e8; border: 1px solid #1b536b; border-radius: 6px; box-shadow: 0 12px 30px #00121d44; }.panel h3 { margin-bottom: 19px; color: #eaf9ff; font-size: 18px; }.profile-page { width: 100%; }.profile-grid { display: grid; grid-template-columns: 290px minmax(0,1fr); gap: 18px; align-items: stretch; }.profile-card { padding: 28px 24px; text-align: center; }.profile-avatar { width: 88px; height: 88px; margin: 0 auto 16px; overflow: hidden; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg,#1685a9,#17b6c8); border: 3px solid #2d8baa; border-radius: 50%; font-size: 32px; box-shadow: 0 0 20px #1ec7ef44; }.profile-avatar img { width: 100%; height: 100%; object-fit: cover; }.profile-card > h3 { margin: 0; font-size: 21px; }.profile-card > p { margin: 6px 0 24px; color: #6f9bae; font-size: 13px; }.profile-card dl { margin: 0; text-align: left; }.profile-card dl div { padding: 13px 0; display: flex; justify-content: space-between; gap: 15px; border-top: 1px solid #174257; }.profile-card dt { color: #7299a9; font-size: 12px; }.profile-card dd { margin: 0; overflow: hidden; color: #dcecf3; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }.form-panel { padding: 24px; }.profile-form-panel { display: flex; flex-direction: column; }.profile-panel-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; padding-bottom: 17px; border-bottom: 1px solid #17475d; }.profile-panel-heading h3 { margin: 0 0 7px; }.profile-panel-heading p { margin: 0; color: #83a9b8; font-size: 13px; line-height: 1.5; }.profile-panel-heading > span { padding: 5px 9px; flex: none; color: #70d8ec; background: #0c4057; border: 1px solid #226985; border-radius: 4px; font-size: 12px; }.profile-form-panel .form-actions { margin-top: 8px; padding-top: 18px; border-top: 1px solid #17475d; }.panel-hint { margin: -10px 0 18px; color: #7299a9; font-size: 12px; }
 .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }.form-grid label { min-width: 0; }.form-grid label > span { margin-bottom: 7px; display: block; color: #85aab8; font-size: 12px; }.form-grid input,.form-grid select,.form-grid textarea,.filter-bar input,.filter-bar select { width: 100%; min-height: 38px; padding: 0 11px; color: #e9f8fc; background: #071d2b; border: 1px solid #20546a; border-radius: 3px; outline: none; box-sizing: border-box; }.form-grid textarea { min-height: 72px; padding-top: 9px; resize: vertical; }.form-grid select[multiple] { min-height: 92px; padding: 6px; }.form-grid input:focus,.form-grid select:focus,.form-grid textarea:focus,.filter-bar input:focus,.filter-bar select:focus { border-color: #37b7df; box-shadow: 0 0 0 2px #1683aa22; }.form-grid input:disabled,.form-grid select:disabled,.form-grid textarea:disabled { color: #7995a1; background: #102530; cursor: not-allowed; }.form-grid__wide { grid-column: 1/-1; }.form-actions { display: flex; justify-content: flex-end; align-items: end; gap: 10px; }
@@ -1118,10 +1122,10 @@ onMounted(loadProfile)
 .back-button { min-height: 40px; font-size: 14px; }
 .account-summary { font-size: 14px; }
 .sidebar-caption { font-size: 13px; }
-.management-sidebar > button .management-nav-icon { width: 22px; height: 22px; flex: 0 0 22px; color: #69b9d2; transition: color .18s ease; }
-.management-sidebar > button:hover .management-nav-icon,
-.management-sidebar > button.active .management-nav-icon { color: #69dfff; }
-.management-sidebar > button i { font-size: 16px; }
+.management-sidebar .app-nav-item .management-nav-icon { width: 22px; height: 22px; flex: 0 0 22px; color: #69b9d2; transition: color .18s ease; }
+.management-sidebar .app-nav-item:hover .management-nav-icon,
+.management-sidebar .app-nav-item.active .management-nav-icon { color: #69dfff; }
+.management-sidebar .app-nav-item i { font-size: 16px; }
 .sidebar-user small,.sidebar-user span { font-size: 12px; }.sidebar-user strong { font-size: 15px; }
 .page-heading h2 { font-size: 25px; }.page-heading p { font-size: 14px; }
 .panel h3 { font-size: 20px; }.panel-hint { font-size: 13px; }
@@ -1131,7 +1135,7 @@ onMounted(loadProfile)
 .table-wrap table { font-size: 13px; }.table-wrap th { font-size: 15px; }.table-wrap td small { font-size: 12px; }.row-actions button { font-size: 12px; }
 .modal-card > header h2 { font-size: 22px; }.modal-card > header p { font-size: 13px; }
 @media (max-width: 1100px) { .management-context { grid-template-columns: 180px 1fr auto; }.management-body { grid-template-columns: 180px minmax(0,1fr); }.profile-grid { grid-template-columns: 1fr; }.filter-bar { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-@media (max-width: 720px) { .management-context { height: auto; min-height: 70px; padding: 12px; grid-template-columns: auto 1fr; gap: 12px; }.management-title { font-size: 20px; }.account-summary { right: 12px; }.account-summary > span:not(.account-summary__avatar),.account-summary b { display: none; }.management-body { display: block; }.management-sidebar { position: static; padding: 8px; display: flex; gap: 5px; border-right: 0; border-bottom: 1px solid #174b62; }.sidebar-caption { display: none; }.management-sidebar > button { min-height: 40px; justify-content: center; }.management-sidebar > button span { width: auto; }.management-content { padding: 18px 12px; }.profile-grid,.form-grid,.filter-bar { grid-template-columns: 1fr; }.form-grid__wide { grid-column: auto; }.modal-mask { padding: 10px; } }
+@media (max-width: 720px) { .management-context { height: auto; min-height: 70px; padding: 12px; grid-template-columns: auto 1fr; gap: 12px; }.management-title { font-size: 20px; }.account-summary { right: 12px; }.account-summary > span:not(.account-summary__avatar),.account-summary b { display: none; }.management-body { display: block; }.management-sidebar { position: static; padding: 8px; display: flex; gap: 5px; border-right: 0; border-bottom: 1px solid #174b62; }.sidebar-caption { display: none; }.management-sidebar .app-nav-item { min-height: 40px; justify-content: center; }.management-sidebar .app-nav-item span { width: auto; }.management-content { padding: 18px 12px; }.profile-grid,.form-grid,.filter-bar { grid-template-columns: 1fr; }.form-grid__wide { grid-column: auto; }.modal-mask { padding: 10px; } }
 @media (max-width: 720px) { .modal-mask--user-editor { padding: 64px 10px 10px; }.user-editor-card { width: 100%; height: calc(100dvh - 74px); }.user-editor-form { padding: 16px; }.user-editor-actions { min-height: 58px; padding: 9px 16px; } }
 @media (max-width: 620px) { .department-picker { padding: 13px; }.department-picker__options { grid-template-columns: 1fr; max-height: 210px; }.department-picker__heading { align-items: flex-start; }.department-choice { min-height: 48px; } }
 </style>

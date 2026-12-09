@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import SidebarCollapseButton from '@/components/SidebarCollapseButton.vue'
+import { useSidebarCollapse } from '@/composables/useSidebarCollapse'
+import '@/styles/collapsible-sidebar.css'
+const sidebarCollapsed=useSidebarCollapse()
 import { computed } from 'vue'
 import { DataAnalysis, List, CircleCheck } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -24,11 +28,11 @@ const activeEntry = computed(() => entries.value.find((entry) => entry.name === 
 <template>
   <div class="task-center-layout">
     <div class="task-center-shell">
-      <aside class="task-center-sidebar">
+      <aside class="task-center-sidebar app-sidebar" :class="{'is-collapsed':sidebarCollapsed}">
         <nav aria-label="任务中心导航">
           <button
-            v-for="entry in entries"
-            :key="entry.name"
+            class="sidebar-nav-button" v-for="entry in entries"
+            :key="entry.name" :title="entry.label" :aria-label="entry.label"
             type="button"
             :class="{ active: activeEntry === entry.name }"
             @click="router.push({ name: entry.name })"
@@ -36,7 +40,7 @@ const activeEntry = computed(() => entries.value.find((entry) => entry.name === 
             <i aria-hidden="true"><component :is="entry.icon" /></i><span>{{ entry.label }}</span><b>›</b>
           </button>
         </nav>
-      </aside>
+      <SidebarCollapseButton/></aside>
 
       <main class="task-center-content">
         <header v-if="!hideHeading" class="content-heading">

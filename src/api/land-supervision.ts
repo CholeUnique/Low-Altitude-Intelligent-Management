@@ -78,7 +78,7 @@ export async function listLandTasks(query: { deptId: string; sceneCode: LandScen
   }))
   const sceneStats=statsResult.status==='fulfilled'?statsResult.value.find(item=>item.sceneCode===sceneCode):undefined
   if (statsResult.status === 'rejected') warnings.push(`场景统计：${message(statsResult.reason)}`)
-  else if (!sceneStats?.metrics?.length) warnings.push('后端尚未返回场景特色指标值（metrics 为空）；缺失数值显示“—”。')
+  else if (!sceneStats?.metrics?.length) warnings.push('场景特色指标尚未提供（metrics 为空）。')
   // scene-stat 的普通异常数不等于专题疑似对象数；特色指标只认对应 metrics，不能借值凑数。
   const statistics=sceneStats?landStatisticsFromTopic(sceneCode,{sceneCode:sceneStats.sceneCode,metrics:sceneStats.metrics}):{}
   if(sceneStats){statistics.taskCount=sceneStats.taskCount;for(const item of sceneStats.taskStatusCounts||[])statistics[`taskStatus${item.status}`]=item.count}

@@ -29,9 +29,9 @@
 #app .recognition-page > main { grid-template-columns: 220px minmax(0, 1fr); }
 #app .task-center-sidebar nav { gap: 8px; }
 #app .task-center-sidebar button::after { display: none; }
-#app :is(.task-center-sidebar button, .uav-page > main > aside > button,
+#app :is(.task-center-sidebar button, .uav-page > main > aside > nav > .app-nav-item,
   .recognition-page aside .primary-nav-button, .recognition-page aside .topic-primary-button,
-  .management-sidebar > button) {
+  .management-sidebar > nav > .app-nav-item) {
   min-height: 50px; padding: 8px 10px; gap: 10px; color: #a9c2d3;
   border: 1px solid transparent; border-radius: 11px; background: transparent;
   font-size: 14px; font-weight: 500; line-height: 22px; box-shadow: none;
@@ -56,7 +56,7 @@
   border: 1px solid rgb(154 205 228 / 12%); border-radius: 9px; background: linear-gradient(140deg, rgb(106 194 225 / 12%), rgb(106 194 225 / 3%)); box-shadow: inset 0 1px 0 rgb(207 240 255 / 5%); color: inherit; font-size: 19px;
   svg { width: 20px; height: 20px; }
 }
-#app :is(.task-center-sidebar button, .uav-page > main > aside > button,
+#app :is(.task-center-sidebar button, .uav-page > main > aside > nav > .app-nav-item,
   .recognition-page aside .primary-nav-button, .recognition-page aside .topic-primary-button):is(:hover, .active) > :is(i, .nav-icon) {
   color: #b7f0fb; border-color: rgb(130 215 238 / 26%); background: rgb(74 182 216 / 14%);
   transition: background-color var(--ui-motion), border-color var(--ui-motion), color var(--ui-motion);

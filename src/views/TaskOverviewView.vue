@@ -5,22 +5,22 @@ import { LineChart, PieChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import TaskCenterLayout from '@/layouts/TaskCenterLayout.vue'
-import { getBusinessDashboardStatisticsResults, type BusinessDashboardStatistics } from '@/api/business-statistics'
+import { getBusinessDashboardStatisticsResults } from '@/api/business-statistics'
 import { getGovernanceTaskPage, type GovernanceTask } from '@/api/governance-task'
 import { collectPages } from '@/api/pagination'
 import { useUserStore } from '@/stores/user'
 import { isTaskVisibleForOrganization } from '@/utils/scene-visibility'
-import { getDepartmentOptions, type DepartmentOption } from '@/api/auth'
+import { getTaskWorkflow } from '@/api/task-workflow'
+import { projectTaskListWorkflow } from '@/utils/task-list-workflow'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
-import { overviewStatisticsQueries, overviewPresetRange, mergeOverviewStatistics, overviewTrend, type TaskOverviewFilters } from '@/utils/task-overview-filters'
+import { overviewStatisticsQueries, overviewPresetRange, mergeOverviewStatistics, overviewTasksInRange, overviewTaskStatistics, overviewTrend, type TaskOverviewFilters, type TaskOverviewStatistics } from '@/utils/task-overview-filters'
 
 use([LineChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
 const user = useUserStore()
-const isSuperAdmin=computed(()=>user.currentUser?.role==='ADMIN')
 const filters=reactive<TaskOverviewFilters>({deptId:String(user.activeDeptId||''),sceneCodes:[],range:[]})
 const appliedFilters=ref<TaskOverviewFilters>({...filters,range:[]})
-const departments=ref<DepartmentOption[]>([]),scenes=ref<SceneDictionaryItem[]>([]),sceneLoading=ref(false),filterError=ref('')
+const scenes=ref<SceneDictionaryItem[]>([]),sceneLoading=ref(false),filterError=ref('')
 const currentDeptName=computed(()=>{
   const id=String(user.activeDeptId||'')
   if(!id)return '未选择部门'
@@ -29,12 +29,12 @@ const currentDeptName=computed(()=>{
     || user.availableOrganizations.find(item=>item.id===user.organizationId)?.name
     || `部门 ${id}`
 })
-const departmentChoices=computed(()=>['自然资源和规划局','农业农村局'].map(name=>({name:name.includes('自然资源')?'自规局':name,deptId:departments.value.find(item=>item.deptName===name||name.includes('自然资源')&&item.deptCode==='DEPT_ZRZY'||name.includes('农业')&&item.deptCode==='DEPT_NYNCJ')?.deptId||''})))
-let sceneRequest=0,departmentRequest=0, applyTimer:ReturnType<typeof setTimeout>|undefined
+let sceneRequest=0, applyTimer:ReturnType<typeof setTimeout>|undefined
+const workflowCache=new Map<string,Promise<GovernanceTask>>()
 const period=ref('all')
 const periods=[{key:'all',name:'全部时间',months:0},{key:'1',name:'近1月',months:1},{key:'3',name:'近3月',months:3},{key:'6',name:'近半年',months:6},{key:'12',name:'近1年',months:12},{key:'custom',name:'自定义',months:0}]
-const trendCaption=computed(()=>appliedFilters.value.range.length?`${appliedFilters.value.range.join(' 至 ')} · 按计划开始时间${trendItems.value[0]?.date.length===7?'（按月汇总）':''}`:'近 7 日任务与异常变化')
-const statistics = ref<Partial<BusinessDashboardStatistics>>()
+const trendCaption=computed(()=>appliedFilters.value.range.length?`${appliedFilters.value.range.join(' 至 ')} · 按任务创建时间${trendItems.value[0]?.date.length===7?'（按月汇总）':''}`:'近 7 日任务与异常变化')
+const statistics = ref<TaskOverviewStatistics>()
 const tasks = ref<GovernanceTask[]>([])
 const statisticsLoading = ref(true)
 const tasksLoading = ref(true)
@@ -204,11 +204,10 @@ async function loadData() {
   statisticsError.value = ''
   tasksError.value = ''
   let queries:ReturnType<typeof overviewStatisticsQueries>
-  try{queries=overviewStatisticsQueries(appliedFilters.value)}catch(error){statisticsError.value=error instanceof Error?error.message:'筛选条件无效';statisticsLoading.value=false;tasksLoading.value=false;return}
+  try{queries=overviewStatisticsQueries({...appliedFilters.value,range:[]})}catch(error){statisticsError.value=error instanceof Error?error.message:'筛选条件无效';statisticsLoading.value=false;tasksLoading.value=false;return}
   const deptId=appliedFilters.value.deptId
-  const department=departments.value.find(item=>item.deptId===deptId)
-  const departmentName=department?.deptName||(deptId===String(user.activeDeptId||'')?currentDeptName.value:'')
-  const organization=user.availableOrganizations.find(item=>departmentName.includes(item.shortName)||departmentName.includes(item.name))
+  const organization=user.availableOrganizations.find(item=>currentDeptName.value.includes(item.shortName)||currentDeptName.value.includes(item.name))
+  const timed=appliedFilters.value.range.length===2
   const groups:Awaited<ReturnType<typeof getBusinessDashboardStatisticsResults>>[]=[]
   const detailRows:GovernanceTask[]=[]
   // Limit scene batches to avoid flooding the server while keeping every metric on the same filter.
@@ -216,24 +215,44 @@ async function loadData() {
   for(let index=0;index<queries.length;index+=2){
     const batch=await Promise.all(queries.slice(index,index+2).map(async query=>{
       const [stats,details]=await Promise.allSettled([
-        getBusinessDashboardStatisticsResults(query),
+        timed?Promise.resolve(undefined):getBusinessDashboardStatisticsResults(query),
         collectPages((pageNum,pageSize)=>getGovernanceTaskPage({pageNum,pageSize,deptId:query.deptId,...(query.sceneCode?{sceneCode:query.sceneCode}:{}),startTime:query.startTime,endTime:query.endTime})),
       ])
       return {stats,details}
     }))
     if(version!==requestVersion)return
     for(const {stats,details} of batch){
-      if(stats.status==='fulfilled')groups.push(stats.value);else statisticsFailure=true
+      if(stats.status==='fulfilled'){if(stats.value)groups.push(stats.value)}else statisticsFailure=true
       if(details.status==='fulfilled')detailRows.push(...details.value);else detailFailure=true
     }
   }
   if (version !== requestVersion) return
 
-  statistics.value=statisticsFailure?undefined:mergeOverviewStatistics(groups)
-  if(statisticsFailure||groups.some(group=>['taskSummary','sceneStats','trend'].some(key=>group[key as keyof typeof group].status==='rejected')))statisticsError.value='部分统计接口读取失败，请重试'
-  statisticsLoading.value=false
   if(detailFailure){tasks.value=[];tasksError.value='部分场景任务明细加载失败，请重试'}
-  else tasks.value=[...new Map(detailRows.map(task=>[task.id,task])).values()].filter(task=>organization?isTaskVisibleForOrganization(organization,task,deptId):!task.deptId||String(task.deptId)===deptId)
+  else {
+    let rows=[...new Map(detailRows.map(task=>[task.id,task])).values()].filter(task=>organization?isTaskVisibleForOrganization(organization,task,deptId):!task.deptId||String(task.deptId)===deptId)
+    rows=overviewTasksInRange(rows,appliedFilters.value.range)
+    {
+      let cursor=0
+      const projected=[...rows]
+      await Promise.all(Array.from({length:Math.min(4,rows.length)},async()=>{
+        while(cursor<rows.length&&version===requestVersion){
+          const index=cursor++,task=rows[index]!
+          if(task.taskStatus!==0)continue
+          const key=`${deptId}:${task.id}:${task.updateTime||''}`
+          let job=workflowCache.get(key)
+          if(!job){job=getTaskWorkflow(task.id).then(flow=>projectTaskListWorkflow(task,flow)).catch(()=>{workflowCache.delete(key);return task});workflowCache.set(key,job)}
+          projected[index]=await job
+        }
+      }))
+      if(version!==requestVersion)return
+      rows=projected
+    }
+    tasks.value=rows
+  }
+  statistics.value=detailFailure?undefined:{...(!timed&&!statisticsFailure?mergeOverviewStatistics(groups):{}),...overviewTaskStatistics(tasks.value)}
+  if(!timed&&(statisticsFailure||groups.some(group=>['taskSummary','sceneStats','trend'].some(key=>group[key as keyof typeof group].status==='rejected'))))statisticsError.value='部分统计接口读取失败，请重试'
+  statisticsLoading.value=false
   tasksLoading.value = false
   await nextTick()
   renderTrendChart()
@@ -248,29 +267,15 @@ async function loadScenes(){
   catch(error){if(request===sceneRequest)filterError.value=error instanceof Error?error.message:'场景列表读取失败'}
   finally{if(request===sceneRequest)sceneLoading.value=false}
 }
-async function loadDepartments(){
-  const request=++departmentRequest
-  try{
-    const result=isSuperAdmin.value?await getDepartmentOptions():user.currentUser?.deptList||[]
-    if(request===departmentRequest){
-      departments.value=result.map(item=>({...item,deptId:String(item.deptId)})).filter(item=>isSuperAdmin.value
-        ?['DEPT_NYNCJ','DEPT_ZRZY'].includes(item.deptCode||'')||['农业农村局','自然资源和规划局'].includes(item.deptName)
-        :item.deptId===String(user.activeDeptId||''))
-      if(!isSuperAdmin.value&&!departments.value.length&&user.activeDeptId)departments.value=[{deptId:String(user.activeDeptId),deptName:currentDeptName.value}]
-    }
-  }catch(error){if(request===departmentRequest)filterError.value=error instanceof Error?error.message:'部门列表读取失败'}
-}
 function applyFilters(){
   clearTimeout(applyTimer)
   filterError.value=''
-  if(!isSuperAdmin.value)filters.deptId=String(user.activeDeptId||'')
-  else if(!departments.value.some(item=>item.deptId===filters.deptId)){filterError.value='请选择有权限查看的统计部门。';return}
+  filters.deptId=String(user.activeDeptId||'')
   try{overviewStatisticsQueries(filters)}catch(error){filterError.value=error instanceof Error?error.message:'筛选条件无效';return}
   appliedFilters.value={...filters,sceneCodes:[...(filters.sceneCodes||[])],range:[...(filters.range||[])]};void loadData()
 }
 function resetFilters(){filters.deptId=String(user.activeDeptId||'');filters.sceneCodes=[];filters.range=[];period.value='all';applyFilters()}
 function scheduleApply(){clearTimeout(applyTimer);applyTimer=setTimeout(applyFilters,250)}
-function chooseDepartment(id:string){if(!isSuperAdmin.value||id===filters.deptId)return;filters.deptId=id;filters.sceneCodes=[];scheduleApply()}
 function toggleScene(code:string){filters.sceneCodes=code?(filters.sceneCodes?.includes(code)?filters.sceneCodes.filter(item=>item!==code):[...(filters.sceneCodes||[]),code]):[];scheduleApply()}
 function choosePeriod(key:string){clearTimeout(applyTimer);period.value=key;const item=periods.find(item=>item.key===key);if(key==='custom')return;filters.range=item?.months?overviewPresetRange(item.months):[];scheduleApply()}
 function customRange(value:unknown){filters.range=Array.isArray(value)?value:[];if(!filters.range.length)period.value='all';if(!filters.range.length||filters.range.length===2)scheduleApply()}
@@ -293,7 +298,8 @@ watch([() => user.organizationId, () => user.activeDeptId,()=>user.currentUser?.
   cleanup(()=>{stale=true})
   requestVersion++;clearTimeout(applyTimer)
   statistics.value=undefined;tasks.value=[];statisticsLoading.value=true;tasksLoading.value=true
-  await loadDepartments()
+  workflowCache.clear()
+  await nextTick()
   if(stale)return
   resetFilters();void loadScenes()
 })
@@ -303,14 +309,13 @@ watch([trendItems, statusItems], () => {
 }, { deep: true })
 onMounted(() => {
   initializeCharts()
-  void loadDepartments()
   void loadScenes()
   void loadData()
 })
 onBeforeUnmount(() => {
   clearTimeout(applyTimer)
   requestVersion++
-  sceneRequest++;departmentRequest++
+  sceneRequest++;workflowCache.clear()
   resizeObserver?.disconnect()
   trendChart?.dispose()
   statusChart?.dispose()
@@ -320,9 +325,8 @@ onBeforeUnmount(() => {
 <template>
   <TaskCenterLayout class="task-overview-page" title="任务总览" hide-heading>
     <div class="overview-filters" aria-label="任务总览筛选">
-      <div class="filter-row"><b>部门</b><div class="filter-options" aria-label="统计部门"><button v-for="item in departmentChoices" :key="item.name" type="button" :aria-pressed="!!item.deptId && filters.deptId===item.deptId" :disabled="!isSuperAdmin || !item.deptId" @click="chooseDepartment(item.deptId)">{{ item.name }}</button></div><button type="button" class="filter-reset" @click="resetFilters">重置</button></div>
-      <div class="filter-row"><b>场景</b><div class="filter-options scene-options" aria-label="业务场景（可多选）"><button type="button" :aria-pressed="!filters.sceneCodes?.length" @click="toggleScene('')">全部</button><button v-for="item in scenes" :key="item.code" type="button" :aria-pressed="filters.sceneCodes?.includes(item.code)" @click="toggleScene(item.code)">{{ item.name }}</button><span v-if="sceneLoading" role="status">读取中…</span></div></div>
-      <div class="filter-row"><b>时间</b><div class="filter-options" aria-label="计划开始时间"><button v-for="item in periods" :key="item.key" type="button" :aria-pressed="period===item.key" @click="choosePeriod(item.key)">{{ item.name }}</button><ElDatePicker v-if="period==='custom'" :model-value="filters.range" @update:model-value="customRange" type="daterange" value-format="YYYY-MM-DD" format="YYYY/MM/DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" unlink-panels popper-class="overview-date-popper" aria-label="计划开始时间范围" /></div></div>
+      <div class="filter-row"><b>场景</b><div class="filter-options scene-options" aria-label="业务场景（可多选）"><button type="button" :aria-pressed="!filters.sceneCodes?.length" @click="toggleScene('')">全部</button><button v-for="item in scenes" :key="item.code" type="button" :aria-pressed="filters.sceneCodes?.includes(item.code)" @click="toggleScene(item.code)">{{ item.name }}<span v-if="filters.sceneCodes?.includes(item.code)" class="choice-remove" aria-hidden="true">×</span></button><button v-if="filters.sceneCodes?.length" type="button" class="filter-clear" @click="toggleScene('')">清除选择 ×</button><button type="button" class="filter-reset" @click="resetFilters">重置</button><span v-if="sceneLoading" role="status">读取中…</span></div></div>
+      <div class="filter-row"><b>时间</b><div class="filter-options" aria-label="任务创建时间"><button v-for="item in periods" :key="item.key" type="button" :aria-pressed="period===item.key" @click="choosePeriod(item.key)">{{ item.name }}</button><ElDatePicker v-if="period==='custom'" :model-value="filters.range" @update:model-value="customRange" type="daterange" value-format="YYYY-MM-DD" format="YYYY/MM/DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" unlink-panels popper-class="overview-date-popper" aria-label="任务创建时间范围" /></div></div>
     </div>
     <p v-if="filterError" class="overview-filter-error" role="alert">{{ filterError }}</p>
     <div v-if="statisticsError || tasksError" class="error-banner" role="alert">
@@ -395,7 +399,7 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .overview-filters{flex:none;display:grid;gap:5px;margin-bottom:8px;padding:8px 10px;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-panel-background)}
-.filter-row{display:flex;align-items:center;gap:8px;min-width:0}.filter-row>b{flex:none;width:30px;font-size:12px;font-weight:500;color:var(--ui-muted)}.filter-options{display:flex;align-items:center;flex:1;min-width:0;gap:4px;flex-wrap:wrap}.filter-options button,.filter-reset{flex:none;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--ui-text);font:inherit;font-size:12px;line-height:20px;padding:2px 9px;cursor:pointer;white-space:nowrap}.filter-options button:hover{background:var(--ui-hover)}.filter-options button[aria-pressed=true]{color:#ffb45d;border-color:#f59a454d;background:#f59a4525;font-weight:600}.filter-options button:disabled{cursor:not-allowed;opacity:.65}.filter-reset{color:var(--ui-muted);border-color:var(--ui-border)}.scene-options{max-height:66px;overflow:auto;align-content:flex-start}.filter-options>span{font-size:12px;color:var(--ui-muted)}
+.choice-remove{margin-left:7px;color:#ffc47d}.filter-clear{color:var(--ui-muted)!important}.filter-row{display:flex;align-items:center;gap:8px;min-width:0}.filter-row>b{flex:none;width:30px;font-size:12px;font-weight:500;color:var(--ui-muted)}.filter-options{display:flex;align-items:center;flex:1;min-width:0;gap:4px;flex-wrap:wrap}.filter-options button,.filter-reset{flex:none;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--ui-text);font:inherit;font-size:12px;line-height:20px;padding:2px 9px;cursor:pointer;white-space:nowrap}.filter-options button:hover{background:var(--ui-hover)}.filter-options button[aria-pressed=true]{color:#ffb45d;border-color:#f59a454d;background:#f59a4525;font-weight:600}.filter-options button:disabled{cursor:not-allowed;opacity:.65}.filter-reset{color:var(--ui-muted);border-color:var(--ui-border)}.scene-options{max-height:66px;overflow:auto;align-content:flex-start}.filter-options>span{font-size:12px;color:var(--ui-muted)}
 .filter-options :deep(.el-date-editor){flex:none;width:240px;height:28px;background:var(--ui-input);box-shadow:0 0 0 1px var(--ui-border) inset;--el-input-text-color:var(--ui-text);--el-text-color-regular:var(--ui-text)}.filter-options :deep(input),.filter-options :deep(.el-range-separator){color:var(--ui-text)}.overview-filter-error{flex:none;color:#ffb39e;font-size:12px;margin:0 0 5px}
 :global(.overview-date-popper){--el-bg-color-overlay:var(--ui-modal-background);--el-text-color-regular:var(--ui-text);--el-text-color-primary:var(--ui-text);--el-border-color-lighter:var(--ui-border);--el-fill-color-blank:var(--ui-modal-background);--el-datepicker-inrange-bg-color:#1a607480;background:var(--ui-modal-background)!important;color:var(--ui-text)}
 .overview-actions { display: flex; align-items: center; gap: 14px; }
