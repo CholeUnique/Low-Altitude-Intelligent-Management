@@ -38,6 +38,18 @@ export interface RecognitionSpotAddInput {
 export interface RecognitionSpotCreateResult {
   count: number
   spotNos: string[]
+  taskId?: string
+}
+
+export interface ReclamationSpotCreateInput extends RecognitionSpotAddInput {
+  nodes: Array<{ name: string; nodeTime: string }>
+  idempotencyKey: string
+}
+
+export async function createReclamationSpot(input: ReclamationSpotCreateInput): Promise<RecognitionSpotCreateResult> {
+  const result = await apiClient.post<never, { spotId?: string | number; spotNo?: string; taskId?: string | number }>('/v1/biz/recognition/spot/reclamation/create', input)
+  if (!result || result.spotId == null || !result.spotNo || result.taskId == null) throw new Error('创建结果不完整，请使用相同请求重试并核对任务。')
+  return { count: 1, spotNos: [result.spotNo], taskId: String(result.taskId) }
 }
 
 export interface RecognitionSpotBatchInput {

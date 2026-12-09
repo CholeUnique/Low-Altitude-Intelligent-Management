@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { getCurrentUser, getDepartmentOptions, getMyDepartments, loginWithPassword, switchDepartment } from '@/api/auth'
+import { getCurrentUser, getDepartmentOptions, getMyDepartments, loginWithPassword, registerUser, switchDepartment } from '@/api/auth'
 import { ApiBusinessError } from '@/api/client'
 import { firstAccessiblePath } from '@/utils/access-control'
 import { departmentAdminFlag } from '@/utils/user-role'
@@ -15,6 +15,20 @@ const loading = ref(false)
 const username = ref('')
 const password = ref('')
 const loginError = ref('')
+const registering=ref(false),registerBusy=ref(false),registerError=ref(''),registerSuccess=ref('')
+const registerForm=ref({username:'',password:'',confirmPassword:'',realName:'',phone:''})
+async function submitRegistration(){
+  if(registerBusy.value)return
+  const data=registerForm.value,account=data.username.trim()
+  registerError.value='';registerSuccess.value=''
+  if(!/^[a-zA-Z0-9_]{3,50}$/.test(account)){registerError.value='账号须为 3 至 50 位字母、数字或下划线。';return}
+  if(data.password.length<8||data.password.length>64||!/[A-Za-z]/.test(data.password)||!/\d/.test(data.password)||! /[^A-Za-z0-9]/.test(data.password)){registerError.value='密码须为 8 至 64 位，包含字母、数字和特殊字符。';return}
+  if(data.password!==data.confirmPassword){registerError.value='两次输入的密码不一致。';return}
+  if(data.phone&&!/^1[3-9]\d{9}$/.test(data.phone)){registerError.value='请输入有效的 11 位手机号。';return}
+  registerBusy.value=true
+  try{await registerUser({username:account,password:data.password,confirmPassword:data.confirmPassword,realName:data.realName.trim()||undefined,phone:data.phone||undefined});username.value=account;registerForm.value={username:'',password:'',confirmPassword:'',realName:'',phone:''};registerSuccess.value='注册成功，账号默认禁用。请联系管理员分配部门并启用后登录。';registering.value=false}
+  catch(error){registerError.value=error instanceof Error?error.message:'注册失败，请稍后重试。'}finally{registerBusy.value=false}
+}
 
 async function submitReal() {
   if (!username.value.trim() || !password.value) {
@@ -122,6 +136,7 @@ async function submitReal() {
     </div>
     <div class="login-panel">
       <div class="login-box">
+        <template v-if="!registering">
         <span class="login-badge">账号密码登录</span>
         <h2>登录低空智慧服务</h2><p>密码通过一次性 RSA 公钥加密后传输</p>
         <label class="identity-label">登录账号</label>
@@ -130,7 +145,20 @@ async function submitReal() {
         <input v-model="password" class="login-input" type="password" autocomplete="current-password" placeholder="请输入密码" @keyup.enter="submitReal" />
         <p v-if="loginError" class="login-error">{{ loginError }}</p>
         <el-button type="primary" size="large" :loading="loading" class="login-button" @click="submitReal">安全登录</el-button>
-
+        <p v-if="registerSuccess" class="registration-success" role="status">{{ registerSuccess }}</p>
+        <button type="button" class="registration-link" @click="registering=true;registerError='';registerSuccess=''">注册账号</button>
+        </template>
+        <form v-else @submit.prevent="submitRegistration">
+          <span class="login-badge">账号注册</span><h2>注册平台账号</h2><p>注册后账号需由管理员启用。</p>
+          <label class="identity-label" for="register-account">登录账号 *</label><input id="register-account" v-model.trim="registerForm.username" class="login-input" autocomplete="username" maxlength="50" placeholder="3 至 50 位字母、数字或下划线" />
+          <label class="identity-label" for="register-name">真实姓名</label><input id="register-name" v-model.trim="registerForm.realName" class="login-input" autocomplete="name" maxlength="50" />
+          <label class="identity-label" for="register-phone">手机号</label><input id="register-phone" v-model.trim="registerForm.phone" class="login-input" autocomplete="tel" maxlength="11" />
+          <label class="identity-label" for="register-password">登录密码 *</label><input id="register-password" v-model="registerForm.password" type="password" class="login-input" autocomplete="new-password" maxlength="64" placeholder="至少 8 位，包含字母、数字和特殊字符" />
+          <label class="identity-label" for="register-confirm">确认密码 *</label><input id="register-confirm" v-model="registerForm.confirmPassword" type="password" class="login-input" autocomplete="new-password" maxlength="64" />
+          <p v-if="registerError" class="login-error" role="alert">{{ registerError }}</p>
+          <el-button type="primary" size="large" :loading="registerBusy" class="login-button" native-type="submit">提交注册</el-button>
+          <button type="button" class="registration-link" :disabled="registerBusy" @click="registering=false;registerError=''">返回登录</button>
+        </form>
       </div>
       <footer>低空智慧服务平台 v0.4 · 技术支持中心</footer>
     </div>
@@ -143,4 +171,7 @@ async function submitReal() {
 .login-input:focus { border-color: #1597b7; box-shadow: 0 0 0 3px #159bc015; }
 .login-error { margin: 10px 0 0!important; color: #d94b5d!important; font-size: 12px!important; }
 .identity-label { display: block; margin: 20px 0 9px; color: #344b5f; font-size: 13px; font-weight: bold; }
+.registration-link { display:block; margin:14px auto 0; border:0; background:transparent; color:#1386aa; cursor:pointer; font-size:13px; }
+.registration-success { margin:10px 0 0!important; color:#168260!important; font-size:13px!important; }
+.login-box form .identity-label { margin:10px 0 5px; }
 </style>

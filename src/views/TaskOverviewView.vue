@@ -21,6 +21,14 @@ const isSuperAdmin=computed(()=>user.currentUser?.role==='ADMIN')
 const filters=reactive<TaskOverviewFilters>({deptId:String(user.activeDeptId||''),sceneCodes:[],range:[]})
 const appliedFilters=ref<TaskOverviewFilters>({...filters,range:[]})
 const departments=ref<DepartmentOption[]>([]),scenes=ref<SceneDictionaryItem[]>([]),sceneLoading=ref(false),filterError=ref('')
+const currentDeptName=computed(()=>{
+  const id=String(user.activeDeptId||'')
+  if(!id)return '未选择部门'
+  return user.currentUser?.deptList?.find(item=>String(item.deptId)===id)?.deptName
+    || (String(user.currentUser?.deptId||'')===id ? user.currentUser?.deptName : undefined)
+    || user.availableOrganizations.find(item=>item.id===user.organizationId)?.name
+    || `部门 ${id}`
+})
 const departmentChoices=computed(()=>['自然资源和规划局','农业农村局'].map(name=>({name:name.includes('自然资源')?'自规局':name,deptId:departments.value.find(item=>item.deptName===name||name.includes('自然资源')&&item.deptCode==='DEPT_ZRZY'||name.includes('农业')&&item.deptCode==='DEPT_NYNCJ')?.deptId||''})))
 let sceneRequest=0,departmentRequest=0, applyTimer:ReturnType<typeof setTimeout>|undefined
 const period=ref('all')
@@ -199,7 +207,8 @@ async function loadData() {
   try{queries=overviewStatisticsQueries(appliedFilters.value)}catch(error){statisticsError.value=error instanceof Error?error.message:'筛选条件无效';statisticsLoading.value=false;tasksLoading.value=false;return}
   const deptId=appliedFilters.value.deptId
   const department=departments.value.find(item=>item.deptId===deptId)
-  const organization=user.availableOrganizations.find(item=>department?.deptName.includes(item.shortName)||department?.deptName.includes(item.name))
+  const departmentName=department?.deptName||(deptId===String(user.activeDeptId||'')?currentDeptName.value:'')
+  const organization=user.availableOrganizations.find(item=>departmentName.includes(item.shortName)||departmentName.includes(item.name))
   const groups:Awaited<ReturnType<typeof getBusinessDashboardStatisticsResults>>[]=[]
   const detailRows:GovernanceTask[]=[]
   // Limit scene batches to avoid flooding the server while keeping every metric on the same filter.
@@ -247,7 +256,7 @@ async function loadDepartments(){
       departments.value=result.map(item=>({...item,deptId:String(item.deptId)})).filter(item=>isSuperAdmin.value
         ?['DEPT_NYNCJ','DEPT_ZRZY'].includes(item.deptCode||'')||['农业农村局','自然资源和规划局'].includes(item.deptName)
         :item.deptId===String(user.activeDeptId||''))
-      if(!isSuperAdmin.value&&!departments.value.length&&user.activeDeptId)departments.value=[{deptId:String(user.activeDeptId),deptName:user.currentUser?.deptName||user.organization.name}]
+      if(!isSuperAdmin.value&&!departments.value.length&&user.activeDeptId)departments.value=[{deptId:String(user.activeDeptId),deptName:currentDeptName.value}]
     }
   }catch(error){if(request===departmentRequest)filterError.value=error instanceof Error?error.message:'部门列表读取失败'}
 }
@@ -279,7 +288,15 @@ function initializeCharts() {
 }
 
 watch(()=>filters.deptId,()=>{filters.sceneCodes=[];filterError.value='';void loadScenes()})
-watch([() => user.organizationId, () => user.activeDeptId,()=>user.currentUser?.id,()=>user.currentUser?.role], () => {requestVersion++;resetFilters();void loadDepartments();void loadScenes()})
+watch([() => user.organizationId, () => user.activeDeptId,()=>user.currentUser?.id,()=>user.currentUser?.role], async (_value,_old,cleanup) => {
+  let stale=false
+  cleanup(()=>{stale=true})
+  requestVersion++;clearTimeout(applyTimer)
+  statistics.value=undefined;tasks.value=[];statisticsLoading.value=true;tasksLoading.value=true
+  await loadDepartments()
+  if(stale)return
+  resetFilters();void loadScenes()
+})
 watch([trendItems, statusItems], () => {
   renderTrendChart()
   renderStatusChart()

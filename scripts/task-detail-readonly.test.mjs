@@ -29,7 +29,7 @@ const facility = { id: '1419', name: '涵洞测试设施', geometryJson: JSON.st
 const route = vue.reactive({ params: { taskId: '' },query:{returnTo:'/recognition/topics?topic=FOREST_LAW_ENFORCE'} })
 const user=vue.reactive({allowed:false,currentUser:{id:'me',role:'USER'},hasPermission(key){assert.equal(key,'task-list');return this.allowed}})
 const navigations = [], mounted = [], mediaEditable = [], mapEditable = [], abnormalQueries = []
-let response, workflowResponse
+let response, workflowResponse, monitorResponse = {monitorNodes:[]}
 const child = name => ({ default: { name, setup: (_, { slots }) => () => vue.h('section', { 'data-child': name }, slots.default?.()) } })
 const { descriptor } = parse(readFileSync('src/views/TaskDetailView.vue', 'utf8').replace('</script>','defineExpose({returnToPrevious,toggleMonitorNode,expandedMonitorNodes});\n</script>'))
 const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly', inlineTemplate: true }).content, {
@@ -40,6 +40,8 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
   '@/utils/task-workflow-state': workflowState,
   '@/utils/task-list-workflow': workflowProjection,
   '@/utils/task-imagery': imagery,
+  '@/composables/useTaskWorkbenchAccess': { useTaskWorkbenchAccess: () => vue.computed(() => false) },
+  '@/utils/reclamation-monitor-status': await bundle('src/utils/reclamation-monitor-status.ts'),
   '@/utils/workspace-navigation': await bundle('src/utils/workspace-navigation.ts'),
   '@/workspace-components/farmland-facilities/use-facility-context': facilityContext,
   '@/api/governance-task': {
@@ -51,7 +53,7 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
     // Mutation APIs intentionally absent: detail rendering must not depend on them.
   },
   '@/api/land-supervision':{getLandTask:async()=>({})},
-  '@/api/monitor':{monitorDetail:async()=>({monitorNodes:[]})},
+  '@/api/monitor':{monitorDetail:async()=>monitorResponse,monitorRange:async(id,dept,scene)=>{assert.equal(id,'range-1');assert.equal(scene,'LAND_RECLAMATION_SUPERVISE');return {geometry:{type:'FeatureCollection',features:[{type:'Feature',geometry:{type:'Polygon',coordinates:[[[119,32],[120,32],[120,33],[119,32]]]},properties:{}}]},area:6000,name:'复垦范围'}}},
   '@/api/map-service':{listAnalysisMapServices:async()=>[]},
   '@/utils/map-service-layer':{inspectMapService:async()=>({isImagery:true})},
   '@/workspace-components/land-supply/MonitorPhotos.vue':child('MonitorPhotos'),
@@ -125,6 +127,15 @@ try {
     const html=await renderToString(app)
     assert.equal(html.includes('class="detail-workspace-button"'),test.expected,test.name)
   }
+  response={task:{id:'rec',deptId:'2',sceneCode:'LAND_RECLAMATION_SUPERVISE',name:'复垦',taskStatus:0,imageCount:0},reportImages:[]}
+  monitorResponse={topicObjectId:'range-1',taskStatus:0,monitorNodes:[{id:'1',nodeName:'维护',nodeTime:'2026-12-01T10:00:00',fetchStatus:'NO_DATA'}]}
+  route.params.taskId='rec';await flush();await flush()
+  const app=vue.createSSRApp({render});app.config.warnHandler=()=>{}
+  const html=await renderToString(app)
+  assert(html.includes('监测中'),'监测状态由节点决定')
+  assert(html.includes('6,000'),'监测范围面积来自真实监测对象')
+  assert(html.includes('复垦范围'),'显示真实监测范围名称')
+  assert(html.includes('监测面积'),'复垦任务不冒充核查异常统计')
   assert(mediaEditable.length > 0 && mediaEditable.every(value => value === false), 'Linked media is always read-only')
   assert(mapEditable.length > 0 && mapEditable.every(value => value === false), 'Facility map cannot edit geometry')
   assert.equal(navigations.length, 0)

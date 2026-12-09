@@ -13,10 +13,10 @@ assert.equal(monitorTime.monitorNodeTime('2026-02-30T20:30:00'),undefined)
 assert.deepEqual(defaults.defaultMonitorNodes('LAND_RECLAMATION_SUPERVISE').map(node=>node.name),['立项前','施工中','验收','维护'])
 assert(defaults.defaultMonitorNodes('LAND_RECLAMATION_SUPERVISE').every(node=>node.time===''))
 assert.equal(defaults.defaultMonitorNodes('LAND_SUPPLY_POST_SUPERVISE')[0].name,'监测节点 1')
-let serverNodes=[],saved
-const deps={vue:Vue,'vue-router':{useRoute:()=>({query:{}}),useRouter:()=>({push:async()=>{}})},'@/stores/user':{useUserStore:()=>({currentUser:{id:'1'},hasPermission:()=>true})},'@/api/governance-task':{getGovernanceTaskGeometry:async()=>({type:'FeatureCollection',features:[]})},'@/api/monitor':{monitorDetail:async()=>({monitorNodes:serverNodes}),updateMonitorNodes:async(_id,nodes)=>{saved=nodes}},'@/utils/monitor-node-defaults':defaults,'@/utils/monitor-time':monitorTime,'@/utils/geometry-location':{geometryLocation:()=>undefined},'@/utils/workspace-navigation':{},'@/utils/access-control':{}}
+let serverNodes=[],saved,rangeId
+const deps={vue:Vue,'vue-router':{useRoute:()=>({query:{}}),useRouter:()=>({push:async()=>{}})},'@/stores/user':{useUserStore:()=>({currentUser:{id:'1'},hasPermission:()=>true})},'@/api/governance-task':{getGovernanceTaskGeometry:async()=>({type:'FeatureCollection',features:[]})},'@/api/monitor':{monitorDetail:async()=>({monitorNodes:serverNodes,topicObjectId:rangeId}),monitorRange:async id=>({geometry:{type:'FeatureCollection',features:[{type:'Feature',geometry:{type:'Polygon',coordinates:[[[1,1],[2,1],[2,2],[1,1]]]},properties:{id}}]}}),updateMonitorNodes:async(_id,nodes)=>{saved=nodes}},'@/utils/monitor-node-defaults':defaults,'@/utils/monitor-time':monitorTime,'@/utils/geometry-location':{geometryLocation:()=>undefined},'@/utils/workspace-navigation':{},'@/utils/access-control':{}}
 for(const key of ['@/components/TaskRangeMap.vue','@/workspace-components/shared/WorkbenchHeader.vue','@/workspace-components/spot-identification/SpotLocationPanel.vue','@/workspace-components/spot-identification/SpotDateTimePicker.vue','./MonitorPhotos.vue'])deps[key]={default:{}}
-const source=readFileSync('src/workspace-components/land-supply/SupplyMonitoringWorkspace.vue','utf8').replace('</script>','defineExpose({nodes,original,load,save,error});\n</script>')
+const source=readFileSync('src/workspace-components/land-supply/SupplyMonitoringWorkspace.vue','utf8').replace('</script>','defineExpose({nodes,original,geometry,load,save,error});\n</script>')
 const component=load(compileScript(parse(source).descriptor,{id:'reclamation-defaults'}).content,deps).default;component.render=()=>null
 const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null})
 let vm;const app=renderer.createApp({render:()=>Vue.h(component,{taskId:'1',sceneCode:'LAND_RECLAMATION_SUPERVISE',ref:value=>vm=value})});app.mount({})
@@ -30,4 +30,5 @@ serverNodes=[{id:'9',nodeName:'已有节点',nodeTime:'2026-01-01T10:00:00',fetc
 await vm.load();assert.deepEqual(vm.nodes.map(n=>n.name),['已有节点'],'已有节点不能被默认节点覆盖')
 globalThis.window={confirm:()=>{throw new Error('相同时间不应提示照片重拉')}}
 vm.nodes[0].time='2026-01-01T10:00';await vm.save();assert.equal(saved[0].nodeTime,'2026-01-01T10:00:00')
+rangeId='monitor-range';await vm.load();assert.equal(vm.geometry.features[0].properties.id,'monitor-range','复垦工作台从关联监测范围获取边界')
 app.unmount();console.log('PASS: reclamation defaults, editable dates, server persistence and existing-node preservation')

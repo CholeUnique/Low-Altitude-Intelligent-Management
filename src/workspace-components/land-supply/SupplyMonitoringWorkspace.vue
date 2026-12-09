@@ -6,7 +6,7 @@ import { getGovernanceTaskGeometry, type TaskGeometryFeatureCollection } from '@
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
 import WorkbenchHeader from '@/workspace-components/shared/WorkbenchHeader.vue'
 import { useUserStore } from '@/stores/user'
-import { monitorDetail, updateMonitorNodes, setMonitorStatus, fetchMonitor, deleteMonitor, type MonitorNode } from '@/api/monitor'
+import { monitorDetail, monitorRange, updateMonitorNodes, setMonitorStatus, fetchMonitor, deleteMonitor, type MonitorNode } from '@/api/monitor'
 import SpotLocationPanel from '@/workspace-components/spot-identification/SpotLocationPanel.vue'
 import MonitorPhotos from './MonitorPhotos.vue'
 import { geometryLocation } from '@/utils/geometry-location'
@@ -38,8 +38,12 @@ const invalidInterval = computed(() => {
 async function load() {
   loading.value = true; error.value = ''
   try {
-    const [task, range] = await Promise.all([monitorDetail(props.taskId), getGovernanceTaskGeometry(props.taskId, undefined, false, props.deptId)])
+    const [task, range] = await Promise.all([monitorDetail(props.taskId), getGovernanceTaskGeometry(props.taskId, undefined, false, props.deptId).catch(() => ({ type: 'FeatureCollection' as const, features: [] }))])
     geometry.value = range; original.value = task.monitorNodes || []
+    if (!range.features.length && task.topicObjectId != null && props.sceneCode === 'LAND_RECLAMATION_SUPERVISE') {
+      try { geometry.value = (await monitorRange(task.topicObjectId, props.deptId, 'LAND_RECLAMATION_SUPERVISE')).geometry }
+      catch (reason) { error.value = reason instanceof Error ? `监测范围读取失败：${reason.message}` : '监测范围读取失败。' }
+    }
     nodes.value = original.value.length ? original.value.map(node => ({ id: node.id, name: node.nodeName, time: node.nodeTime || '' })) : props.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? defaultMonitorNodes(props.sceneCode) : []
     editing.value = false
   }

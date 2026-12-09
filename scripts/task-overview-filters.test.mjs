@@ -16,10 +16,10 @@ assert.deepEqual(overviewTrend(historical,[{date:'2026-12-07',taskCount:99,abnor
 const months=overviewTrend(historical,[],['2026-01-01','2026-12-31']);assert.equal(months.length,12);assert.equal(months[9].taskCount,1)
 assert.deepEqual(overviewTrend(historical,[{date:'2026-11-05',taskCount:0,abnormalCount:2}],[]),[{date:'2026-11-05',taskCount:1,abnormalCount:2}])
 const calls=[],taskCalls=[],statCalls=[],delayed=[]
-const user=Vue.reactive({activeDeptId:1,organizationId:'agriculture-rural',currentUser:{role:'ADMIN'},availableOrganizations:[{id:'agriculture-rural',name:'农业农村局',shortName:'农业农村局'},{id:'natural-resources',name:'自然资源和规划局',shortName:'自规局'}]})
+const user=Vue.reactive({activeDeptId:1,organizationId:'agriculture-rural',currentUser:{role:'ADMIN',deptList:[{deptId:'1',deptName:'农业农村局'},{deptId:'2',deptName:'自然资源和规划局'}]},availableOrganizations:[{id:'agriculture-rural',name:'农业农村局',shortName:'农业农村局'},{id:'natural-resources',name:'自然资源和规划局',shortName:'自规局'}]})
 const stats=query=>{statCalls.push(query);const r={overview:{},sceneStats:[],taskSummary:{total:1,pending:1,executing:0,pendingVerify:0,finished:0,canceled:0,failed:0},abnormalSummary:{},trend:{days:7,items:[]}};return Object.fromEntries(Object.entries(r).map(([k,value])=>[k,{status:'fulfilled',value}]))}
 const task=query=>({id:query.deptId+'-'+(query.sceneCode||'all'),deptId:query.deptId,taskStatus:0,sceneCode:query.sceneCode||'TEST',planStartTime:query.startTime})
-const source=fs.readFileSync('src/views/TaskOverviewView.vue','utf8').replace('</script>','defineExpose({filters,appliedFilters,applyFilters,resetFilters,tasks,loadData,departments,isSuperAdmin,chooseDepartment,toggleScene,choosePeriod,period,departmentChoices});\n</script>')
+const source=fs.readFileSync('src/views/TaskOverviewView.vue','utf8').replace('</script>','defineExpose({filters,appliedFilters,applyFilters,resetFilters,tasks,loadData,departments,isSuperAdmin,chooseDepartment,toggleScene,choosePeriod,period,departmentChoices,currentDeptName});\n</script>')
 const component=load(compileScript(parse(source).descriptor,{id:'overview'}).content,{
  vue:Vue,'echarts/core':{init(){},use(){}},'echarts/charts':{LineChart:{},PieChart:{}},'echarts/components':{GridComponent:{},LegendComponent:{},TooltipComponent:{}},'echarts/renderers':{CanvasRenderer:{}},'@/layouts/TaskCenterLayout.vue':{},
  '@/api/business-statistics':{getBusinessDashboardStatisticsResults:async q=>stats({...q})},
@@ -52,5 +52,10 @@ const preset=helper.overviewPresetRange(1,new Date(2026,2,31));assert.deepEqual(
 assert.deepEqual(helper.overviewStatisticsQueries({deptId:'1',sceneCodes:['A','B','A'],range:[]}).map(query=>query.sceneCode),['A','B'])
 const a=stats({deptId:'1'}),b=stats({deptId:'1'});assert.equal(helper.mergeOverviewStatistics([a,b]).taskSummary.total,2)
 b.taskSummary={status:'rejected',reason:new Error('network')};assert.equal(helper.mergeOverviewStatistics([a,b]).taskSummary,undefined,'A failed scene cannot appear as a complete partial total')
+user.activeDeptId=2;user.organizationId='natural-resources';await flush()
+assert.equal(vm.currentDeptName,'自然资源和规划局');assert.equal(vm.appliedFilters.deptId,'2');assert.equal(statCalls.at(-1).deptId,'2');assert.equal(taskCalls.at(-1).deptId,'2','Switching the signed-in department refreshes both statistics and task details')
+assert.deepEqual(vm.appliedFilters.sceneCodes,[],'A department switch clears selections from the previous department')
+user.currentUser.role='ADMIN';await flush();user.activeDeptId=1;user.organizationId='agriculture-rural';await flush()
+assert.equal(vm.appliedFilters.deptId,'1');assert.equal(statCalls.at(-1).deptId,'1','An admin department switch waits for the new permitted department options before applying')
 app.unmount()
 console.log('PASS: consistent API filters, historical plan-date trend, long periods, local department selection, reset and stale response isolation')

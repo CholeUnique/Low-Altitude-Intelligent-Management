@@ -68,4 +68,7 @@ await assert.rejects(api.updateLandRecognition(updateInput),/版本冲突/,'Neve
 assert.equal(calls.filter(call=>call.path.endsWith('/draw')).length,beforeUpdateDraws,'Editing must never create a replacement object')
 linked=[{id:'rectified',sceneCode:scene,sourceTopicObjectId:raw.id,description:'no legacy marker',geometryAvailable:true}]
 assert.equal((await api.getLandRecognitionPage({deptId:'2',sceneCode:scene,pageNum:1,pageSize:10})).records[0].taskId,'rectified','Structured source IDs recover associations without parsing descriptions')
+const updatesBefore=calls.filter(c=>c.path.endsWith('/object/update')).length
+await assert.rejects(api.updateLandRecognition({...updateInput,version:1}),/已关联任务/,'Block editing when a task was created after the page loaded')
+assert.equal(calls.filter(c=>c.path.endsWith('/object/update')).length,updatesBefore)
 console.log('PASS: in-place versioned editing, conflict protection, metadata preservation and structured task links')
