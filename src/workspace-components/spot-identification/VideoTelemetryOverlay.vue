@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { generateFlightReviewSrt, getFlightReviewSrtFile, getFlightReviewVideoSrtFile, type FlightReviewMedia } from '@/api/flight-review'
@@ -9,7 +9,8 @@ import { createTelemetryLocationResolver, type TelemetryLocationState } from '@/
 import { bindVideoTelemetryClock, decodeVideoSrt, formatTelemetryCoordinates, interpolatedTelemetryAtTime, parseVideoSrt, type VideoTelemetryPoint } from '@/utils/video-telemetry'
 import { containedVideoBounds, fitTelemetryPanelSize, placeTelemetryPanel, resizeTelemetryPanel, type TelemetryPanelBounds, type TelemetryPanelSize } from '@/utils/telemetry-panel'
 
-const props = defineProps<{ media: FlightReviewMedia; mediaList: FlightReviewMedia[]; video?: HTMLVideoElement; playbackStarted?: boolean; fullscreen?: boolean }>()
+const props = defineProps<{ media: FlightReviewMedia; mediaList: FlightReviewMedia[]; video?: HTMLVideoElement; playbackStarted?: boolean; fullscreen?: boolean; liveLocation?: boolean }>()
+const VideoPlaybackLocation = defineAsyncComponent(() => import('@/components/collection/VideoPlaybackLocation.vue'))
 const emit = defineEmits<{ close: [] }>()
 const container = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
@@ -381,6 +382,7 @@ onMounted(() => {
 
 watch(points, () => {
   renderTrack()
+  if (props.liveLocation) return
   if (!points.value.length && playbackActive) {
     locationResolver.suspend()
     // 只补办已收到的首次播放事件，不因打开面板或更换字幕新增播放中查询。
@@ -390,7 +392,7 @@ watch(points, () => {
 })
 watch(position, () => renderPosition())
 watch([position, locationPaused], ([point, paused]) => {
-  if (!paused) return
+  if (props.liveLocation || !paused) return
   if (!point) locationResolver.update()
   else if (!token) location.value = { status: 'error', text: '未配置位置查询密钥' }
   else locationResolver.update(point)
@@ -412,6 +414,7 @@ watch(() => props.video, video => {
       const firstPlay = event?.type === 'play' && !initialPlaybackSeen
       if (event?.type === 'play') initialPlaybackSeen = true
       currentTime.value = video.currentTime
+      if (props.liveLocation) return
       const paused = video.paused || video.ended
       if (video.seeking || event?.type === 'emptied') {
         locationPaused.value = false
@@ -476,7 +479,8 @@ onBeforeUnmount(() => { endDrag(); endResize(); releaseVideoClock?.(); locationR
       <span>{{ formatTelemetryCoordinates(position) }}</span>
       <span>相对高度 {{ position?.relativeAltitude !== undefined ? `${position.relativeAltitude.toFixed(1)} m` : '—' }}</span>
     </div>
-    <div class="telemetry-location" :class="{ 'is-unavailable': location.status === 'error' }" aria-live="polite"><span>{{ locationLabel }}</span><span :title="location.text">{{ location.text }}</span><button type="button" class="navigation-button" aria-label="导航" @click="navigateToLocation" :disabled="location.status !== 'ready' || !location.point" :title="location.status === 'ready' && location.point ? '扫码导航' : '地址尚不可用'">导航</button></div>
+    <VideoPlaybackLocation v-if="liveLocation" :point="position" :show-telemetry="false" />
+    <div v-else class="telemetry-location" :class="{ 'is-unavailable': location.status === 'error' }" aria-live="polite"><span>{{ locationLabel }}</span><span :title="location.text">{{ location.text }}</span><button type="button" class="navigation-button" aria-label="导航" @click="navigateToLocation" :disabled="location.status !== 'ready' || !location.point" :title="location.status === 'ready' && location.point ? '扫码导航' : '地址尚不可用'">导航</button></div>
     <div class="telemetry-actions">
       <button type="button" :disabled="!points.length" :aria-pressed="follow" @click="toggleFollow">{{ follow ? '跟随中' : '跟随无人机' }}</button>
       <button type="button" :disabled="!points.length" @click="showTrack">全程轨迹</button>

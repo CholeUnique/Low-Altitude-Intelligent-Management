@@ -12,6 +12,7 @@ const props = withDefaults(defineProps<{
   autoplay?: boolean
   fullscreen?: boolean
   collaborationAvailable?: boolean
+  liveLocation?: boolean
 }>(), { autoplay: false, fullscreen: false, collaborationAvailable: true })
 const emit = defineEmits<{ ready: []; error: [] }>()
 
@@ -81,7 +82,7 @@ defineExpose({ pause })
       @click.stop="collaborationVisible = !collaborationVisible">⌖ {{ collaborationVisible ? '关闭协同展示' : '协同展示' }}</button>
     <VideoTelemetryOverlay v-if="collaborationAvailable && collaborationVisible && videoElement" :key="`${media.taskId}:${media.id}`"
       :media="media" :media-list="mediaList" :video="videoElement" :playback-started="playbackStarted"
-      :fullscreen="fullscreen" @close="collaborationVisible = false" />
+      :fullscreen="fullscreen" :live-location="liveLocation" @close="collaborationVisible = false" />
     <span v-if="playbackError" class="playback-notice" role="status">{{ playbackError }}</span>
   </div>
 </template>

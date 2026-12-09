@@ -9,6 +9,7 @@ import { photoQuadMatrix } from '@/utils/collection-photo-map'
 import { bindProjectionFrameClock, projectionMediaOrigin, PROJECTION_FPS } from '@/utils/video-projection-clock'
 import { imageMotion, measuredTelemetryOffset, type GrayFrame, type TurnSample } from '@/utils/video-visual-motion'
 import { parseProjectionSrt, projectionAtTime, projectionHorizontalFov, projectionMissing, videoGroundCorners, videoTrackSegments, type ProjectionPoint } from '@/utils/video-ground-projection'
+import VideoPlaybackLocation from './VideoPlaybackLocation.vue'
 
 const props=defineProps<{map:L.Map;entry:CollectionMediaEntry}>()
 const emit=defineEmits<{close:[]}>()
@@ -225,6 +226,7 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();video.value?.pause();props
  <section class="video-projection-panel" aria-label="视频航迹投影">
   <header><b>视频航迹投影</b><button @click="emit('close')" aria-label="关闭视频航迹投影">×</button></header>
   <small class="video-name">{{ entry.media.name }}</small>
+  <div class="projection-scroll">
   <button class="start-projection" :disabled="!points.length||!aspect||!!dataMissing.length" @click="startProjection">{{ flatGround?'定位并继续叠加':'开始叠加到地图' }}</button>
   <p class="projection-state" role="status">{{ trackBusy?'正在读取飞行遥测…':status }}</p>
   <video v-if="url" ref="video" :src="url" controls playsinline preload="metadata" crossorigin="anonymous" @loadedmetadata="sync" @error="videoError"/>
@@ -251,6 +253,8 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();video.value?.pause();props
    <label>画面透明度<input v-model.number="opacity" type="range" min=".1" max="1" step=".05"/></label>
    <p>地形高差、镜头畸变和定位误差会影响贴合精度。画面和边框使用同一实际帧同步更新，每秒最多 {{ PROJECTION_FPS }} 次。</p>
   </details>
+  </div>
+  <VideoPlaybackLocation :point="position" />
  </section>
 </template>
 <style scoped>
@@ -259,6 +263,6 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();video.value?.pause();props
 <style scoped>
 .srt-file{position:relative;overflow:hidden;padding:6px 9px;border:1px solid var(--ui-border);border-radius:6px;background:var(--ui-input);color:var(--ui-text);cursor:pointer}.srt-file input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
 .start-projection{display:block;width:100%;margin-top:10px;background:#147c9d!important;border-color:#62dce5!important;font-weight:700}.calibration-note{color:var(--ui-muted);font-size:11px}
-.video-projection-panel{bottom:50px;max-height:calc(100% - 110px)}.video-projection-panel video{max-height:170px}.projection-state{margin:8px 0;font-size:12px}
+.video-projection-panel{bottom:12px;display:flex;flex-direction:column;height:min(610px,calc(100% - 72px));max-height:calc(100% - 72px);overflow:hidden}.video-projection-panel>header,.video-projection-panel>.video-name,.video-projection-panel>.playback-location{flex:none}.projection-scroll{flex:1;min-height:0;overflow:auto;scrollbar-width:none}.video-projection-panel video{max-height:170px}.projection-state{margin:8px 0;font-size:12px}
 @media(max-width:700px){.video-projection-panel{bottom:auto;max-height:calc(56% - 60px)}}
 </style>
