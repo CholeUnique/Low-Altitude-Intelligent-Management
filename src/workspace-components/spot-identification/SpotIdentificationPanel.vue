@@ -6,11 +6,11 @@ import type { PortalTask, WorkspaceNodeConfig } from '@/types'
 import { createTasksFromAbnormals, getTaskAbnormalPage, updateGovernanceTask } from '@/api/governance-task'
 import { startCreatedSpotTask } from '@/utils/start-created-spot-task'
 import type { GovernanceTask, TaskAbnormal } from '@/api/governance-task'
-import { getRecognitionSpotDetail, getRecognitionSpotPage, ignoreRecognitionSpots, reviewRecognitionSpots, revokeRecognitionSpots, updateRecognitionSpotGeometry, type RecognitionSpotCreateResult } from '@/api/recognition-spot'
+import { getRecognitionSpotDetail, getRecognitionSpotPage, ignoreRecognitionSpots, reviewRecognitionSpots, updateRecognitionSpotGeometry, type RecognitionSpotCreateResult } from '@/api/recognition-spot'
 import { landPolygons } from '@/utils/land-supervision-adapter'
 import type { LandGeometry } from '@/types/land-supervision'
 import { ApiBusinessError } from '@/api/client'
-import { monitorDetail } from '@/api/monitor'
+import { monitorDetail, type MonitorNode } from '@/api/monitor'
 import { reclamationMonitorState, type ReclamationMonitorState } from '@/utils/reclamation-monitor-status'
 import { listAnalysisMapServices, type MapServiceItem } from '@/api/map-service'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
@@ -19,6 +19,7 @@ import { useUserStore } from '@/stores/user'
 import { useTaskWorkbenchAccess } from '@/composables/useTaskWorkbenchAccess'
 import { useSpotAddress } from '@/composables/useSpotAddress'
 import SpotDistributionMap from './SpotDistributionMap.vue'
+import MonitorPhotos from '@/workspace-components/land-supply/MonitorPhotos.vue'
 import ManualSpotCreatePanel from './ManualSpotCreatePanel.vue'
 import SpotUploadDialog from './SpotUploadDialog.vue'
 import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
@@ -49,6 +50,9 @@ const sceneFilter = ref('')
 const keyword = ref('')
 const handleStatus = ref<number | string>(props.scopedSceneCode ? '' : -1)
 const reclamationStatuses = ref<Record<string, ReclamationMonitorState>>({})
+const reclamationMonitorNodes = ref<Record<string, MonitorNode[]>>({})
+const reclamationMonitorErrors = ref<Record<string, string>>({})
+const reclamationMonitorLoading = ref<Record<string, boolean>>({})
 const activeId = ref('')
 const periods = ref(1)
 const periodsManuallySelected = ref(false)
@@ -91,12 +95,10 @@ watch(reviewMessage, (message, _previous, onCleanup) => {
   const timer = window.setTimeout(() => { reviewMessage.value = '' }, 3000)
   onCleanup(() => window.clearTimeout(timer))
 })
-type SpotAction = 'ignore' | 'revoke'
-type PendingSpotAction = { kind: SpotAction; id: string; spotNo: string; title: string; deptId: string; handleStatus: number }
+type PendingSpotAction = { id: string; spotNo: string; title: string; deptId: string; handleStatus: number }
 const pendingSpotAction = ref<PendingSpotAction>()
 const spotActionBusy = ref(false)
 const spotActionError = ref('')
-const revokeAcknowledged = ref(false)
 let requestVersion = 0
 let detailRequestVersion = 0
 const statusOptions = [
@@ -119,6 +121,10 @@ const filtered = computed(() => records.value.filter((item) => {
     && (handleStatus.value === '' || (props.scopedSceneCode === 'LAND_RECLAMATION_SUPERVISE' ? reclamationSpotState(item) === handleStatus.value : item.handleStatus === handleStatus.value))
 }))
 const active = computed(() => filtered.value.find((item) => item.id === activeId.value) || filtered.value[0])
+const activeReclamationTaskId = computed(() => String(active.value?.taskId || active.value?.bizTaskId || ''))
+const activeReclamationNodes = computed(() => reclamationMonitorNodes.value[activeReclamationTaskId.value] || [])
+const activeReclamationError = computed(() => reclamationMonitorErrors.value[activeReclamationTaskId.value] || '')
+const activeReclamationLoading = computed(() => Boolean(activeReclamationTaskId.value && reclamationMonitorLoading.value[activeReclamationTaskId.value]))
 const boundaryDraft = ref<LandGeometry>()
 const boundarySpotId = ref(''), boundaryDeptId = ref(''), boundaryError = ref('')
 const boundaryBusy = ref(false), boundaryUncertain = ref(false), boundaryRevision = ref(0)
@@ -305,6 +311,32 @@ function statusLabel(value: number) {
 function reclamationSpotState(spot: SceneSpot): ReclamationMonitorState | 'unlinked' {
   const taskId = spot.taskId || spot.bizTaskId
   return taskId ? reclamationStatuses.value[String(taskId)] || 'unavailable' : 'unlinked'
+}
+async function loadReclamationMonitorTask(id: string, version = requestVersion) {
+  const key = String(id)
+  if (!key || version !== requestVersion) return
+  reclamationMonitorLoading.value = { ...reclamationMonitorLoading.value, [key]: true }
+  const errors = { ...reclamationMonitorErrors.value }
+  delete errors[key]
+  reclamationMonitorErrors.value = errors
+  try {
+    const task = await monitorDetail(key)
+    if (version !== requestVersion) return
+    const nodes = task.monitorNodes || []
+    reclamationMonitorNodes.value = { ...reclamationMonitorNodes.value, [key]: nodes }
+    reclamationStatuses.value = { ...reclamationStatuses.value, [key]: reclamationMonitorState({ taskStatus: task.taskStatus ?? -1 }, nodes) }
+  } catch (reason) {
+    if (version !== requestVersion) return
+    const message = reason instanceof Error ? reason.message : '监测节点读取失败。'
+    reclamationMonitorErrors.value = { ...reclamationMonitorErrors.value, [key]: message }
+    reclamationStatuses.value = { ...reclamationStatuses.value, [key]: 'unavailable' }
+  } finally {
+    if (version === requestVersion) {
+      const loading = { ...reclamationMonitorLoading.value }
+      delete loading[key]
+      reclamationMonitorLoading.value = loading
+    }
+  }
 }
 function scopedSpotLabel(spot: SceneSpot) {
   if (!singleMonitorImagery.value) return statusLabel(spot.handleStatus)
@@ -676,16 +708,16 @@ async function loadSpots(preferredSpotNo?: string) {
     records.value = [...merged.values()].filter(item => !props.scopedSceneCode || item.sceneCode === props.scopedSceneCode).sort((left, right) =>
       (right.foundTime || right.createTime || '').localeCompare(left.foundTime || left.createTime || ''))
     reclamationStatuses.value = {}
+    reclamationMonitorNodes.value = {}
+    reclamationMonitorErrors.value = {}
+    reclamationMonitorLoading.value = {}
     if (props.scopedSceneCode === 'LAND_RECLAMATION_SUPERVISE') {
       const ids = [...new Set(records.value.map(item => item.taskId || item.bizTaskId).filter((id): id is string => !!id))]
       let cursor = 0
       const readStatus = async () => {
         while (cursor < ids.length && version === requestVersion) {
           const id = ids[cursor++]!
-          try {
-            const task = await monitorDetail(id)
-            if (version === requestVersion) reclamationStatuses.value = { ...reclamationStatuses.value, [id]: reclamationMonitorState({ taskStatus: task.taskStatus ?? -1 }, task.monitorNodes || []) }
-          } catch { if (version === requestVersion) reclamationStatuses.value = { ...reclamationStatuses.value, [id]: 'unavailable' } }
+          await loadReclamationMonitorTask(id, version)
         }
       }
       void Promise.all(Array.from({ length: Math.min(ids.length, 6) }, () => readStatus()))
@@ -760,7 +792,7 @@ function canOperateSpot(spot: SceneSpot | undefined) {
   return Boolean(spot?.fromRecognitionApi && !spot.taskId && (spot.handleStatus === -1 || spot.handleStatus === 0))
 }
 
-function openSpotAction(kind: SpotAction) {
+function openSpotAction() {
   const spot = active.value
   if (!spot || !canOperateSpot(spot) || spotActionBusy.value) return
   const deptId = spot.deptId || user.activeDeptId
@@ -771,8 +803,7 @@ function openSpotAction(kind: SpotAction) {
   reviewError.value = ''
   reviewMessage.value = ''
   spotActionError.value = ''
-  revokeAcknowledged.value = false
-  pendingSpotAction.value = { kind, id: spot.id, spotNo: spot.spotNo || spot.id, title: spot.title, deptId, handleStatus: spot.handleStatus }
+  pendingSpotAction.value = { id: spot.id, spotNo: spot.spotNo || spot.id, title: spot.title, deptId, handleStatus: spot.handleStatus }
 }
 
 function closeSpotAction() {
@@ -783,7 +814,7 @@ function closeSpotAction() {
 
 async function confirmSpotAction() {
   const pending = pendingSpotAction.value
-  if (!pending || spotActionBusy.value || (pending.kind === 'revoke' && !revokeAcknowledged.value)) return
+  if (!pending || spotActionBusy.value) return
   const current = records.value.find((item) => item.id === pending.id)
   if (!current || !canOperateSpot(current) || current.handleStatus !== pending.handleStatus || (current.deptId || user.activeDeptId) !== pending.deptId) {
     spotActionError.value = '图斑信息已变化，请关闭弹窗后重新选择。'
@@ -794,11 +825,11 @@ async function confirmSpotAction() {
   const submittingDeptId = user.activeDeptId
   try {
     const input = { deptId: pending.deptId, ids: [pending.id] }
-    const result = pending.kind === 'ignore' ? await ignoreRecognitionSpots(input) : await revokeRecognitionSpots(input)
+    const result = await ignoreRecognitionSpots(input)
     if (submittingDeptId !== user.activeDeptId) return
     pendingSpotAction.value = undefined
     await loadSpots(pending.spotNo)
-    if (Number(result.count) > 0) reviewMessage.value = `图斑“${pending.title}”已${pending.kind === 'ignore' ? '忽略' : '撤销'}。`
+    if (Number(result.count) > 0) reviewMessage.value = `图斑“${pending.title}”已忽略。`
     else reviewError.value = '后台未处理该图斑，列表已刷新，请确认最新状态。'
   } catch (error) {
     if (submittingDeptId !== user.activeDeptId) return
@@ -902,7 +933,20 @@ onBeforeUnmount(() => {
       </main>
       <aside class="land-panel land-recognition-details">
         <ManualSpotCreatePanel v-if="creatingSpot" :reclamation-monitor="singleMonitorImagery" :single-map-service="singleMonitorImagery" :topic-mode="scopedSceneCode === 'FOREST_LAW_ENFORCE'" :scene-code="scopedSceneCode" fixed-scene :scenes="scenes" :dept-id="user.activeDeptId" :map-services="formMapServices" :initial-map-service-ids="creationMapServiceIds" :drawing-available="Boolean(scopedAfterId)" :drawing="spotDrawing" :drawing-period="drawingPeriod" :coordinates="draftCoordinates" @start-drawing="startSpotDrawing" @cancel-drawing="cancelSpotCreation" @finish-drawing="finishSpotDrawing" @undo-point="undoSpotDrawingPoint" @clear-drawing="clearSpotDrawing" @map-service-selection-change="synchronizeMapServiceSelection" @submission-lock-change="creationSubmissionLocked = $event" @created="handleSpotCreated" />
-        <template v-else><header><h2>图斑详情</h2><span v-if="detailLoading">正在读取…</span><button v-else-if="active && (active.bizTaskId || active.taskId)" type="button" :disabled="!!boundaryDraft || boundaryBusy" @click="openScopedTaskDetail">任务详情</button></header><p v-if="reviewError && !pendingReview" class="land-error" role="alert">{{ reviewError }}</p><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><p v-if="boundaryError" class="land-error" role="alert">{{ boundaryError }}</p><template v-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo || active.id }}</p><dl><div><dt>图斑状态</dt><dd>{{ scopedSpotLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area == null ? '—' : (active.area / (2000 / 3)).toFixed(2) + ' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatTime(active.foundTime) }}</dd></div></dl><p>{{ active.description || '暂无描述' }}</p><div class="land-recognition-buttons"><template v-if="boundaryDraft"><button type="button" :disabled="boundaryBusy" @click="cancelBoundaryEditor">取消</button><button type="button" :disabled="boundaryBusy || boundaryUncertain" @click="saveBoundary">{{ boundaryBusy ? "保存中…" : "保存修改" }}</button></template><button v-else-if="!active.bizTaskId && !active.taskId" type="button" :disabled="detailLoading || !canEditBoundary || !scopedPeriods.some(period => period.kind === 'map-service' || period.bounds)" @click="openBoundaryEditor">编辑边界</button><button v-if="scopedSceneCode === 'FOREST_LAW_ENFORCE' && active.fromRecognitionApi && active.handleStatus === 0 && !active.taskId && !active.bizTaskId" type="button" class="primary" :disabled="!!boundaryDraft || boundaryBusy || detailLoading" @click="openForestTaskDialog">创建任务</button><button v-if="canOpenScopedWorkbench" class="primary" @click="openScopedWorkbench">进入工作台 →</button><button v-else-if="!active.bizTaskId && active.handleStatus === -1 && active.fromRecognitionApi" class="primary" :disabled="!!boundaryDraft || reviewBusy" @click="openReview">人工审核通过</button><button v-if="canOperateSpot(active)" :disabled="!!boundaryDraft || spotActionBusy" @click="openSpotAction('ignore')">忽略图斑</button></div><TaskLocationPreview v-if="active.boundaryGeoJson" :geo-json="active.boundaryGeoJson" title="图斑位置" :destination-name="active.title" header-navigation hide-zoom-controls /></template><p v-else>请选择图斑查看详情。</p></template>
+        <template v-else><header><h2>图斑详情</h2><span v-if="detailLoading">正在读取…</span><button v-else-if="active && (active.bizTaskId || active.taskId)" type="button" :disabled="!!boundaryDraft || boundaryBusy" @click="openScopedTaskDetail">任务详情</button></header><p v-if="reviewError && !pendingReview" class="land-error" role="alert">{{ reviewError }}</p><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><p v-if="boundaryError" class="land-error" role="alert">{{ boundaryError }}</p><template v-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo || active.id }}</p><dl><div><dt>图斑状态</dt><dd>{{ scopedSpotLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area == null ? '—' : (active.area / (2000 / 3)).toFixed(2) + ' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatTime(active.foundTime) }}</dd></div></dl><p>{{ active.description || '暂无描述' }}</p><div class="land-recognition-buttons"><template v-if="boundaryDraft"><button type="button" :disabled="boundaryBusy" @click="cancelBoundaryEditor">取消</button><button type="button" :disabled="boundaryBusy || boundaryUncertain" @click="saveBoundary">{{ boundaryBusy ? '保存中…' : '保存修改' }}</button></template><button v-else-if="!active.bizTaskId && !active.taskId" type="button" :disabled="detailLoading || !canEditBoundary || !scopedPeriods.some(period => period.kind === 'map-service' || period.bounds)" @click="openBoundaryEditor">编辑边界</button><button v-if="scopedSceneCode === 'FOREST_LAW_ENFORCE' && active.fromRecognitionApi && active.handleStatus === 0 && !active.taskId && !active.bizTaskId" type="button" class="primary" :disabled="!!boundaryDraft || boundaryBusy || detailLoading" @click="openForestTaskDialog">创建任务</button><button v-if="canOpenScopedWorkbench" class="primary" @click="openScopedWorkbench">进入工作台 →</button><button v-else-if="!active.bizTaskId && active.handleStatus === -1 && active.fromRecognitionApi" class="primary" :disabled="!!boundaryDraft || reviewBusy" @click="openReview">人工审核通过</button><button v-if="canOperateSpot(active)" :disabled="!!boundaryDraft || spotActionBusy" @click="openSpotAction">忽略图斑</button></div><TaskLocationPreview v-if="active.boundaryGeoJson" :geo-json="active.boundaryGeoJson" title="图斑位置" :destination-name="active.title" header-navigation hide-zoom-controls />
+          <section v-if="singleMonitorImagery" class="reclamation-photo-panel" aria-label="监测节点照片">
+            <header><h3>监测节点照片</h3><button v-if="activeReclamationError && activeReclamationTaskId" type="button" :disabled="activeReclamationLoading" @click="loadReclamationMonitorTask(activeReclamationTaskId)">重试</button></header>
+            <p v-if="!activeReclamationTaskId" class="reclamation-photo-state">当前图斑尚未关联监测任务。</p>
+            <p v-else-if="activeReclamationLoading" class="reclamation-photo-state">正在读取监测节点与照片…</p>
+            <p v-else-if="activeReclamationError" class="reclamation-photo-state reclamation-photo-state--error" role="alert">监测节点读取失败：{{ activeReclamationError }}</p>
+            <p v-else-if="!activeReclamationNodes.length" class="reclamation-photo-state">暂无监测节点记录。</p>
+            <article v-for="(node, index) in activeReclamationNodes" :key="node.id" class="reclamation-photo-node">
+              <div class="reclamation-photo-node__heading"><div><b>第 {{ index + 1 }} 期 · {{ node.nodeName }}</b><small>{{ formatTime(node.nodeTime) }}</small></div><span>{{ node.fetchCount ?? node.photos?.length ?? 0 }} 张</span></div>
+              <MonitorPhotos v-if="node.photos?.length" :photos="node.photos" :token="user.token" />
+              <p v-else class="reclamation-photo-state">{{ node.fetchRemark || '该监测节点暂无照片。' }}</p>
+            </article>
+          </section>
+        </template><p v-else>请选择图斑查看详情。</p></template>
       </aside>
     </div>
     <template v-else>
@@ -982,8 +1026,7 @@ onBeforeUnmount(() => {
     <aside class="right-column">
       <section class="panel create-spot-bar"><div class="spot-primary-actions">
         <button class="review-button" type="button" title="审核通过当前异常图斑" :disabled="!!boundaryDraft || creatingSpot || !active || active.handleStatus !== -1 || reviewBusy" @click="openReview">审核通过</button>
-        <button class="detail-action detail-action--revoke" type="button" title="撤销当前异常图斑" :disabled="!!boundaryDraft || creatingSpot || !canOperateSpot(active) || spotActionBusy" @click="openSpotAction('revoke')">撤销</button>
-        <button class="detail-action detail-action--ignore" type="button" title="忽略当前异常图斑" :disabled="!!boundaryDraft || creatingSpot || !canOperateSpot(active) || spotActionBusy" @click="openSpotAction('ignore')">忽略</button>
+        <button class="detail-action detail-action--ignore" type="button" title="忽略当前异常图斑" :disabled="!!boundaryDraft || creatingSpot || !canOperateSpot(active) || spotActionBusy" @click="openSpotAction">忽略</button>
         <button class="create-spot-button" type="button" title="绘制并新增异常图斑" :disabled="!!boundaryDraft || creatingSpot || !displayableImagery.some((image) => Boolean(image.mapService))" @click="startSpotDrawing">新增</button>
         </div><div class="spot-boundary-actions"><template v-if="boundaryDraft"><button type="button" :disabled="boundaryBusy" @click="cancelBoundaryEditor">取消</button><button type="button" :disabled="boundaryBusy || boundaryUncertain" @click="saveBoundary">{{ boundaryBusy ? '保存中…' : '保存修改' }}</button></template>
         <button v-else type="button" :disabled="creatingSpot || detailLoading || !canEditBoundary || !comparisonPeriods.some(period => period.kind === 'map-service' || period.bounds)" title="仅可修改本部门未处置完成且具有完整边界的图斑，需有地理影像" @click="openBoundaryEditor">编辑边界</button></div>
@@ -1051,13 +1094,12 @@ onBeforeUnmount(() => {
       </section>
     </div>
     <div v-if="pendingSpotAction" class="review-mask" @click.self="closeSpotAction">
-      <section class="review-dialog spot-action-dialog" :class="`spot-action-dialog--${pendingSpotAction.kind}`" role="alertdialog" aria-modal="true" aria-labelledby="spot-action-title">
-        <h3 id="spot-action-title">{{ pendingSpotAction.kind === 'ignore' ? '忽略图斑' : '撤销图斑' }}</h3>
-        <p>{{ pendingSpotAction.kind === 'ignore' ? '忽略后图斑仍可查询，但不再参与派单，也不能用于创建核查任务。' : '撤销后图斑将从列表中移除，业务边界和参考影像关联会被清理；此操作不可恢复。' }}</p>
+      <section class="review-dialog spot-action-dialog spot-action-dialog--ignore" role="alertdialog" aria-modal="true" aria-labelledby="spot-action-title">
+        <h3 id="spot-action-title">忽略图斑</h3>
+        <p>忽略后图斑仍可查询，但不再参与派单，也不能用于创建核查任务。</p>
         <dl><div><dt>图斑</dt><dd>{{ pendingSpotAction.title }}</dd></div><div><dt>编号</dt><dd>{{ pendingSpotAction.spotNo }}</dd></div><div><dt>当前状态</dt><dd>{{ statusLabel(pendingSpotAction.handleStatus) }}</dd></div></dl>
-        <label v-if="pendingSpotAction.kind === 'revoke'" class="spot-action-acknowledge"><input v-model="revokeAcknowledged" type="checkbox" :disabled="spotActionBusy" /><span>我已了解：撤销会清理图斑边界与影像关联，且不可恢复。</span></label>
         <p v-if="spotActionError" class="spot-action-error" role="alert">{{ spotActionError }}</p>
-        <footer><button type="button" :disabled="spotActionBusy" @click="closeSpotAction">返回</button><button type="button" class="primary" :disabled="spotActionBusy || (pendingSpotAction.kind === 'revoke' && !revokeAcknowledged)" @click="confirmSpotAction">{{ spotActionBusy ? '正在处理…' : pendingSpotAction.kind === 'ignore' ? '确认忽略' : '确认撤销' }}</button></footer>
+        <footer><button type="button" :disabled="spotActionBusy" @click="closeSpotAction">返回</button><button type="button" class="primary" :disabled="spotActionBusy" @click="confirmSpotAction">{{ spotActionBusy ? '正在处理…' : '确认忽略' }}</button></footer>
       </section>
     </div>
     <div v-if="pendingDeleteImage" class="image-delete-mask" @click.self="pendingDeleteImage = undefined">
@@ -1197,6 +1239,7 @@ onBeforeUnmount(() => {
 .spot-primary-actions,.spot-boundary-actions { display:flex; gap:6px; width:100%; }
 .create-spot-bar button { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 5px 7px; border: 1px solid var(--ui-border); border-radius: 5px; font-size: 16px; font-weight: 700; white-space: nowrap; cursor: pointer; }
 .create-spot-bar button:disabled { opacity: .5; cursor: not-allowed; }
+.spot-primary-actions .detail-action--ignore,.spot-primary-actions .create-spot-button { flex: 1 1 0; }
 .review-button { flex: none; padding: 6px 10px; color: #08799d; background: #e8f6fa; border: 1px solid #9ed4e3; border-radius: 5px; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; transition: background .18s ease, border-color .18s ease, box-shadow .18s ease; }
 .review-button:hover:not(:disabled) { color: #fff; background: #168eb3; border-color: #168eb3; box-shadow: 0 2px 8px #08779c32; }
 .review-button:focus-visible { outline: 2px solid #08799d; outline-offset: 2px; }
@@ -1205,8 +1248,6 @@ onBeforeUnmount(() => {
 .detail-action { min-height: 30px; padding: 5px 7px; border: 1px solid; border-radius: 5px; background: #fff; font-size: 12px; font-weight: 700; cursor: pointer; transition: background .18s ease, border-color .18s ease, box-shadow .18s ease; }
 .detail-action--ignore { color: #567481; border-color: #afc7d2; }
 .detail-action--ignore:hover:not(:disabled) { color: #fff; background: #607e8b; border-color: #607e8b; box-shadow: 0 2px 8px #607e8b32; }
-.detail-action--revoke { color: #ae5a51; border-color: #e0b9b2; }
-.detail-action--revoke:hover:not(:disabled) { color: #fff; background: #b96051; border-color: #b96051; box-shadow: 0 2px 8px #b9605132; }
 .detail-action:focus-visible { outline: 2px solid #08799d; outline-offset: 2px; }
 .detail-action:disabled { color: #91a7b2; background: #edf3f5; border-color: #d6e2e8; cursor: not-allowed; }
 .detail > p.review-feedback { margin: 9px 14px 0; padding: 8px 10px; font-size: 12px; }
@@ -1245,11 +1286,8 @@ onBeforeUnmount(() => {
 .spot-action-dialog dl div { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
 .spot-action-dialog dt { flex: none; color: #8199a5; }
 .spot-action-dialog dd { min-width: 0; margin: 0; color: #335568; font-weight: 700; overflow-wrap: anywhere; text-align: right; }
-.spot-action-acknowledge { display: flex; align-items: flex-start; gap: 8px; margin: 0 18px 16px; color: #9c5449; font-size: 12px; line-height: 1.5; cursor: pointer; }
-.spot-action-acknowledge input { margin: 2px 0 0; accent-color: #b96555; }
 .review-dialog p.spot-action-error { padding: 0 18px 15px; color: #a84545; }
 .spot-action-dialog--ignore footer button.primary { background: #607e8b; border-color: #607e8b; }
-.spot-action-dialog--revoke footer button.primary { background: #b96051; border-color: #b96051; }
 .map-compare :deep(.period-badge) { font-size: 13px; }
 .map-compare :deep(.empty-imagery) { font-size: 15px; }
 @media (max-width: 1180px) {
@@ -1263,4 +1301,5 @@ onBeforeUnmount(() => {
 .image-delete-dialog footer,.service-picker-dialog>footer,.review-dialog footer,.spot-action-dialog dl,.service-picker-tip{background:var(--ui-input);border-color:var(--ui-border)}
 .image-delete-dialog button:not(.danger),.service-picker-dialog footer button.cancel,.review-dialog footer button:not(.primary){color:var(--ui-body);background:var(--ui-input);border-color:var(--ui-border)}
 .service-picker-body label:hover,.service-picker-body label.added{background:#185169}.service-picker-state--error{color:#ffb4ad;background:#692d3c55}
+.reclamation-photo-panel{margin-top:12px;padding:10px;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-panel-background)}.reclamation-photo-panel>header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px}.reclamation-photo-panel>header h3{margin:0;font-size:13px;color:var(--ui-text)}.reclamation-photo-panel>header button{padding:4px 8px;border:1px solid var(--ui-border);border-radius:5px;background:var(--ui-input);color:var(--ui-body);cursor:pointer}.reclamation-photo-node{padding:8px 0;border-top:1px solid var(--ui-border)}.reclamation-photo-node__heading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:7px;color:var(--ui-text);font-size:12px}.reclamation-photo-node__heading>div{display:grid;gap:3px;min-width:0}.reclamation-photo-node__heading b{overflow-wrap:anywhere}.reclamation-photo-node__heading small,.reclamation-photo-node__heading span{color:var(--ui-muted);font-size:11px}.reclamation-photo-state{margin:6px 0;color:var(--ui-muted);font-size:12px;line-height:1.5}.reclamation-photo-state--error{color:#ffb4ad}
 </style>

@@ -12,7 +12,6 @@ import {
   getRecognitionSpotDetail,
   getRecognitionSpotPage,
   ignoreRecognitionSpots,
-  revokeRecognitionSpots,
   type RecognitionSpotItem,
 } from '@/api/recognition-spot'
 import { ApiBusinessError } from '@/api/client'
@@ -72,12 +71,10 @@ watch(operationMessage, (message, _previous, onCleanup) => {
   const timer = window.setTimeout(() => { operationMessage.value = '' }, 4500)
   onCleanup(() => window.clearTimeout(timer))
 })
-type SpotAction = 'ignore' | 'revoke'
-type PendingSpotAction = { kind: SpotAction; id: string; spotNo: string; title: string; deptId: string; handleStatus: number }
+type PendingSpotAction = { id: string; spotNo: string; title: string; deptId: string; handleStatus: number }
 const pendingSpotAction = ref<PendingSpotAction>()
 const spotActionBusy = ref(false)
 const spotActionError = ref('')
-const revokeAcknowledged = ref(false)
 const scenes = ref<SceneDictionaryItem[]>([])
 const synchronizedMapView = ref<SynchronizedMapView>()
 const periods = ref(2)
@@ -91,11 +88,7 @@ const statuses = [
   { value: 4, label: '已忽略' },
 ]
 
-const spotActionCopy: Record<SpotAction, { title: string; description: string; confirm: string }> = {
-  ignore: { title: '忽略图斑', description: '忽略后图斑记录仍可查询，但不再参与派单，也不能用于创建核查任务。', confirm: '确认忽略' },
-  revoke: { title: '撤销图斑', description: '撤销后图斑将从列表中移除，业务边界及参考影像关联会被清理；此操作不可恢复。', confirm: '确认撤销' },
-}
-const pendingSpotActionCopy = computed(() => pendingSpotAction.value ? spotActionCopy[pendingSpotAction.value.kind] : undefined)
+const ignoreSpotActionCopy = { title: '忽略图斑', description: '忽略后图斑记录仍可查询，但不再参与派单，也不能用于创建核查任务。', confirm: '确认忽略' }
 
 // 复垦图斑属于持续监测任务，不进入核查派单列表。
 const visibleRecords = computed(() => records.value.filter((item) => item.handleStatus !== -1 && item.sceneCode !== 'LAND_RECLAMATION_SUPERVISE'))
@@ -205,23 +198,23 @@ function canSelect(item: ReviewSpot) {
   return !first || selectedIds.value.includes(item.id)
     || (first.sceneCode === item.sceneCode && first.deptId === item.deptId)
 }
-function canOperateSpot(item: ReviewSpot | undefined, kind: SpotAction) {
+function canOperateSpot(item: ReviewSpot | undefined) {
   if (!item?.fromRecognitionApi || item.derivedTaskId) return false
-  return (kind === 'ignore' || kind === 'revoke') && item.handleStatus === 0
+  return item.handleStatus === 0
 }
 /** 按钮移入标题栏后，把原来的状态说明放到悬停提示里，避免丢失处置口径。 */
-function spotActionTitle(kind: SpotAction) {
+function spotActionTitle() {
   const spot = active.value
   if (!spot) return '请先选择左侧图斑'
   if (spot.derivedTaskId) return '已关联核查任务，请在任务流程中处理'
   if (spot.handleStatus === 4) return '已忽略 · 记录保留，不再派单'
   if (!spot.fromRecognitionApi) return '该图斑未纳入识别图斑审核流程'
   if (spot.handleStatus !== 0) return '当前状态无需审核或处置'
-  return kind === 'ignore' ? '忽略后不再派单，图斑记录保留' : '撤销后该图斑将从列表中移除，不可恢复'
+  return '忽略后图斑记录仍可查询，但不再参与派单'
 }
-function openSpotAction(kind: SpotAction) {
+function openSpotAction() {
   const spot = active.value
-  if (!spot || !canOperateSpot(spot, kind)) return
+  if (!spot || !canOperateSpot(spot)) return
   const deptId = spot.deptId || user.activeDeptId
   if (!deptId) {
     operationError.value = '当前图斑没有处理部门，无法提交操作。'
@@ -230,8 +223,7 @@ function openSpotAction(kind: SpotAction) {
   operationError.value = ''
   operationMessage.value = ''
   spotActionError.value = ''
-  revokeAcknowledged.value = false
-  pendingSpotAction.value = { kind, id: spot.id, spotNo: spot.spotNo, title: spot.title, deptId, handleStatus: spot.handleStatus }
+  pendingSpotAction.value = { id: spot.id, spotNo: spot.spotNo, title: spot.title, deptId, handleStatus: spot.handleStatus }
 }
 function closeSpotAction() {
   if (spotActionBusy.value) return
@@ -241,9 +233,9 @@ function closeSpotAction() {
 
 async function submitSpotAction() {
   const pending = pendingSpotAction.value
-  if (!pending || spotActionBusy.value || (pending.kind === 'revoke' && !revokeAcknowledged.value)) return
+  if (!pending || spotActionBusy.value) return
   const current = records.value.find((item) => item.id === pending.id)
-  if (!current || (current.deptId || user.activeDeptId) !== pending.deptId || current.handleStatus !== pending.handleStatus || !canOperateSpot(current, pending.kind)) {
+  if (!current || (current.deptId || user.activeDeptId) !== pending.deptId || current.handleStatus !== pending.handleStatus || !canOperateSpot(current)) {
     spotActionError.value = '图斑信息已变化，请关闭弹窗后重新选择。'
     return
   }
@@ -252,13 +244,11 @@ async function submitSpotAction() {
   const submittingDeptId = user.activeDeptId
   try {
     const input = { deptId: pending.deptId, ids: [pending.id] }
-    const result = pending.kind === 'ignore'
-      ? await ignoreRecognitionSpots(input)
-      : await revokeRecognitionSpots(input)
+    const result = await ignoreRecognitionSpots(input)
     if (user.activeDeptId !== submittingDeptId) return
     pendingSpotAction.value = undefined
     await loadSpots(pending.spotNo)
-    if (Number(result.count) > 0) operationMessage.value = `图斑“${pending.title}”已${spotActionCopy[pending.kind].title}。`
+    if (Number(result.count) > 0) operationMessage.value = `图斑“${pending.title}”已忽略。`
     else operationError.value = '后台未处理该图斑，列表已刷新，请确认最新状态。'
   } catch (error) {
     if (user.activeDeptId !== submittingDeptId) return
@@ -644,7 +634,7 @@ onBeforeUnmount(() => {
         </main>
 
         <section class="analysis panel">
-          <header><b>多期影像 / 变化分析 <small class="analysis-title-hint">（点选下方影像可切换当前显示的起始期次）</small></b><div class="analysis-actions"><button class="spot-action-button spot-action-button--ignore" type="button" :disabled="!canOperateSpot(active, 'ignore') || spotActionBusy" :title="spotActionTitle('ignore')" @click="openSpotAction('ignore')">忽略图斑</button><button class="spot-action-button spot-action-button--revoke" type="button" :disabled="!canOperateSpot(active, 'revoke') || spotActionBusy" :title="spotActionTitle('revoke')" @click="openSpotAction('revoke')">撤销图斑</button></div></header>
+          <header><b>多期影像 / 变化分析 <small class="analysis-title-hint">（点选下方影像可切换当前显示的起始期次）</small></b><div class="analysis-actions"><button class="spot-action-button spot-action-button--ignore" type="button" :disabled="!canOperateSpot(active) || spotActionBusy" :title="spotActionTitle()" @click="openSpotAction">忽略图斑</button></div></header>
           <div class="period-bar">
             <div><button v-for="count in [1, 2, 3, 4]" :key="count" :class="{ active: periods === count }" :disabled="count > displayableImagery.length" :title="count > displayableImagery.length ? `当前图斑仅有 ${displayableImagery.length} 期影像` : `显示 ${count} 期影像`" @click="selectPeriods(count)">{{ count }} 期影像</button></div>
             <span>当前对比：{{ active?.title || '未选择图斑' }}</span>
@@ -718,24 +708,23 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
-    <div v-if="pendingSpotAction && pendingSpotActionCopy" class="dialog-mask" @click.self="closeSpotAction">
-      <section class="spot-action-dialog" :class="`spot-action-dialog--${pendingSpotAction.kind}`" role="alertdialog" aria-modal="true" aria-labelledby="spot-action-title">
+    <div v-if="pendingSpotAction" class="dialog-mask" @click.self="closeSpotAction">
+      <section class="spot-action-dialog spot-action-dialog--ignore" role="alertdialog" aria-modal="true" aria-labelledby="spot-action-title">
         <header>
-          <span class="spot-action-dialog__marker">{{ pendingSpotAction.kind === 'ignore' ? '–' : '!' }}</span>
-          <div><small>图斑审核与处置</small><h2 id="spot-action-title">{{ pendingSpotActionCopy.title }}</h2></div>
+          <span class="spot-action-dialog__marker">–</span>
+          <div><small>图斑审核与处置</small><h2 id="spot-action-title">{{ ignoreSpotActionCopy.title }}</h2></div>
           <button type="button" aria-label="关闭" :disabled="spotActionBusy" @click="closeSpotAction">×</button>
         </header>
         <div class="spot-action-dialog__body">
-          <p>{{ pendingSpotActionCopy.description }}</p>
+          <p>{{ ignoreSpotActionCopy.description }}</p>
           <dl>
             <div><dt>图斑</dt><dd>{{ pendingSpotAction.title }}</dd></div>
             <div><dt>编号</dt><dd>{{ pendingSpotAction.spotNo }}</dd></div>
             <div><dt>当前状态</dt><dd>{{ statusLabel(pendingSpotAction.handleStatus) }}</dd></div>
           </dl>
-          <label v-if="pendingSpotAction.kind === 'revoke'" class="spot-action-dialog__acknowledge"><input v-model="revokeAcknowledged" type="checkbox" :disabled="spotActionBusy" /><span>我已了解：撤销会清理图斑边界与影像关联，且不可恢复。</span></label>
           <p v-if="spotActionError" class="spot-action-dialog__error" role="alert">{{ spotActionError }}</p>
         </div>
-        <footer><button type="button" class="spot-action-dialog__cancel" :disabled="spotActionBusy" @click="closeSpotAction">返回</button><button type="button" class="spot-action-dialog__confirm" :disabled="spotActionBusy || (pendingSpotAction.kind === 'revoke' && !revokeAcknowledged)" @click="submitSpotAction">{{ spotActionBusy ? '正在处理…' : pendingSpotActionCopy.confirm }}</button></footer>
+        <footer><button type="button" class="spot-action-dialog__cancel" :disabled="spotActionBusy" @click="closeSpotAction">返回</button><button type="button" class="spot-action-dialog__confirm" :disabled="spotActionBusy" @click="submitSpotAction">{{ spotActionBusy ? '正在处理…' : ignoreSpotActionCopy.confirm }}</button></footer>
       </section>
     </div>
 
@@ -1275,11 +1264,9 @@ onBeforeUnmount(() => {
 .spot-action-button--review { color: #fff; background: #168dad; border-color: #168dad; }
 .spot-action-button--review:hover { background: #0f7899; border-color: #0f7899; }
 .spot-action-button--ignore:hover { color: #176f87; background: #edf8fa; border-color: #85bfce; }
-.spot-action-button--revoke { color: #b06052; border-color: #ebc9c1; }
-.spot-action-button--revoke:hover { color: #9d4239; background: #fff3f0; border-color: #d99a8f; }
 .analysis-actions .spot-action-button { height: 34px; padding: 0 13px; border-radius: 5px; font-size: 13px; font-weight: 700; }
 .analysis-actions .spot-action-button--ignore:not(:disabled) { color: #fff; background: #526f7e; border-color: #526f7e; }
-.analysis-actions .spot-action-button--revoke:not(:disabled) { color: #fff; background: #ad493e; border-color: #ad493e; }
+.analysis-actions .spot-action-button--ignore { width: 82px; padding: 0 10px; }
 .analysis-actions .spot-action-button:not(:disabled):hover { filter: brightness(.88); }
 .analysis-actions .spot-action-button:disabled { color: #6e8590; background: #e6edef; border-color: #c0d0d7; opacity: 1; cursor: not-allowed; transform: none; box-shadow: none; }
 .spot-detail > header { flex: 0 0 46px; height: 46px; min-height: 46px; padding: 0 14px; color: #173c54; }
@@ -1297,7 +1284,6 @@ onBeforeUnmount(() => {
 .spot-action-dialog > header { display: flex; align-items: center; gap: 12px; padding: 18px 20px; background: linear-gradient(115deg, #f0f9fc, #fff); border-bottom: 1px solid #e0edf1; }
 .spot-action-dialog__marker { width: 36px; height: 36px; display: grid; flex: none; place-items: center; border-radius: 9px; color: #fff; background: #168dad; font-size: 20px; font-weight: 800; }
 .spot-action-dialog--ignore .spot-action-dialog__marker { background: #718d9a; }
-.spot-action-dialog--revoke .spot-action-dialog__marker { background: #be6a55; }
 .spot-action-dialog > header > div { flex: 1; min-width: 0; }
 .spot-action-dialog > header small { color: #6f93a2; font-size: 12px; }
 .spot-action-dialog h2 { margin: 2px 0 0; color: #21485a; font-size: 20px; }
@@ -1308,15 +1294,12 @@ onBeforeUnmount(() => {
 .spot-action-dialog dl div { display: flex; justify-content: space-between; gap: 14px; font-size: 12px; }
 .spot-action-dialog dt { flex: none; color: #8199a5; }
 .spot-action-dialog dd { min-width: 0; overflow-wrap: anywhere; margin: 0; color: #335568; font-weight: 700; text-align: right; }
-.spot-action-dialog__acknowledge { display: flex; align-items: flex-start; gap: 8px; margin-top: 16px; color: #9c5449; font-size: 12px; line-height: 1.5; cursor: pointer; }
-.spot-action-dialog__acknowledge input { margin: 2px 0 0; accent-color: #b96555; }
 .spot-action-dialog__error { margin: 13px 0 0; padding: 9px 10px; border-radius: 5px; color: #a84545; background: #fff0ef; font-size: 12px; line-height: 1.5; }
 .spot-action-dialog > footer { display: flex; justify-content: flex-end; gap: 8px; padding: 13px 20px; border-top: 1px solid #e1ecf0; background: #fbfdfe; }
 .spot-action-dialog > footer button { min-width: 84px; height: 35px; padding: 0 13px; border: 1px solid #bdd3dc; border-radius: 5px; font-size: 12px; font-weight: 700; cursor: pointer; }
 .spot-action-dialog__cancel { color: #527485; background: #fff; }
-.spot-action-dialog > footer .spot-action-dialog__confirm { color: #fff; border-color: #168dad; background: #168dad; }
+.spot-action-dialog > footer .spot-action-dialog__confirm { color: #fff; border-color: #607e8b; background: #607e8b; }
 .spot-action-dialog--ignore > footer .spot-action-dialog__confirm { border-color: #607e8b; background: #607e8b; }
-.spot-action-dialog--revoke > footer .spot-action-dialog__confirm { border-color: #b96051; background: #b96051; }
 .spot-action-dialog > footer button:disabled { opacity: .48; cursor: not-allowed; }
 .spot-detail > .detail-load-error { margin: 10px 14px 0; padding: 8px 10px; color: #a33d49; background: #fff0f2; border-radius: 4px; }
 

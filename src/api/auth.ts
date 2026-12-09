@@ -16,7 +16,15 @@ export interface LoginResult {
   userInfo: CurrentUser
 }
 
-export function registerUser(input: { username: string; password: string; confirmPassword: string; realName?: string; phone?: string }) {
+export function registerUser(input: {
+  username: string
+  password: string
+  confirmPassword: string
+  realName?: string
+  phone?: string
+  deptIdList: Array<{ deptId: string; deptRole?: string }>
+  defaultDeptId: string
+}) {
   return apiClient.post<never, CurrentUser>('/v1/user/register', input)
 }
 
