@@ -8,14 +8,14 @@ import { generateFlightReviewSrt, getFlightReviewVideoSrtFile } from '@/api/flig
 import { decodeVideoSrt } from '@/utils/video-telemetry'
 import { prepareTranscodedVideo } from '@/utils/video-transcode'
 import { photoQuadMatrix } from '@/utils/collection-photo-map'
-import { bindProjectionFrameClock, projectionMediaOrigin, PROJECTION_FPS } from '@/utils/video-projection-clock'
+import { bindProjectionFrameClock, projectionMediaOrigin } from '@/utils/video-projection-clock'
 import { imageMotion, measuredTelemetryOffset, type GrayFrame, type TurnSample } from '@/utils/video-visual-motion'
 import { parseProjectionSrt, projectionAtTime, projectionModelHeadingOffset, projectionHorizontalFov, projectionMissing, videoGroundCorners, videoTrackSegments, type ProjectionPoint } from '@/utils/video-ground-projection'
 import VideoPlaybackLocation from './VideoPlaybackLocation.vue'
 
 const props=defineProps<{map:L.Map;entry:CollectionMediaEntry}>()
 const emit=defineEmits<{close:[]}>()
-const video=ref<HTMLVideoElement>(),url=ref(''),busy=ref(true),error=ref(''),srtError=ref(''),frameError=ref(''),time=ref(0)
+const video=ref<HTMLVideoElement>(),url=ref(''),busy=ref(true),error=ref(''),playbackPrompt=ref(''),srtError=ref(''),frameError=ref(''),time=ref(0)
 const points=shallowRef<ProjectionPoint[]>([]),flatGround=ref(false),fov=ref<number|string>(''),takeoffHeight=ref<number|string>(0),opacity=ref(.8),follow=ref(true)
 const modelHeadingOffset=computed(()=>projectionModelHeadingOffset(points.value))
 const trackBusy=ref(false),trackSource=ref('后端配套 SRT'),generating=ref(false)
@@ -34,7 +34,7 @@ const dataMissing=computed(()=>missing.value.filter(item=>item!=='地面高程�
 const effectiveFov=computed(()=>projectionHorizontalFov(position.value,calibration.value))
 const estimatedFov=computed(()=>fov.value===''&&position.value?.horizontalFov===undefined&&position.value?.equivalentFocalMm!==undefined)
 const currentCorners=computed(()=>videoGroundCorners(position.value,aspect.value,calibration.value))
-const status=computed(()=>srtError.value||frameError.value||(dataMissing.value.length?`需补充投影参数：${dataMissing.value.join('、')}`:!aspect.value?'正在读取视频尺寸…':!flatGround.value?'数据已就绪，点击“开始叠加到地图”即可按平地近似显示。':!currentCorners.value?'当前镜头接近地平线，暂不铺地；下视后自动叠加。':`正在叠加到地图 · 画面与边框同步 · ${PROJECTION_FPS} 帧/秒`))
+const status=computed(()=>srtError.value||frameError.value||(dataMissing.value.length?`需补充投影参数：${dataMissing.value.join('、')}`:!aspect.value?'正在读取视频尺寸…':!flatGround.value?'数据已就绪，点击“开始叠加到地图”即可按平地近似显示。':!currentCorners.value?'当前镜头接近地平线，暂不铺地；下视后自动叠加。':`正在叠加到地图 · 画面与边框逐解码帧同步`))
 const controller=new AbortController()
 const layers=L.layerGroup().addTo(props.map)
 let marker:L.Marker|undefined,disposed=false,fallback=false,frameReady=false,fitNextFrame=false
@@ -44,6 +44,9 @@ let motionFrame:GrayFrame|undefined,motionTime:number|undefined,quietSince:numbe
 let motionCanvas:HTMLCanvasElement|undefined,motionContext:CanvasRenderingContext2D|null=null,acceptedOffset:number|undefined,acceptedCount=0
 const turnSamples:TurnSample[]=[]
 let calibrationKey=''
+let playbackPromptTimer:ReturnType<typeof setTimeout>|undefined
+function clearPlaybackPrompt(){if(playbackPromptTimer!==undefined){clearTimeout(playbackPromptTimer);playbackPromptTimer=undefined}playbackPrompt.value=''}
+function showPlaybackPrompt(){clearPlaybackPrompt();playbackPrompt.value='请点击视频的播放按钮开始播放。';playbackPromptTimer=setTimeout(()=>{playbackPrompt.value='';playbackPromptTimer=undefined},3500)}
 function resetMotion(){motionFrame=undefined;motionTime=undefined;visualYaw.value=undefined;quietSince=undefined;turnSamples.length=0;acceptedOffset=undefined;acceptedCount=0;lastOffsetCheck=-Infinity}
 function trackFrame(player:HTMLVideoElement,frameTime:number){
   const point=projectionAtTime(points.value,frameTime+telemetryOffset.value)
@@ -190,17 +193,17 @@ async function startProjection(){
   }
   sync()
   if(frameReady&&currentCorners.value&&!player.seeking){fitNextFrame=false;fitCurrentFrame();centerOnDrone(true)}
-  try{await player.play()}catch{error.value='请点击视频的播放按钮开始播放。'}
+  clearPlaybackPrompt();try{await player.play()}catch{if(!disposed)showPlaybackPrompt()}
 }
 function fitTrack(){const segments=videoTrackSegments(points.value);if(segments.length)props.map.fitBounds(L.latLngBounds(segments.flat()),{paddingTopLeft:[80,80],paddingBottomRight:[360,90],maxZoom:18});else if(points.value[0])props.map.setView([points.value[0].latitude,points.value[0].longitude],18)}
 async function loadVideo(force=false){
-  busy.value=true;error.value=''
+  clearPlaybackPrompt();busy.value=true;error.value=''
   try{const src=await prepareTranscodedVideo(props.entry.media,controller.signal,()=>{},force);if(!disposed)url.value=src}
   catch(reason){if(!disposed)error.value=reason instanceof Error?reason.message:'视频读取失败'}
   finally{if(!disposed)busy.value=false}
 }
 async function videoError(){
-  frameReady=false;hideSurface()
+  clearPlaybackPrompt();frameReady=false;hideSurface()
   if(fallback){error.value='兼容视频仍无法播放，请检查文件服务或下载原片。';return}
   fallback=true;url.value='';await loadVideo(true)
 }
@@ -242,7 +245,7 @@ onMounted(async()=>{
   props.map.on('move zoom viewreset',updateGeometry)
   await nextTick();await Promise.allSettled([loadVideo(),loadTrack()])
 })
-onBeforeUnmount(()=>{disposed=true;controller.abort();droneModel?.dispose();video.value?.pause();props.map.off('move zoom viewreset',updateGeometry);surfaceLayer?.remove();layers.remove();if(video.value){video.value.removeAttribute('src');video.value.load()}})
+onBeforeUnmount(()=>{disposed=true;clearPlaybackPrompt();controller.abort();droneModel?.dispose();video.value?.pause();props.map.off('move zoom viewreset',updateGeometry);surfaceLayer?.remove();layers.remove();if(video.value){video.value.removeAttribute('src');video.value.load()}})
 </script>
 <template>
  <section class="video-projection-panel" aria-label="视频航迹投影">
@@ -251,8 +254,8 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();droneModel?.dispose();vide
   <div class="projection-scroll">
   <button class="start-projection" :disabled="!points.length||!aspect||!!dataMissing.length" @click="startProjection">{{ flatGround?'定位并继续叠加':'开始叠加到地图' }}</button>
   <p class="projection-state" role="status">{{ trackBusy?'正在读取飞行遥测…':status }}</p>
-  <video v-if="url" ref="video" :src="url" controls playsinline preload="metadata" crossorigin="anonymous" @loadedmetadata="sync" @error="videoError"/>
-  <p v-if="busy" role="status">正在准备视频…</p><p v-if="error" class="error" role="alert">{{ error }}</p>
+  <video v-if="url" ref="video" :src="url" controls playsinline preload="metadata" crossorigin="anonymous" @loadedmetadata="sync" @playing="clearPlaybackPrompt" @error="videoError"/>
+  <p v-if="busy" role="status">正在准备视频…</p><p v-if="playbackPrompt" class="playback-prompt" role="status">{{ playbackPrompt }}</p><p v-if="error" class="error" role="alert">{{ error }}</p>
   <div class="track-tools"><button :disabled="!points.length" @click="fitTrack">定位航迹</button><label><input v-model="follow" type="checkbox"/>跟随飞行位置</label></div>
   <details class="alignment-controls"><summary>调整画面贴合</summary>
    <p>{{ automaticOffset===undefined?'正在根据实际转弯校准遥测时间；画面方向实时跟随。':`已测得遥测延迟 ${automaticOffset.toFixed(2)} 秒，位置与方向统一校时。` }}</p>
@@ -273,7 +276,7 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();droneModel?.dispose();vide
    <label class="flat-confirm"><input v-model="flatGround" type="checkbox"/>确认使用起飞点地面的平地近似</label>
    <label>起飞点距该地面高度（米）<input v-model="takeoffHeight" type="number" step=".1"/></label>
    <label>画面透明度<input v-model.number="opacity" type="range" min=".1" max="1" step=".05"/></label>
-   <p>地形高差、镜头畸变和定位误差会影响贴合精度。画面和边框使用同一实际帧同步更新，每秒最多 {{ PROJECTION_FPS }} 次。</p>
+   <p>地形高差、镜头畸变和定位误差会影响贴合精度。画面和边框随视频解码帧同步更新，不额外限制投影帧率。</p>
    <p class="model-credit">无人机模型：<a href="https://sketchfab.com/3d-models/dji-fpv-by-sdc-high-performance-drone-d471ea8c6235457b8e131842e2cf3783" target="_blank" rel="noopener noreferrer">SDC PERFORMANCE · DJI FPV</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>），已减面处理。</p>
   </details>
   </div>
@@ -281,7 +284,7 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();droneModel?.dispose();vide
  </section>
 </template>
 <style scoped>
-.video-projection-panel{position:absolute;z-index:470;left:12px;bottom:80px;width:min(390px,calc(100% - 380px));max-height:calc(100% - 160px);overflow:auto;scrollbar-width:none;padding:12px;box-sizing:border-box;border:1px solid #78b7cf66;border-radius:12px;background:var(--ui-modal-background);color:var(--ui-text);box-shadow:0 10px 30px #00182466;font-size:12px}.video-projection-panel header,.track-tools{display:flex;align-items:center;justify-content:space-between;gap:8px}.video-projection-panel header b{font-size:14px}.video-projection-panel button{padding:6px 9px;border:1px solid var(--ui-border);border-radius:6px;background:var(--ui-input);color:var(--ui-text);cursor:pointer}.video-projection-panel button:disabled{opacity:.5}.video-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:8px 0;color:var(--ui-muted)}video{display:block;width:100%;max-height:210px;background:#000}.track-tools{margin-top:8px}.track-tools label,.flat-confirm{display:flex!important;align-items:center;gap:5px}.projection-state{color:#ffdf83;line-height:1.6}.error{color:#ffa88e}.video-projection-panel details{border-top:1px solid var(--ui-border);padding-top:8px}.video-projection-panel summary{cursor:pointer;color:#72e2eb}.video-projection-panel details label{display:grid;gap:5px;margin:10px 0}.video-projection-panel input[type=number]{width:100%;box-sizing:border-box;padding:6px;border:1px solid var(--ui-border);border-radius:5px;background:var(--ui-input);color:var(--ui-text)}.video-projection-panel p{line-height:1.6}.video-projection-panel details p{color:var(--ui-muted)}@media(max-width:900px){.video-projection-panel{width:calc(100% - 320px)}}@media(max-width:700px){.video-projection-panel{left:8px;right:8px;top:60px;bottom:auto;width:auto;max-height:calc(56% - 60px)}}
+.video-projection-panel{position:absolute;z-index:470;left:12px;bottom:80px;width:min(390px,calc(100% - 380px));max-height:calc(100% - 160px);overflow:auto;scrollbar-width:none;padding:12px;box-sizing:border-box;border:1px solid #78b7cf66;border-radius:12px;background:var(--ui-modal-background);color:var(--ui-text);box-shadow:0 10px 30px #00182466;font-size:12px}.video-projection-panel header,.track-tools{display:flex;align-items:center;justify-content:space-between;gap:8px}.video-projection-panel header b{font-size:14px}.video-projection-panel button{padding:6px 9px;border:1px solid var(--ui-border);border-radius:6px;background:var(--ui-input);color:var(--ui-text);cursor:pointer}.video-projection-panel button:disabled{opacity:.5}.video-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:8px 0;color:var(--ui-muted)}video{display:block;width:100%;max-height:210px;background:#000}.track-tools{margin-top:8px}.track-tools label,.flat-confirm{display:flex!important;align-items:center;gap:5px}.projection-state,.playback-prompt{color:#ffdf83;line-height:1.6}.error{color:#ffa88e}.video-projection-panel details{border-top:1px solid var(--ui-border);padding-top:8px}.video-projection-panel summary{cursor:pointer;color:#72e2eb}.video-projection-panel details label{display:grid;gap:5px;margin:10px 0}.video-projection-panel input[type=number]{width:100%;box-sizing:border-box;padding:6px;border:1px solid var(--ui-border);border-radius:5px;background:var(--ui-input);color:var(--ui-text)}.video-projection-panel p{line-height:1.6}.video-projection-panel details p{color:var(--ui-muted)}@media(max-width:900px){.video-projection-panel{width:calc(100% - 320px)}}@media(max-width:700px){.video-projection-panel{left:8px;right:8px;top:60px;bottom:auto;width:auto;max-height:calc(56% - 60px)}}
 </style>
 <style>
 .projection-drone-marker{border:0;background:transparent;pointer-events:none}.projection-drone-model{position:relative;display:grid;place-items:center;width:52px;height:52px;filter:drop-shadow(0 2px 2px #00121cb3) drop-shadow(0 0 1px #eaffff)}.projection-drone-model>img{position:absolute;width:24px;height:24px;filter:brightness(0) invert(1)}.projection-drone-canvas{position:relative;display:block;width:52px;height:52px}.projection-drone-model[data-model-state=ready]>img{display:none}.model-credit a{color:#7bdeec}

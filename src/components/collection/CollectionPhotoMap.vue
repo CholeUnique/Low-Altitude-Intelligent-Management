@@ -7,6 +7,7 @@ import 'leaflet/dist/leaflet.css'
 import type { CollectionMapView } from '@/utils/collection-map-cache'
 import type { CollectionMediaEntry } from '@/utils/collection-media-pager'
 import CollectionBasemapControl from './CollectionBasemapControl.vue'
+import OverviewMapScale from '@/components/OverviewMapScale.vue'
 import { captureTime, clusterPhotoSites, collectionClusterCount, entryKey, photoPosition, photoSites, type PhotoSite } from '@/utils/collection-photo-map'
 const props=defineProps<{total?:number;mediaType?:string;initialView?:CollectionMapView;entries:CollectionMediaEntry[];loading:boolean;complete:boolean;source:(entry:CollectionMediaEntry)=>string;original:(entry:CollectionMediaEntry)=>string}>()
 const emit=defineEmits<{'view-change':[view:CollectionMapView];preview:[entry:CollectionMediaEntry];srt:[entry:CollectionMediaEntry]}>()
@@ -94,7 +95,7 @@ watch(sites,(items,old)=>{if(!items.length)selectionPinned.value=false;if(!selec
 watch(()=>props.entries.length,count=>{if(!count)fitted=false})
 watch([()=>props.total,()=>props.complete],()=>render())
 watch(()=>props.mediaType,()=>{detailsOpen.value=true;showMissing.value=false;projectionEntry.value=undefined;render()})
-onMounted(async()=>{await nextTick();if(!canvas.value)return;map=L.map(canvas.value,{zoomControl:false,attributionControl:false,maxZoom:22,zoomAnimation:true,markerZoomAnimation:true}).setView(props.initialView?.center||[32.4555,119.9255],props.initialView?.zoom??11);map.createPane('photos').style.zIndex='350';map.getPane('photos')!.style.pointerEvents='none';layers=L.layerGroup().addTo(map);L.control.zoom({position:'bottomright'}).addTo(map);L.control.scale({position:'bottomleft',imperial:false}).addTo(map)
+onMounted(async()=>{await nextTick();if(!canvas.value)return;map=L.map(canvas.value,{zoomControl:false,attributionControl:false,maxZoom:22,zoomAnimation:true,markerZoomAnimation:true}).setView(props.initialView?.center||[32.4555,119.9255],props.initialView?.zoom??11);map.createPane('photos').style.zIndex='350';map.getPane('photos')!.style.pointerEvents='none';layers=L.layerGroup().addTo(map);
  projectionMap.value=map
  map.on('moveend',()=>{render();remember()});observer=new ResizeObserver(()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>map?.invalidateSize())});observer.observe(canvas.value);if(props.initialView)fitted=true;else if(sites.value.length){fitAll();fitted=true}render()
 })
@@ -103,7 +104,9 @@ onBeforeUnmount(()=>{observer?.disconnect();cancelAnimationFrame(frame);for(cons
 <template>
  <section ref="root" class="collection-photo-map" :class="{'has-details':hasDetails,'is-fullscreen':fullscreen}" aria-label="采集成果地图">
   <div ref="canvas" class="photo-map-canvas"/>
-  <nav class="map-tools"><span class="mode-label">◉ {{ videoMode?'视频地图':zoom>=18?'近景 · 拍摄位置':'照片地图' }}</span><button @click="fitAll" :disabled="!sites.length&&!total">全部成果</button><button v-if="videoMode" @click="detailsOpen=!detailsOpen" :aria-pressed="hasDetails">视频列表</button><button v-else @click="showMissing=!showMissing;detailsOpen=true" :aria-pressed="showMissing&&detailsOpen">无定位 {{ unlocated.length }}</button><button v-if="!videoMode&&!detailsOpen&&selected" @click="detailsOpen=true">成果详情</button><CollectionBasemapControl v-if="projectionMap" :map="projectionMap" /><button type="button" :aria-label="fullscreen?'退出地图全屏':'地图全屏'" :title="fullscreen?'退出全屏':'地图全屏'" @click="toggleFullscreen"><FullScreen/></button></nav>
+  <OverviewMapScale :map="projectionMap" />
+  <nav class="map-tools"><span class="mode-label">◉ {{ videoMode?'视频地图':zoom>=18?'近景 · 拍摄位置':'照片地图' }}</span><button @click="fitAll" :disabled="!sites.length&&!total">全部成果</button><button v-if="videoMode" @click="detailsOpen=!detailsOpen" :aria-pressed="hasDetails">视频列表</button><button v-else @click="showMissing=!showMissing;detailsOpen=true" :aria-pressed="showMissing&&detailsOpen">无定位 {{ unlocated.length }}</button><button v-if="!videoMode&&!detailsOpen&&selected" @click="detailsOpen=true">成果详情</button><CollectionBasemapControl v-if="projectionMap" :map="projectionMap" /></nav>
+  <button type="button" class="map-fullscreen" :aria-label="fullscreen?'退出地图全屏':'地图全屏'" :title="fullscreen?'退出全屏':'地图全屏'" @click="toggleFullscreen"><FullScreen/></button>
   <button v-if="videoMode||selected||showMissing" type="button" class="results-toggle" :aria-label="hasDetails?'收起成果列表':'展开成果列表'" :aria-expanded="hasDetails" @click="detailsOpen=!detailsOpen"><ArrowRight v-if="hasDetails"/><ArrowLeft v-else/></button>
   <b class="map-north" title="正北朝上">N<span>▲</span></b>
   <aside v-if="detailsOpen&&videoMode" class="photo-detail video-browser" aria-label="视频成果列表">
@@ -145,7 +148,8 @@ onBeforeUnmount(()=>{observer?.disconnect();cancelAnimationFrame(frame);for(cons
 :deep(.leaflet-bottom.leaflet-right){right:10px;bottom:0;transition:right .28s ease,bottom .28s ease}
 .has-details :deep(.leaflet-bottom.leaflet-right){right:356px}
 .video-result{padding:10px 0;border-top:1px solid var(--ui-border)}.video-result>b,.video-result>small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:7px 0;font-size:12px}.video-result>small,.video-list-state{color:var(--ui-muted)}.video-result>div{display:flex;flex-wrap:wrap;gap:6px}.video-result>div button{font-size:11px}.video-cover{position:relative;display:grid;place-items:center;width:100%;height:120px;padding:0!important;overflow:hidden;background:#061a29!important}.video-cover img{width:100%;height:100%;object-fit:contain}.video-cover i{position:absolute;font-size:28px;font-style:normal;color:#fff;text-shadow:0 2px 8px #000}.video-list-state{font-size:12px;line-height:1.6}
-@media(max-width:1000px){.has-details .map-tools{right:298px}.has-details :deep(.leaflet-bottom.leaflet-right){right:298px}}
-@media(max-width:700px){.map-tools,.has-details .map-tools{right:8px}.has-details :deep(.leaflet-bottom.leaflet-right){right:10px;bottom:44%}.video-cover{height:100px}}
-@media(prefers-reduced-motion:reduce){.map-tools,:deep(.leaflet-bottom.leaflet-right){transition:none}}
+.map-fullscreen{position:absolute;z-index:455;top:12px;right:12px;display:grid;place-items:center;width:40px;height:36px;box-sizing:border-box;padding:8px;border:1px solid #70c0da55;border-radius:8px;background:#0c3046ed;color:#def3ff;cursor:pointer;transition:right .28s ease}.map-fullscreen svg{width:17px;height:17px}.has-details .map-fullscreen{right:340px}:deep(.overview-scale){transition:right .28s ease}.has-details :deep(.overview-scale){right:340px}
+@media(max-width:1000px){.has-details .map-tools{right:298px}.has-details :deep(.leaflet-bottom.leaflet-right){right:298px}.has-details .map-fullscreen{right:285px}.has-details :deep(.overview-scale){right:285px}}
+@media(max-width:700px){.map-tools,.has-details .map-tools{right:8px}.has-details :deep(.leaflet-bottom.leaflet-right){right:10px;bottom:44%}.has-details .map-fullscreen{right:12px}.has-details :deep(.overview-scale){right:14px;bottom:calc(42% + 10px)}.video-cover{height:100px}}
+@media(prefers-reduced-motion:reduce){.map-tools,.map-fullscreen,:deep(.leaflet-bottom.leaflet-right){transition:none}}
 </style>

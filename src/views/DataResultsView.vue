@@ -72,7 +72,7 @@ const videoPlaybackSource = ref<'original' | 'transcoded'>()
 let videoFallbackAttempted = false
 const videoLoadingText = computed(() => {
   if (videoPlaybackUrl.value) return '正在读取视频…'
-  const prefix = videoFallbackAttempted ? '原片暂时无法播放，正在准备兼容版本' : '正在准备视频'
+  const prefix = videoFallbackAttempted ? '兼容视频暂时无法播放，正在重新准备' : '正在准备转码视频'
   if (videoPreparation.value?.status === 'PENDING') return `${prefix}（等待后端处理）`
   if (videoPreparation.value?.status === 'RUNNING' && !videoOriginalUrl.value && !videoPreparation.value.sourceCodec && (videoTranscodeProgress.value === undefined || videoTranscodeProgress.value === 0)) return '后端尚未提供可播放文件，正在等待处理结果…'
   if (videoPreparation.value?.status === 'RUNNING') return videoTranscodeProgress.value === undefined ? `${prefix}（后端处理中，暂未提供进度）` : `${prefix} · 转码 ${videoTranscodeProgress.value}%`
