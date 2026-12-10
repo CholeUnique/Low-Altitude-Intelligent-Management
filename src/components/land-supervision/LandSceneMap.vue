@@ -11,8 +11,10 @@ const props = defineProps<{ regions: SupervisionRegion[]; objects?:LandTopicObje
 const emit = defineEmits<{ select: [id: string]; 'select-object':[id:string]; drawn: [kind: 'region'|'plot', geometry: GeoJSON.Polygon]; drawing: [active: boolean]; 'update:draft':[geometry:LandGeometry]; 'view-change':[view:{center:[number,number];zoom:number;source:symbol}] }>()
 const canvas = ref<HTMLElement>(), drawing = ref<'region'|'plot'>(), message = ref(''), mapError = ref('')
 const scaleMap = shallowRef<L.Map>()
-let map: L.Map | undefined, observer: ResizeObserver | undefined, geometryLayer: L.LayerGroup, sketch: L.LayerGroup, imageryLayer: L.Layer | undefined, imageVersion = 0
+let map: L.Map | undefined, observer: ResizeObserver | undefined, geometryLayer: L.LayerGroup, objectLayer:L.LayerGroup|undefined, objectRenderer:L.Renderer|undefined, sketch: L.LayerGroup, imageryLayer: L.Layer | undefined, imageVersion = 0
 let vertices: L.LatLng[] = []
+const objectLayers=new Map<string,{item:LandTopicObject;layer:L.GeoJSON;selected:boolean}>()
+let renderedSelectedObjectId:string|undefined
 const source=Symbol('land-map')
 let syncing=false
 function applyView(view=props.view){
@@ -35,10 +37,43 @@ function finish() {
 }
 function key(event: KeyboardEvent) { if(event.key==='Escape')stop() }
 function locate(geometry?: LandGeometry) { if(!map||!geometry)return; const bounds=L.geoJSON(geometry).getBounds(); if(bounds.isValid())map.fitBounds(bounds,{padding:[35,35],maxZoom:18}) }
+function objectStyle(item:LandTopicObject):L.PathOptions{
+  const selected=props.selectedObjectId===item.id
+  return {color:selected?'#fff064':item.objectType==='SCOPE'?'#56d8ed':item.objectType==='CONFIRMED'?'#ff897d':'#ffc75b',weight:selected?4:2,fillOpacity:selected?.35:.15}
+}
+function addObject(item:LandTopicObject){
+  if(!objectLayer)return
+  const layer=L.geoJSON(item.geometry,{renderer:objectRenderer,style:()=>objectStyle(item)}).bindTooltip(item.name).on('click',()=>{if(!drawing.value)emit('select-object',item.id)})
+  const selected=props.selectedObjectId===item.id
+  layer.addTo(objectLayer);objectLayers.set(item.id,{item,layer,selected})
+}
+function syncObjects(){
+  const group=objectLayer;if(!group)return
+  const incoming=new Map((props.objects||[]).map(item=>[item.id,item]))
+  for(const [id,record] of objectLayers)if(!incoming.has(id)){group.removeLayer(record.layer);objectLayers.delete(id)}
+  for(const item of incoming.values()){
+    const current=objectLayers.get(item.id)
+    if(current&&current.item.geometry===item.geometry&&current.item.name===item.name&&current.item.objectType===item.objectType){
+      const selected=props.selectedObjectId===item.id
+      if(current.selected!==selected){current.layer.setStyle(objectStyle(item));current.selected=selected}
+      current.item=item;continue
+    }
+    if(current)group.removeLayer(current.layer)
+    addObject(item)
+  }
+  renderedSelectedObjectId=props.selectedObjectId
+}
+function syncSelectedObject(){
+  if(renderedSelectedObjectId===props.selectedObjectId)return
+  for(const id of [renderedSelectedObjectId,props.selectedObjectId]){
+    const record=id?objectLayers.get(id):undefined
+    if(record){record.layer.setStyle(objectStyle(record.item));record.selected=id===props.selectedObjectId}
+  }
+  renderedSelectedObjectId=props.selectedObjectId
+}
 function render() {
   if(!map)return; geometryLayer.clearLayers()
   props.regions.forEach(region=>L.geoJSON(region.geometry,{style:{color:'#56d8ed',weight:2,fillOpacity:.045,dashArray:'7 5'}}).bindTooltip(region.name).addTo(geometryLayer))
-  props.objects?.forEach(item=>L.geoJSON(item.geometry,{style:{color:props.selectedObjectId===item.id?'#fff064':item.objectType==='SCOPE'?'#56d8ed':item.objectType==='CONFIRMED'?'#ff897d':'#ffc75b',weight:props.selectedObjectId===item.id?4:2,fillOpacity:props.selectedObjectId===item.id ? .35 : .15}}).bindTooltip(item.name).on('click',()=>{if(!drawing.value)emit('select-object',item.id)}).addTo(geometryLayer))
   props.tasks.forEach(task=>{
     if(!task.geometry)return
     const selected=props.selectedId===task.id, color=task.stage==='CLOSED'?'#33d9ab':task.stage==='TRANSFERRED'?'#a691f7':'#ffc75b'
@@ -65,22 +100,24 @@ onMounted(()=>{
   if(!canvas.value)return
   map=L.map(canvas.value,{center:[32.49,119.92],zoom:13,zoomControl:false,attributionControl:false,maxZoom:22})
   scaleMap.value=map
-  map.createPane(MAP_SERVICE_IMAGERY_PANE).style.zIndex='250'; map.createPane(MAP_SERVICE_VECTOR_PANE).style.zIndex='350'
+  map.createPane(MAP_SERVICE_IMAGERY_PANE).style.zIndex='250'; map.createPane(MAP_SERVICE_VECTOR_PANE).style.zIndex='350';map.createPane('land-object-pane').style.zIndex='399'
   const token=import.meta.env.VITE_TIANDITU_TOKEN
   if(token&&!props.backgroundControls)for(const type of ['img','cia'])L.tileLayer(`https://t{s}.tianditu.gov.cn/${type}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${type}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILECOL={x}&TILEROW={y}&TILEMATRIX={z}&tk=${token}`,{subdomains:['0','1','2','3'],maxNativeZoom:18,maxZoom:22}).addTo(map)
   else if(!token)mapError.value='未配置底图，请选择已授权的背景影像。'
-  geometryLayer=L.layerGroup().addTo(map); sketch=L.layerGroup().addTo(map)
+  objectRenderer=L.canvas({pane:'land-object-pane',padding:.25});objectLayer=L.layerGroup().addTo(map);geometryLayer=L.layerGroup().addTo(map);sketch=L.layerGroup().addTo(map)
   map.on('click',event=>{if(drawing.value){vertices.push(event.latlng);sketchAt()}})
   map.on('mousemove',event=>{if(drawing.value)sketchAt(event.latlng)})
   map.on('contextmenu',event=>{if(drawing.value){event.originalEvent.preventDefault();finish()}})
   map.on('moveend',()=>{if(map&&!syncing){const center=map.getCenter();emit('view-change',{center:[center.lat,center.lng],zoom:map.getZoom(),source})}})
   observer=new ResizeObserver(()=>map?.invalidateSize());observer.observe(canvas.value);window.addEventListener('keydown',key)
-  render();if(props.focus)locate(props.focus);else if(props.regions.length){const bounds=L.featureGroup(props.regions.map(r=>L.geoJSON(r.geometry))).getBounds();map.fitBounds(bounds,{padding:[25,25]})}
+  render();syncObjects();if(props.focus)locate(props.focus);else if(props.regions.length){const bounds=L.featureGroup(props.regions.map(r=>L.geoJSON(r.geometry))).getBounds();map.fitBounds(bounds,{padding:[25,25]})}
   void loadImagery()
   applyView()
 })
 onBeforeUnmount(()=>{imageVersion++;window.removeEventListener('keydown',key);observer?.disconnect();scaleMap.value=undefined;map?.remove();map=undefined})
-watch(()=>[props.regions,props.objects,props.tasks,props.selectedId,props.selectedObjectId,props.draft],render,{deep:true})
+watch(()=>[props.regions,props.tasks,props.selectedId,props.draft],render,{deep:true})
+watch(()=>props.objects,syncObjects)
+watch(()=>props.selectedObjectId,syncSelectedObject)
 watch(()=>props.focus,locate);watch(()=>props.imagery,loadImagery)
 watch(()=>props.view,applyView)
 watch(()=>props.drawMode,value=>{if(value)start('plot');else stop(true)})

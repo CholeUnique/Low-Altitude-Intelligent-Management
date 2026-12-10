@@ -42,7 +42,7 @@ async function load(){
   const request=++version, deptId=user.activeDeptId, scene=props.sceneCode
   busy.value=true;error.value='';geometryWarning.value='';imageError.value='';scopeError.value='';scopes.value=[];selected.value=undefined;focus.value=undefined;tasks.value=[];comparison.value=false;beforeId.value='';afterId.value='';services.value=[]
   const imageJob=listEnabledMapServices(deptId).then(items=>{if(request===version)services.value=items.filter(item=>topicRole(item,[])==='imagery')}).catch(reason=>{if(request===version)imageError.value=reason instanceof Error?reason.message:'影像读取失败'})
-  const scopeJob=forestry.value?listForestryScopes(deptId).then(items=>{if(request!==version)return;const missing=items.filter(item=>!item.geometry).length;scopes.value=items.flatMap(item=>item.geometry?[{id:item.id,name:item.name,geometry:item.geometry,objectType:'SCOPE' as const}]:[]);if(missing)scopeError.value='有 '+missing+' 个监管范围缺少有效边界，无法显示。'}).catch(reason=>{if(request===version)scopeError.value=reason instanceof Error?reason.message:'监管范围读取失败'}):Promise.resolve()
+  const scopeJob=forestry.value&&deptId?listForestryScopes(deptId).then(items=>{if(request!==version)return;const missing=items.filter(item=>!item.geometry).length;scopes.value=items.flatMap(item=>item.geometry?[{id:item.id,name:item.name,geometry:item.geometry,objectType:'SCOPE' as const}]:[]);if(missing)scopeError.value='有 '+missing+' 个监管范围缺少有效边界，无法显示。'}).catch(reason=>{if(request===version)scopeError.value=reason instanceof Error?reason.message:'监管范围读取失败'}):Promise.resolve()
   try {
     const rows:Item[]=[];let number=1, received=0, excluded=0
     const seen=new Set<string>()
