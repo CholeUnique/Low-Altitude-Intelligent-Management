@@ -33,30 +33,6 @@ function authenticatedVideoUrl(mediaId: string, returnedUrl: string, kind: 'file
   if (token) url.searchParams.set('token', token)
   return url.href
 }
-async function checkOriginalVideo(url: string, signal: AbortSignal): Promise<void> {
-  // 只请求一个字节来区分视频流与 HTTP 200 的业务错误 JSON。
-  // 即使服务器忽略 Range，也在收到响应头后取消流，不能将整部视频读成 Blob。
-  const controller = new AbortController()
-  const cancel = () => controller.abort(signal.reason)
-  signal.addEventListener('abort', cancel, { once: true })
-  if (signal.aborted) cancel()
-  const timer = setTimeout(() => controller.abort(new Error('原视频文件接口响应超时，请稍后重试。')), 15_000)
-  let response: Response | undefined
-  try {
-    response = await fetch(url, { headers: { Range: 'bytes=0-0' }, signal: controller.signal, cache: 'no-store' })
-    const type = response.headers.get('content-type') || ''
-    if (type.includes('json')) {
-      const payload = await response.json() as { code?: string | number; msg?: string }
-      throw new Error(`原视频读取失败${payload.code != null ? `（${payload.code}）` : ''}：${payload.msg || '接口未返回视频文件。'}`)
-    }
-    if (!response.ok) throw new Error(`原视频读取失败（HTTP ${response.status}）。`)
-    if (type.includes('text/') || type.includes('xml')) throw new Error('原视频接口未返回视频流，请检查文件服务。')
-  } finally {
-    await response?.body?.cancel().catch(() => {})
-    clearTimeout(timer)
-    signal.removeEventListener('abort', cancel)
-  }
-}
 export async function prepareTranscodedVideo(media: { id: string; localFileUrl?: string; sourceCodec?: string; transcodeStatus?: string | number; transcodeFileUrl?: string }, signal: AbortSignal, onProgress: (progress: number) => void, force = false, options: VideoPreparationOptions = {}): Promise<string> {
   signal.throwIfAborted()
   if (!/^\d+$/.test(media.id)) throw new Error('视频素材编号无效。')
@@ -68,15 +44,12 @@ export async function prepareTranscodedVideo(media: { id: string; localFileUrl?:
     const raw = state.progress
     const progress = raw != null && String(raw).trim() !== '' && Number.isFinite(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 100 ? Number(raw) : undefined
     options.onUpdate?.({ ...state, progress, localFileUrl, sourceCodec, originalUrl })
-    return originalUrl
   }
   const select = (url: string, source: 'original' | 'transcoded') => { signal.throwIfAborted(); options.onSource?.(source); return url }
-  const original = snapshot({ status: null })
-  // 原片接口按素材 ID 直接读取，浏览器自己发 GET / Range 请求。
-  // 不依赖 localFileUrl、编码探测或转码任务；实际播放失败后才准备兼容版。
-  if (!force) {
-    await checkOriginalVideo(original, signal)
-    return select(original, 'original')
+  // 已有转码文件可直接播放；没有时启动或轮询转码。浏览器播放不自动降级到原片。
+  if (!force && media.transcodeFileUrl) {
+    snapshot({ status: 'SUCCEEDED', transcodeFileUrl: media.transcodeFileUrl })
+    return select(transcodeVideoUrl(media.id, media.transcodeFileUrl), 'transcoded')
   }
   const request = { mediaId: media.id }
   const deadline = Date.now() + (options.timeoutMs ?? 30 * 60_000)

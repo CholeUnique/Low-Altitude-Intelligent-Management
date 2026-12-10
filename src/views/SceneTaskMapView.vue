@@ -10,7 +10,8 @@ import { monitorPage } from '@/api/monitor'
 import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
 import { topicRole } from '@/utils/geographic-topic'
 import { landPolygons } from '@/utils/land-supervision-adapter'
-import type { LandGeometry, LandStage } from '@/types/land-supervision'
+import { listForestryScopes } from '@/api/forestry-scopes'
+import type { LandGeometry, LandStage, LandTopicObject } from '@/types/land-supervision'
 import { useUserStore } from '@/stores/user'
 import { useTaskWorkbenchAccess } from '@/composables/useTaskWorkbenchAccess'
 import '@/styles/land-supervision.scss'
@@ -20,13 +21,17 @@ const props = defineProps<{ sceneCode: string }>()
 const emit = defineEmits<{ monitor: [] }>()
 const user = useUserStore(), router = useRouter()
 const supply = computed(() => props.sceneCode === 'LAND_SUPPLY_POST_SUPERVISE' || props.sceneCode === 'LAND_RECLAMATION_SUPERVISE')
+const forestry = computed(() => props.sceneCode === 'FOREST_LAW_ENFORCE')
 type Item = { id:string; name:string; taskNo?:string; status?:number; statusName?:string; description?:string; geometry?:LandGeometry; geometryError?:string; stage:LandStage }
 const tasks=ref<Item[]>([]), services=ref<MapServiceItem[]>([]), imageryId=ref(''), selected=ref<Item>(), focus=ref<LandGeometry>()
+const scopes=ref<LandTopicObject[]>([]),scopeError=ref('')
 const comparison=ref(false), beforeId=ref(''), afterId=ref('')
 const canOpenTask=useTaskWorkbenchAccess(computed(()=>selected.value?.id))
 const keyword=ref(''), status=ref(''), page=ref(1), busy=ref(false), error=ref(''), geometryWarning=ref(''), imageError=ref('')
 const statsCollapsed=ref(false), tasksCollapsed=ref(false)
 const imagery=computed(()=>services.value.find(item=>String(item.id)===imageryId.value))
+const mapScopes=computed(()=>forestry.value?scopes.value:[])
+const mapNotice=computed(()=>[error.value,geometryWarning.value,scopeError.value].filter(Boolean).join(' '))
 const filtered=computed(()=>tasks.value.filter(item=>(!keyword.value.trim()||`${item.name} ${item.taskNo||''}`.toLowerCase().includes(keyword.value.trim().toLowerCase()))&&(!status.value||String(item.status)===status.value)))
 const pages=computed(()=>Math.max(1,Math.ceil(filtered.value.length/10)))
 const visible=computed(()=>filtered.value.slice((page.value-1)*10,page.value*10))
@@ -35,8 +40,9 @@ let version=0
 watch([keyword,status],()=>{page.value=1})
 async function load(){
   const request=++version, deptId=user.activeDeptId, scene=props.sceneCode
-  busy.value=true;error.value='';geometryWarning.value='';imageError.value='';selected.value=undefined;focus.value=undefined;tasks.value=[];comparison.value=false;beforeId.value='';afterId.value='';services.value=[]
+  busy.value=true;error.value='';geometryWarning.value='';imageError.value='';scopeError.value='';scopes.value=[];selected.value=undefined;focus.value=undefined;tasks.value=[];comparison.value=false;beforeId.value='';afterId.value='';services.value=[]
   const imageJob=listEnabledMapServices(deptId).then(items=>{if(request===version)services.value=items.filter(item=>topicRole(item,[])==='imagery')}).catch(reason=>{if(request===version)imageError.value=reason instanceof Error?reason.message:'影像读取失败'})
+  const scopeJob=forestry.value?listForestryScopes(deptId).then(items=>{if(request!==version)return;const missing=items.filter(item=>!item.geometry).length;scopes.value=items.flatMap(item=>item.geometry?[{id:item.id,name:item.name,geometry:item.geometry,objectType:'SCOPE' as const}]:[]);if(missing)scopeError.value='有 '+missing+' 个监管范围缺少有效边界，无法显示。'}).catch(reason=>{if(request===version)scopeError.value=reason instanceof Error?reason.message:'监管范围读取失败'}):Promise.resolve()
   try {
     const rows:Item[]=[];let number=1, received=0, excluded=0
     const seen=new Set<string>()
@@ -75,7 +81,7 @@ async function load(){
     }
     geometryWarning.value=[excluded?`${excluded} 条任务的场景不匹配或未返回场景编码，未显示；请核对后端分页接口。`:'',failures?`${failures} 个任务的范围读取失败，地图可能不完整。`:''].filter(Boolean).join(' ')
   } catch(reason){if(request===version)error.value=reason instanceof Error?reason.message:'任务读取失败'}
-  finally{await imageJob;if(request===version)busy.value=false}
+  finally{await Promise.all([imageJob,scopeJob]);if(request===version)busy.value=false}
 }
 function choose(id:string){const item=tasks.value.find(row=>row.id===id);if(!item)return;if(selected.value?.id!==id){comparison.value=false;beforeId.value='';afterId.value=''}selected.value=item;focus.value=item.geometry?{...item.geometry}:undefined}
 function compareChosen(before:string,after:string){beforeId.value=before;afterId.value=after;comparison.value=false}
@@ -88,9 +94,9 @@ onBeforeUnmount(()=>{version++})
   <section class="land-topic land-regulatory-topic" data-map-labels="layer" :aria-label="supply?(sceneCode==='LAND_RECLAMATION_SUPERVISE'?'土地复垦专题地图':'土地供后专题地图'):'林业执法专题地图'">
     <div class="land-topic-layout">
       <main class="land-map-panel" :aria-busy="busy">
-        <LandSceneMap ref="backdropMap" :background-controls="true" :regions="[]" :tasks="tasks" all-tasks :selected-id="selected?.id" :focus="focus" :imagery="imagery" @select="choose" />
+        <LandSceneMap ref="backdropMap" :background-controls="true" :regions="[]" :objects="mapScopes" :tasks="tasks" all-tasks :selected-id="selected?.id" :focus="focus" :imagery="imagery" @select="choose" />
         <nav class="land-map-toolbar" aria-label="场景地图操作"><MapBackgroundControl v-if="backdropMap?.map" :map="backdropMap.map"/><button v-if="supply" class="primary" @click="emit('monitor')">监测任务</button></nav>
-        <div v-if="error||geometryWarning" class="land-map-notice" role="alert">{{ error||geometryWarning }}<button v-if="error" @click="load">重试</button></div><div v-if="imageError" class="land-image-error">影像目录：{{ imageError }}</div>
+        <div v-if="mapNotice" class="land-map-notice" role="alert">{{ mapNotice }}<button v-if="error||scopeError" @click="load">重试</button></div><div v-if="imageError" class="land-image-error">影像目录：{{ imageError }}</div>
         <article v-if="selected" class="land-selected-card"><header><h2>{{ selected.name }}</h2><button aria-label="关闭选中任务" @click="selected=undefined;comparison=false">×</button></header><p>{{ selected.taskNo||'暂无编号' }} · {{ selected.statusName||'状态未返回' }}</p><p v-if="selected.description">{{ selected.description }}</p><p v-if="!selected.geometry">{{ selected.geometryError||'暂无可显示的任务范围。' }}</p><footer><button :disabled="!selected.geometry" @click="comparison=true"><Picture />历史影像对比</button><button v-if="canOpenTask" class="primary" @click="openTask(selected)">进入工作台 →</button></footer></article>
       </main>
       <aside class="land-right-panel" :class="{'statistics-collapsed':statsCollapsed,'tasks-collapsed':tasksCollapsed}">
