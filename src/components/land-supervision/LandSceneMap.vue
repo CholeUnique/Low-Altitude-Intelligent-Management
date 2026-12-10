@@ -43,7 +43,7 @@ function objectStyle(item:LandTopicObject):L.PathOptions{
 }
 function addObject(item:LandTopicObject){
   if(!objectLayer)return
-  const layer=L.geoJSON(item.geometry,{renderer:objectRenderer,style:()=>objectStyle(item)}).bindTooltip(item.name).on('click',()=>{if(!drawing.value)emit('select-object',item.id)})
+  const layer=L.geoJSON(item.geometry,{style:()=>({...objectStyle(item),renderer:objectRenderer})}).bindTooltip(item.name).on('click',()=>{if(!drawing.value)emit('select-object',item.id)})
   const selected=props.selectedObjectId===item.id
   layer.addTo(objectLayer);objectLayers.set(item.id,{item,layer,selected})
 }
