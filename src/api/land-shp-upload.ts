@@ -37,7 +37,7 @@ export function landShpFiles(files:File[],maxBytes:number|null=50*1024*1024) {
   return parts
 }
 export async function uploadLandShp(deptId:string,scene:LandShpSceneCode,files:File[],datasetName:string):Promise<LandUploadDataset> {
-  landObjectType(scene);landShpFiles(files,null)
+  landObjectType(scene);if(!files.length)throw new Error('请选择 Shapefile 文件组。')
   const form=new FormData()
   files.forEach(file=>form.append('files',file))
   form.append('shareScope','TOPIC');form.append('topicCode',scene)
