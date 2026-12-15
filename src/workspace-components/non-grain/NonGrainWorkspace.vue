@@ -2,7 +2,7 @@
 import WorkbenchHeader from '@/workspace-components/shared/WorkbenchHeader.vue'
 import { defaultWorkflow } from '@/utils/default-workflow'
 import DefaultWorkflowPanel from '@/workspace-components/shared/DefaultWorkflowPanel.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { nonGrainWorkflow, nonGrainNodeKey, canOperateWorkflowNode } from '@/utils/task-workflow-state'
 import { getMyWorkflowTasks, type MyWorkflowTask } from '@/api/my-workflow-tasks'
@@ -27,7 +27,9 @@ const todos = ref<MyWorkflowTask[]>([])
 const noticeError = ref('')
 const flowError = ref('')
 let version = 0
+let loadedContext = ''
 const flowLoading = ref(true)
+const advancing = ref(false)
 const workflow = computed(() => props.defaultTemplate ? defaultWorkflow(flow.value) : nonGrainWorkflow(flow.value, Boolean(props.taskId)))
 const currentKey = computed(() => {
   const current = flow.value?.currentNode || flow.value?.timeline.find(node => node.status === 'PROCESSING')
@@ -39,41 +41,57 @@ const selectedKey = computed(() => {
   return requested?.key || currentKey.value
 })
 const selectedNode = computed(() => workflow.value.find(node => node.key === selectedKey.value))
-const canOperate = computed(() => canOperateWorkflowNode(selectedNode.value?.instance, String(user.currentUser?.id || '')))
+const canOperate = computed(() => !flowLoading.value && !advancing.value && !flowError.value && canOperateWorkflowNode(selectedNode.value?.instance, String(user.currentUser?.id || '')))
 const workbenchBody = ref<HTMLElement | null>(null)
 const readonlyControlHint = computed(() => {
+  if (flowLoading.value || advancing.value) return '正在更新办理节点，请稍候。'
+  if (flowError.value) return '工作流读取失败，请刷新后再操作。'
   if (selectedNode.value?.status === 'completed') return '已完成工作，无法更改'
   return selectedNode.value?.instance && !canOperate.value ? '没有工作权限' : ''
 })
 const noticeTasks = computed(() => pendingWorkbenchTasks(todos.value, props.taskId))
 function selectNode(node: typeof workflow.value[number]) {
-  if (!node.viewable) return
+  if (!node.viewable || flowLoading.value || advancing.value) return
   void router.replace({ query: { ...route.query, node: node.key } })
 }
 function openNoticeTask(task: MyWorkflowTask) { void router.push({ name: 'workspace', params: { sceneId: task.sceneCode, taskId: task.id } }) }
 async function inspectionSubmitted() {
-  await loadHeader()
-  // 提交后优先展示后端实际进入的下一节点；旧节点仍能从流程图回看。
-  const query = { ...route.query }
-  delete query.node
-  await router.replace({ query })
+  if (advancing.value) return
+  const context = `${props.taskId || ''}:${user.activeDeptId || ''}`
+  advancing.value = true
+  try {
+    const refreshed = await loadHeader()
+    if (!refreshed || context !== loadedContext || !currentKey.value) return
+    // Only navigate after a successful refresh of this same task and department.
+    await router.replace({ query: { ...route.query, node: currentKey.value } })
+  } finally { advancing.value = false }
 }
 async function loadHeader() {
   const current = ++version
-  flowLoading.value = true; flow.value = undefined; todos.value = []; noticeError.value = ''; flowError.value = ''
+  const context = `${props.taskId || ''}:${user.activeDeptId || ''}`
+  // A refresh is not a new task: retain the last valid flow until its replacement
+  // is ready, otherwise the only viewable step becomes task acceptance.
+  if (context !== loadedContext) { loadedContext = context; flow.value = undefined; todos.value = [] }
+  flowLoading.value = true; noticeError.value = ''; flowError.value = ''
   const responses = await Promise.allSettled([
     props.taskId ? getTaskWorkflow(props.taskId) : Promise.resolve(undefined),
     getMyWorkflowTasks(String(user.currentUser?.id || ''), user.activeDeptId),
   ])
-  if (current !== version) return
-  if (responses[0].status === 'fulfilled') flow.value = responses[0].value
+  if (current !== version) return false
+  const refreshed = responses[0].status === 'fulfilled' && (!!responses[0].value || !flow.value)
+  if (responses[0].status === 'fulfilled') {
+    if (responses[0].value) flow.value = responses[0].value
+    else if (flow.value) flowError.value = '未读取到更新后的工作流，请刷新后核对处理结果。'
+  }
   else flowError.value = responses[0].reason instanceof Error ? responses[0].reason.message : '工作流读取失败'
   if (responses[1].status === 'fulfilled') todos.value = responses[1].value.records
   if (responses[1].status === 'fulfilled') noticeError.value = responses[1].value.warnings.join('；')
   else noticeError.value = responses[1].reason instanceof Error ? responses[1].reason.message : '待办读取失败'
   flowLoading.value = false
+  return refreshed
 }
 watch([() => props.taskId, () => user.activeDeptId], () => void loadHeader(), { immediate: true })
+onBeforeUnmount(() => { version++ })
 </script>
 
 <template>
@@ -81,21 +99,23 @@ watch([() => props.taskId, () => user.activeDeptId], () => void loadHeader(), { 
     <WorkbenchHeader :title="defaultTemplate?'业务办理工作台':'耕地用途监管工作台'" :task-name="taskName" :steps="workflow" :selected-key="selectedKey" :user-id="String(user.currentUser?.id||'')" :busy="flowLoading" :show-back="user.hasPermission('task-todo')" :show-notice="user.hasPermission('task-todo')" :tasks="noticeTasks" :notice-error="noticeError" @back="router.push('/tasks/todo')" @select="key=>{const node=workflow.find(item=>item.key===key);if(node)selectNode(node)}" @open-all="router.push('/tasks/todo')" @open-task="openNoticeTask" />
 
     <WorkbenchReadonlyHint :root="workbenchBody" :message="readonlyControlHint" :page-key="selectedKey" />
-    <main ref="workbenchBody" class="ng-workspace-body">
-      <DefaultWorkflowPanel v-if="defaultTemplate" :task-id="taskId" :node-key="selectedNode?.instance?.nodeKey || 'REVIEW_OWNER'" :readonly="!canOperate" @submitted="inspectionSubmitted" />
+    <main ref="workbenchBody" class="ng-workspace-body" :aria-busy="flowLoading || advancing">
+      <div v-if="flowLoading && !flow" class="ng-flow-loading" role="status">正在读取办理节点…</div>
+      <DefaultWorkflowPanel v-else-if="defaultTemplate" :task-id="taskId" :node-key="selectedNode?.instance?.nodeKey || 'REVIEW_OWNER'" :readonly="!canOperate" @submitted="inspectionSubmitted" />
       <TaskAcceptancePanel v-else-if="selectedKey === 'task-acceptance'" :task-id="taskId" />
-      <NonGrainPreliminaryReviewPanel v-else-if="selectedKey === 'section-preliminary-review'" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="loadHeader" />
-      <NonGrainPreliminaryReviewPanel v-else-if="selectedKey === 'department-confirmation'" stage="department" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="loadHeader" />
+      <NonGrainPreliminaryReviewPanel v-else-if="selectedKey === 'section-preliminary-review'" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="inspectionSubmitted" />
+      <NonGrainPreliminaryReviewPanel v-else-if="selectedKey === 'department-confirmation'" stage="department" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="inspectionSubmitted" />
       <NonGrainInspectionPanel v-else-if="selectedKey === 'on-site-verification'" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="inspectionSubmitted" />
       <NonGrainRectificationPanel v-else-if="selectedKey === 'rectification-disposal'" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="inspectionSubmitted" />
       <NonGrainDroneReviewPanel v-else-if="selectedKey === 'drone-review'" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="inspectionSubmitted" />
-      <NonGrainArchivePanel v-else-if="selectedKey === 'case-archive'" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="loadHeader" />
+      <NonGrainArchivePanel v-else-if="selectedKey === 'case-archive'" :task-id="taskId" :flow-error="flowError" :readonly="!canOperate" @submitted="inspectionSubmitted" />
       <NonGrainNodePanel v-else :task-id="taskId" :node-key="selectedKey" :flow-error="flowError" :flow-loading="flowLoading" :readonly="!canOperate" />
     </main>
   </div>
 </template>
 
 <style scoped>
+.ng-flow-loading {padding:32px;color:var(--ui-muted);text-align:center}
 .non-grain-workspace {
   position: relative;
   isolation: isolate;

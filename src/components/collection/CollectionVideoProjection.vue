@@ -10,7 +10,7 @@ import { prepareTranscodedVideo } from '@/utils/video-transcode'
 import { photoQuadMatrix } from '@/utils/collection-photo-map'
 import { bindProjectionFrameClock, projectionMediaOrigin, PROJECTION_FPS } from '@/utils/video-projection-clock'
 import { imageMotion, measuredTelemetryOffset, type GrayFrame, type TurnSample } from '@/utils/video-visual-motion'
-import { parseProjectionSrt, projectionAtTime, projectionModelHeadingOffset, projectionHorizontalFov, projectionMissing, videoGroundCorners, videoTrackSegments, type ProjectionPoint } from '@/utils/video-ground-projection'
+import { parseProjectionSrt, projectionAtTime, projectionCourseHeading, projectionModelHeadingOffset, projectionHorizontalFov, projectionMissing, videoGroundCorners, videoRouteCorners, videoTrackSegments, type ProjectionPoint } from '@/utils/video-ground-projection'
 import VideoPlaybackLocation from './VideoPlaybackLocation.vue'
 
 const props=defineProps<{map:L.Map;entry:CollectionMediaEntry}>()
@@ -18,6 +18,7 @@ const emit=defineEmits<{close:[]}>()
 const video=ref<HTMLVideoElement>(),url=ref(''),busy=ref(true),error=ref(''),srtError=ref(''),frameError=ref(''),time=ref(0)
 const points=shallowRef<ProjectionPoint[]>([]),flatGround=ref(false),fov=ref<number|string>(''),takeoffHeight=ref<number|string>(0),opacity=ref(.8),follow=ref(true)
 const modelHeadingOffset=computed(()=>projectionModelHeadingOffset(points.value))
+const routeAligned=ref(true)
 const trackBusy=ref(false),trackSource=ref('后端配套 SRT'),generating=ref(false)
 const automaticOffset=ref<number>(),manualOffset=ref<number|string>(''),visualYaw=ref<number>()
 const telemetryOffset=computed(()=>manualOffset.value===''?(automaticOffset.value??0):Number(manualOffset.value))
@@ -33,7 +34,12 @@ const missing=computed(()=>projectionMissing(position.value,calibration.value))
 const dataMissing=computed(()=>missing.value.filter(item=>item!=='地面高程／平地近似确认'))
 const effectiveFov=computed(()=>projectionHorizontalFov(position.value,calibration.value))
 const estimatedFov=computed(()=>fov.value===''&&position.value?.horizontalFov===undefined&&position.value?.equivalentFocalMm!==undefined)
-const currentCorners=computed(()=>videoGroundCorners(position.value,aspect.value,calibration.value))
+const routeHeading=computed(()=>projectionCourseHeading(points.value,time.value+telemetryOffset.value)
+  ?? position.value?.aircraftYaw
+  ?? (position.value?.yaw===undefined?undefined:position.value.yaw+modelHeadingOffset.value))
+const currentCorners=computed(()=>routeAligned.value
+  ? videoRouteCorners(position.value,aspect.value,calibration.value,routeHeading.value)
+  : videoGroundCorners(position.value,aspect.value,calibration.value))
 const status=computed(()=>srtError.value||frameError.value||(dataMissing.value.length?`需补充投影参数：${dataMissing.value.join('、')}`:!aspect.value?'正在读取视频尺寸…':!flatGround.value?'数据已就绪，点击“开始叠加到地图”即可按平地近似显示。':!currentCorners.value?'当前镜头接近地平线，暂不铺地；下视后自动叠加。':`正在叠加到地图 · 画面与边框同步 · ${PROJECTION_FPS} 帧/秒`))
 const controller=new AbortController()
 const layers=L.layerGroup().addTo(props.map)
@@ -110,10 +116,13 @@ function updateGeometry(){
   const model=marker.getElement()?.querySelector<HTMLElement>('.projection-drone-model')
   if(model&&droneModel?.element!==model){droneModel?.dispose();droneModel=mountDroneModel(model)}
   const cameraHeading=point.yaw===undefined?undefined:point.yaw+(calibration.value.yawOffset||0)
-  if(cameraHeading!==undefined){
-    droneModel?.setHeading(cameraHeading+modelHeadingOffset.value)
+  const heading=routeAligned.value?routeHeading.value:cameraHeading===undefined?undefined:cameraHeading+modelHeadingOffset.value
+  if(heading!==undefined){
+    droneModel?.setHeading(heading)
     surface?.setAttribute('data-camera-heading',String(cameraHeading))
     surface?.setAttribute('data-model-heading-offset',String(modelHeadingOffset.value))
+    surface?.setAttribute('data-display-heading',String(heading))
+    surface?.setAttribute('data-projection-mode',routeAligned.value?'route-rectangle':'camera-perspective')
   }
   const corners=currentCorners.value
   if(!corners||!surface||!frameReady||frameError.value){hideSurface();return}
@@ -235,7 +244,7 @@ async function generateTrack(){
   catch(reason){if(!disposed)srtError.value=reason instanceof Error?reason.message:'字幕生成失败'}
   finally{if(!disposed)generating.value=false}
 }
-watch([calibration,opacity],()=>updateGeometry())
+watch([calibration,opacity,routeAligned],()=>updateGeometry())
 watch(manualOffset,()=>{resetMotion();updateGeometry()})
 onMounted(async()=>{
   if(!props.map.getPane('collection-video')){const pane=props.map.createPane('collection-video');pane.style.zIndex='350';pane.style.pointerEvents='none'}
@@ -259,7 +268,7 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();droneModel?.dispose();vide
    <label>遥测时间校正（秒，正值提前航迹）<input v-model="manualOffset" type="number" min="-3" max="3" step=".05" :placeholder="`自动：${(automaticOffset??0).toFixed(2)}`"/></label>
    <p>以同一桥头、道路交叉口作参照。只校准画面，不修改原始 GPS；校准值仅作用于当前打开的视频。</p>
    <label>画面比例（%）<input v-model.number="scalePercent" type="number" min="25" max="300" step="1"/></label>
-   <label>方向校正（°）<input v-model.number="yawOffset" type="number" min="-180" max="180" step=".1"/></label>
+   <label>方向校正（°，相机透视模式）<input v-model.number="yawOffset" :disabled="routeAligned" type="number" min="-180" max="180" step=".1"/></label>
    <label>东西偏移（米，向东为正）<input v-model.number="eastOffset" type="number" step=".5"/></label>
    <label>南北偏移（米，向北为正）<input v-model.number="northOffset" type="number" step=".5"/></label>
    <button @click="resetAlignment">恢复原始贴合参数</button>
@@ -268,7 +277,10 @@ onBeforeUnmount(()=>{disposed=true;controller.abort();droneModel?.dispose();vide
   <p v-if="estimatedFov&&effectiveFov" class="calibration-note">SRT 等效焦距 {{ position?.equivalentFocalMm }} mm → 水平视场角约 {{ effectiveFov.toFixed(1) }}°；按 35mm 画幅宽度估算，可在参数中校正视频裁切。</p>
   <div class="track-tools"><button :disabled="trackBusy" @click="loadTrack()">重新读取 SRT</button><label class="srt-file">选择配套 SRT<input type="file" accept=".srt" :disabled="trackBusy" @change="chooseSrt"/></label></div>
   <small class="video-name">{{ trackSource }}{{ trackSource.startsWith('本地：')?' · 仅在浏览器读取':'' }}</small>
-  <details><summary>投影参数</summary><p>仅依据当前视频的配套 SRT；不会用机身航向代替镜头方向。缺参时保留航迹，不猜测画面范围。</p>
+  <details><summary>投影参数</summary>
+   <label class="flat-confirm"><input v-model="routeAligned" type="checkbox"/>航线对齐矩形</label>
+   <p>{{ routeAligned?'矩形随航线方向更新；斜拍画面按矩形近似展示。取消勾选可查看相机透视范围。':'相机透视模式：按云台俯仰、横滚和偏航计算范围，斜拍时可能呈梯形。' }}</p>
+   <p>仅依据当前视频的配套 SRT；缺参时保留航迹，不猜测画面范围。</p>
    <label>水平视场角（度）<input v-model="fov" type="number" min="1" max="170" step=".1" placeholder="优先读取 SRT；缺失时填写"/></label>
    <label class="flat-confirm"><input v-model="flatGround" type="checkbox"/>确认使用起飞点地面的平地近似</label>
    <label>起飞点距该地面高度（米）<input v-model="takeoffHeight" type="number" step=".1"/></label>

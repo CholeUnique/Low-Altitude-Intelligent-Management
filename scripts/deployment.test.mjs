@@ -8,6 +8,7 @@ for(const mode of ['development','production']){
   const env=loadEnv(mode,process.cwd(),'')
   const {config}=await loadConfigFromFile({command:mode==='production'?'build':'serve',mode})
   assert.equal(env.VITE_API_BASE_URL,'/api','Browser business requests remain on the frontend origin')
+  assert.equal(env.VITE_LAND_SUPERVISION_ENABLED,'true','Both development and production must enable the live natural-resources scene APIs')
   assert.equal(env.VITE_PUBLIC_APP_URL,frontend)
   const target=mode==='development'?'http://223.2.41.169:8080':backend
   assert.equal(config.server.proxy['/api'].target,target)

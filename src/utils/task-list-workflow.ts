@@ -18,7 +18,7 @@ export function projectTaskListWorkflow(task: GovernanceTask, flow?: TaskWorkflo
     status: node.status === 'PROCESSING' ? 'active' : node.status === 'PENDING' ? 'pending' : 'done',
     time: node.submitTime || node.createTime,
   }))
-  if (steps.length) steps.unshift({ key: 'task-created', name: '待执行', status: 'done', time: task.createTime })
+  if (steps.length) steps.unshift({ key: 'task-created', name: '任务创建', status: 'done', time: task.createTime })
   const current = flow.currentNode || [...nodes].reverse().find(node => node.status === 'PROCESSING')
   // 已失败/取消的任务不能因历史工作流记录重新显示为执行中。
   const terminalTask = [3, 4, 5].includes(task.taskStatus)

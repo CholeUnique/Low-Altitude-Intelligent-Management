@@ -65,6 +65,11 @@ export function projectionFlightHeading(points:ProjectionPoint[],time:number):nu
   const current=projectionAtTime(points,time)
   if(!current)return
   if(current.aircraftYaw!==undefined&&Number.isFinite(current.aircraftYaw))return current.aircraftYaw
+  return projectionCourseHeading(points,time)
+}
+/** Ground-track direction, independent of aircraft nose and camera yaw. */
+export function projectionCourseHeading(points:ProjectionPoint[],time:number):number|undefined{
+  if(!projectionAtTime(points,time))return
   const start=Math.max(points[0]!.start,time-.5),end=Math.min(points[points.length-1]!.end-1e-6,time+.5)
   const before=projectionAtTime(points,start),after=projectionAtTime(points,end)
   if(!before||!after||end<=start)return
@@ -138,6 +143,14 @@ export function videoGroundCorners(point: ProjectionPoint | undefined, aspect: n
     corners.push([longitude,latitude])
   }
   return corners
+}
+/** Flight-aligned rectangular display, not an oblique camera's physical footprint.
+ * Validate the actual camera first so horizon/invalid telemetry never gets stamped
+ * onto the ground. Heading is also used by the model in the same presented frame.
+ */
+export function videoRouteCorners(point:ProjectionPoint|undefined,aspect:number,calibration:ProjectionCalibration,heading:number|undefined):Array<[number,number]>|undefined{
+  if(heading===undefined||!Number.isFinite(heading)||!videoGroundCorners(point,aspect,calibration))return
+  return videoGroundCorners({...point!,yaw:heading,pitch:-90,roll:0},aspect,{...calibration,yawOffset:0})
 }
 export function videoTrackSegments(points: ProjectionPoint[]): Array<Array<[number,number]>> {
   const segments:Array<Array<[number,number]>>=[]
