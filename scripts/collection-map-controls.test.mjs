@@ -31,7 +31,7 @@ failGeocoder=false;geocoder='江苏省扬州市江都区郭村镇'
 assert.match(await lookup({longitude:10,latitude:10},new AbortController().signal),/村级区划未匹配/,'郭村镇 is a town, not a village')
 assert.equal(boundaryLoads,1,'Boundary data is loaded once per player, not once per frame')
 
-function node(type,text=''){return {type,text,props:{},children:[],parent:null}}
+function node(type,text=''){return {type,text,props:{},children:[],parent:null,contains(target){for(let current=target;current;current=current.parent)if(Vue.toRaw(current)===Vue.toRaw(this))return true;return false}}}
 const renderer=Vue.createRenderer({createElement:node,createText:text=>node('text',text),createComment:text=>node('comment',text),insert(child,parent,anchor){if(child.parent)this.remove(child);child.parent=parent;const index=parent.children.indexOf(anchor);if(index<0)parent.children.push(child);else parent.children.splice(index,0,child)},remove(child){const index=child.parent?.children.indexOf(child);if(index>=0)child.parent.children.splice(index,1);child.parent=null},setText(item,text){item.text=text},setElementText(item,text){item.text=text;item.children=[]},parentNode:item=>item.parent,nextSibling:item=>item.parent?.children[item.parent.children.indexOf(item)+1],patchProp(item,name,_old,value){item.props[name]=value},insertStaticContent(content,parent){const child=node('static',content);child.parent=parent;parent.children.push(child);return [child,child]}})
 const all=(item,predicate)=>[...(predicate(item)?[item]:[]),...item.children.flatMap(child=>all(child,predicate))]
 const text=item=>item.text+item.children.map(text).join('')
@@ -56,22 +56,42 @@ point.value=undefined;await tick();assert.match(text(root),/当前时刻无有�
 app.unmount()
 
 let catalogCalls=0
+const popupHost=node('body'),fullscreenHost=node('fullscreen'),documentEvents=new Map(),popoverProps=[]
+globalThis.document={fullscreenElement:null,addEventListener:(name,fn)=>documentEvents.set(name,fn),removeEventListener:name=>documentEvents.delete(name)}
+// Use a real Vue Teleport in the popover double: the menu must leave the clipped
+// map subtree and remain inside the active native-fullscreen root when present.
+const Popover=Vue.defineComponent({props:['visible','width','persistent','teleported','appendTo','placement','showArrow','popperOptions','zIndex','popperClass'],setup(props,{slots}){popoverProps.push(props);return()=>Vue.h(Vue.Fragment,[slots.reference?.(),props.visible?Vue.h(Vue.Teleport,{to:props.appendTo==='body'?popupHost:props.appendTo},slots.default?.()):null])}})
 const layers=[],pending=new Map()
 const layer=name=>{const value={name,removed:false,addTo(){value.added=true;return value},remove(){value.removed=true;return value}};layers.push(value);return value}
 const map={getPane:()=>({style:{}}),createPane:()=>({style:{}}),getBounds:()=> 'current-viewport'}
 const Basemap=component('src/components/collection/CollectionBasemapControl.vue',{
+  'element-plus':{ElPopover:Popover},
   '@/utils/map-overlay-style':load(readFileSync('src/utils/map-overlay-style.ts','utf8')),
   leaflet:{__esModule:true,default:{layerGroup:()=>layer('basic'),tileLayer:()=>layer('tile')}},'@/stores/user':{useUserStore:()=>user},
   '@/api/map-service':{listEnabledMapServices:async dept=>{catalogCalls++;assert.equal(dept,'dept-A');return [{id:'a',name:'影像A',type:'WMTS'},{id:'b',name:'影像B',type:'XYZ'},{id:'vector',name:'行政区划',type:'ARCGIS_MAPSERVER'}]}},
   '@/utils/map-service-layer':{MAP_SERVICE_IMAGERY_PANE:'imagery',inspectMapService:async service=>{if(service.id==='b')throw Error('temporary metadata error');return {isImagery:service.id!=='vector'}},createMapServiceLayer:async service=>{const request=deferred();pending.set(service.id,request);return request.promise}},
 })
 const mapRoot=node('root'),mapApp=renderer.createApp(Basemap,{map});mapApp.mount(mapRoot);await tick();assert.equal(catalogCalls,0,'Do not fetch the imagery catalog on every page visit')
-const button=name=>all(mapRoot,item=>item.type==='button'&&text(item)===name)[0]
+const button=name=>[mapRoot,popupHost,fullscreenHost].flatMap(root=>all(root,item=>item.type==='button'&&text(item)===name))[0]
 button('▧ 切换底图').props.onClick();await tick();assert.equal(catalogCalls,0,'Switching basic maps does not fetch the imagery catalog')
+assert.equal(popoverProps[0].width,120,'Two basemap choices use a compact menu')
+assert.equal(popoverProps[0].teleported,true)
+assert.equal(popoverProps[0].placement,'bottom-end')
+assert.equal(popoverProps[0].popperOptions.strategy,'fixed')
+assert.equal(all(mapRoot,item=>item.props['aria-label']==='底图选择').length,0,'The map overflow container cannot clip a teleported menu')
+assert.equal(all(popupHost,item=>item.props['aria-label']==='底图选择').length,1)
+documentEvents.get('pointerdown')({target:button('电子底图')});await tick();assert(button('电子底图'),'Clicking inside the menu must not close it before selection')
 button('电子底图').props.onClick();await tick()
+assert.equal(all(popupHost,item=>item.props['aria-label']==='底图选择').length,0)
+document.fullscreenElement=fullscreenHost;documentEvents.get('fullscreenchange')();await tick()
+button('▧ 切换底图').props.onClick();await tick()
+assert.equal(all(fullscreenHost,item=>item.props['aria-label']==='底图选择').length,1,'Fullscreen menus stay in the fullscreen tree')
+assert.equal(all(popupHost,item=>item.props['aria-label']==='底图选择').length,0)
+documentEvents.get('pointerdown')({target:node('outside')});await tick();assert.equal(all(fullscreenHost,item=>item.props['aria-label']==='底图选择').length,0,'Outside clicks close the popover')
+document.fullscreenElement=null;documentEvents.get('fullscreenchange')();await tick()
 const imageryButton=()=>all(mapRoot,item=>item.type==='button'&&item.props['aria-label']==='增加影像')[0]
 imageryButton().props.onClick();await tick();assert.equal(catalogCalls,1)
-const checkbox=name=>{const label=all(mapRoot,item=>item.type==='label'&&text(item)===name)[0];return all(label,item=>item.type==='input')[0]}
+const checkbox=name=>{const label=all(popupHost,item=>item.type==='label'&&text(item)===name)[0];return all(label,item=>item.type==='input')[0]}
 assert(checkbox('影像B'),'Explicit imagery remains available when metadata probing fails')
 checkbox('影像A').props.onChange();checkbox('影像B').props.onChange();await tick()
 const a=layer('A'),b=layer('B');pending.get('b').resolve({layer:b});await tick();pending.get('a').resolve({layer:a});await tick()
@@ -84,4 +104,6 @@ checkbox('影像A').props.onChange();await tick();checkbox('影像A').props.onCh
 const late=layer('late-A');pending.get('a').resolve({layer:late});await tick();assert(late.removed&&!late.added,'A removed pending layer cannot return after its request completes')
 assert.equal(catalogCalls,1)
 mapApp.unmount();assert(b.removed,'Owned map layers are removed on teardown')
+assert.equal(documentEvents.size,0,'Document listeners are removed on teardown')
+assert.equal(all(popupHost,item=>item.type==='section').length,0,'No orphaned teleported menu remains after navigation')
 console.log('PASS: live village/altitude/navigation, separate basemaps, concurrent imagery overlays, independent removal and stale-load protection')

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { ElPopover } from 'element-plus'
 import L from 'leaflet'
 import { styleMapOverlay } from '@/utils/map-overlay-style'
 import { useUserStore } from '@/stores/user'
@@ -10,6 +11,8 @@ const props = withDefaults(defineProps<{ map:L.Map; imageryEnabled?:boolean }>()
 const emit=defineEmits<{'imagery-change':[ids:string[]]}>()
 const user=useUserStore()
 const open=ref<'base'|'imagery'>(),loading=ref(false),error=ref(''),selected=ref('image')
+const control=ref<HTMLElement>(),menu=ref<HTMLElement>(),menuHost=shallowRef<HTMLElement|string>('body')
+const popperOptions={strategy:'fixed' as const}
 const services=shallowRef<MapServiceItem[]>([]),selectedIds=ref<string[]>([]),pendingIds=ref<string[]>([]),opacity=ref<Record<string,number>>({})
 const overlays=new Map<string,L.Layer>(),versions=new Map<string,number>()
 let base:L.LayerGroup|undefined,catalogVersion=0,disposed=false,loaded=false
@@ -49,19 +52,25 @@ async function load(){
   finally{if(!disposed&&current===catalogVersion)loading.value=false}
 }
 function toggle(value:'base'|'imagery'){open.value=open.value===value?undefined:value;if(open.value==='imagery')void load()}
+function closeOutside(event:PointerEvent){const target=event.target as Node|null;if(target&&!control.value?.contains(target)&&!menu.value?.contains(target))open.value=undefined}
+function fullscreenChanged(){open.value=undefined;menuHost.value=(document.fullscreenElement as HTMLElement|null)||'body'}
+onMounted(()=>{fullscreenChanged();document.addEventListener('fullscreenchange',fullscreenChanged);document.addEventListener('pointerdown',closeOutside)})
 if(!props.map.getPane(MAP_SERVICE_IMAGERY_PANE))props.map.createPane(MAP_SERVICE_IMAGERY_PANE)
 props.map.getPane(MAP_SERVICE_IMAGERY_PANE)!.style.zIndex='250'
 watch(()=>user.activeDeptId,()=>{++catalogVersion;loaded=false;loading.value=false;services.value=[];selectedIds.value.forEach(remove);chooseBase('image')},{immediate:true})
-onBeforeUnmount(()=>{disposed=true;++catalogVersion;selectedIds.value.forEach(remove);base?.remove()})
+onBeforeUnmount(()=>{disposed=true;++catalogVersion;document.removeEventListener('fullscreenchange',fullscreenChanged);document.removeEventListener('pointerdown',closeOutside);selectedIds.value.forEach(remove);base?.remove()})
 </script>
 <template>
- <div class="collection-basemap">
-  <div class="basemap-control"><button type="button" aria-label="切换底图" :aria-expanded="open==='base'" @click="toggle('base')">▧ 切换底图</button>
-  <section v-if="open==='base'" class="basemap-menu base-menu" aria-label="底图选择">
+ <div ref="control" class="collection-basemap" @keydown.esc.stop="open=undefined">
+  <ElPopover :visible="open==='base'" :width="120" :persistent="false" :teleported="true" :append-to="menuHost" placement="bottom-end" :show-arrow="false" :popper-options="popperOptions" :z-index="1500" popper-class="collection-basemap-popper">
+  <template #reference><button type="button" aria-label="切换底图" :aria-expanded="open==='base'" @click="toggle('base')">▧ 切换底图</button></template>
+  <section v-if="open==='base'" ref="menu" class="basemap-menu" aria-label="底图选择" @keydown.esc.stop="open=undefined">
    <button type="button" :aria-pressed="selected==='vector'" @click="chooseBase('vector')">电子底图</button><button type="button" :aria-pressed="selected==='image'" @click="chooseBase('image')">卫星底图</button>
-  </section></div>
-  <button v-if="imageryEnabled" type="button" aria-label="增加影像" :aria-expanded="open==='imagery'" @click="toggle('imagery')">＋ 增加影像<span v-if="selectedIds.length"> {{ selectedIds.length }}</span></button>
-  <section v-if="open==='imagery'" class="basemap-menu imagery-menu" aria-label="影像叠加">
+  </section>
+  </ElPopover>
+  <ElPopover v-if="imageryEnabled" :visible="open==='imagery'" :width="300" :persistent="false" :teleported="true" :append-to="menuHost" placement="bottom-end" :show-arrow="false" :popper-options="popperOptions" :z-index="1500" popper-class="collection-basemap-popper">
+  <template #reference><button type="button" aria-label="增加影像" :aria-expanded="open==='imagery'" @click="toggle('imagery')">＋ 增加影像<span v-if="selectedIds.length"> {{ selectedIds.length }}</span></button></template>
+  <section v-if="open==='imagery'" ref="menu" class="basemap-menu imagery-menu" aria-label="影像叠加" @keydown.esc.stop="open=undefined">
    <header><b>影像叠加 · {{ selectedIds.length }} 层</b><button type="button" aria-label="关闭影像选择" @click="open=undefined">×</button></header>
    <p v-if="loading" role="status">正在读取可用影像…</p>
    <article v-for="service in services" :key="service.id">
@@ -70,9 +79,14 @@ onBeforeUnmount(()=>{disposed=true;++catalogVersion;selectedIds.value.forEach(re
    </article>
    <p v-if="loaded&&!services.length">当前部门暂无可用影像</p>
   </section>
+  </ElPopover>
   <p v-if="error" class="basemap-error" role="alert">{{ error }}</p>
  </div>
 </template>
 <style scoped>
-.collection-basemap{position:relative;display:inline-flex;align-items:center;gap:6px;font-size:12px}.basemap-control{position:relative;display:inline-flex;flex:none}.collection-basemap button{padding:8px 10px;border:1px solid #517b91;border-radius:6px;background:var(--ui-input,#12394e);color:var(--ui-text,#e0f4ff);font:inherit;cursor:pointer}.collection-basemap>button,.basemap-control>button{background:#12394ef5;color:#e0f4ff}.basemap-menu{position:absolute;top:calc(100% + 7px);left:0;z-index:540;display:grid;gap:5px;width:280px;max-width:65vw;max-height:min(420px,65vh);overflow:auto;padding:10px;border:1px solid #527c91;border-radius:9px;background:var(--ui-modal-background,#103346);box-shadow:0 8px 22px #00152280}.basemap-menu.base-menu{width:100%;max-width:none;box-sizing:border-box;padding:8px}.basemap-menu.base-menu>button{padding:6px 4px}.basemap-menu button{text-align:left;overflow-wrap:anywhere}.basemap-menu button[aria-pressed=true]{border-color:#35d6e7;background:#15637c;color:#b7f8ff}.basemap-menu header{display:flex;justify-content:space-between;align-items:center}.basemap-menu b{font-weight:500}.basemap-menu article{padding:7px 0;border-bottom:1px solid #517b9133}.basemap-menu label{display:flex;align-items:center;gap:8px;color:var(--ui-text);cursor:pointer}.basemap-menu input[type=checkbox]{flex:none;accent-color:#38cbdc}.imagery-options{display:flex;align-items:center;gap:6px;padding:7px 0 0 22px}.imagery-options input{min-width:50px;flex:1;width:80px;accent-color:#38cbdc}.imagery-options button{padding:3px 6px}.basemap-menu p,.basemap-error{margin:3px;color:#ffdb94;line-height:1.6}.basemap-error{position:absolute;top:100%;left:0;width:250px;padding:8px;border-radius:6px;background:#15354af5}
+.collection-basemap{position:relative;display:inline-flex;align-items:center;gap:6px;font-size:12px}.collection-basemap button,.basemap-menu button{padding:8px 10px;border:1px solid #517b91;border-radius:6px;background:var(--ui-input,#12394e);color:var(--ui-text,#e0f4ff);font:inherit;cursor:pointer}.collection-basemap button{background:#12394ef5;color:#e0f4ff}.basemap-menu{display:grid;gap:5px;max-height:min(420px,65vh);overflow:auto;font-size:12px;color:var(--ui-text,#e0f4ff)}.basemap-menu button{text-align:left;overflow-wrap:anywhere}.basemap-menu button[aria-pressed=true]{border-color:#35d6e7;background:#15637c;color:#b7f8ff}.basemap-menu header{display:flex;justify-content:space-between;align-items:center}.basemap-menu b{font-weight:500}.basemap-menu article{padding:7px 0;border-bottom:1px solid #517b9133}.basemap-menu label{display:flex;align-items:center;gap:8px;color:var(--ui-text);cursor:pointer}.basemap-menu input[type=checkbox]{flex:none;accent-color:#38cbdc}.imagery-options{display:flex;align-items:center;gap:6px;padding:7px 0 0 22px}.imagery-options input{min-width:50px;flex:1;width:80px;accent-color:#38cbdc}.imagery-options button{padding:3px 6px}.basemap-menu p,.basemap-error{margin:3px;color:#ffdb94;line-height:1.6}.basemap-error{position:absolute;top:100%;left:0;width:250px;padding:8px;border-radius:6px;background:#15354af5}
+</style>
+
+<style>
+.el-popper.collection-basemap-popper{box-sizing:border-box;min-width:0;max-width:calc(100vw - 24px);padding:6px;border:1px solid #527c91;border-radius:9px;background:var(--ui-modal-background,#103346);box-shadow:0 8px 22px #00152280;color:var(--ui-text,#e0f4ff)}
 </style>

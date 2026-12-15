@@ -13,6 +13,7 @@ assert.equal(projection.projectionFlightHeading(points,.5),0,'A northbound aircr
 assert(Math.abs(projection.projectionFlightHeading(points.map((p,i)=>({...p,latitude:32,longitude:120+i*.00001})),.5)-90)<1e-4)
 assert.equal(projection.projectionFlightHeading(points.map(p=>({...p,latitude:32,longitude:120})),.5),undefined,'Hovering must not invent a course from GPS noise')
 assert.equal(projection.projectionFlightHeading(points.map(p=>({...p,aircraftYaw:45})),.5),45,'Actual aircraft heading takes priority over GPS course')
+assert.equal(projection.projectionCourseHeading(points.map(p=>({...p,aircraftYaw:45,yaw:123})),.5),0,'Route-aligned display follows the ground track, regardless of nose/camera direction')
 assert.equal(projection.projectionFlightHeading([points[0],{...points[1],start:1.2,end:2.2}],.9),undefined,'Do not infer a course across subtitle gaps')
 const steadyFlight=Array.from({length:15},(_,i)=>({...points[0],start:i,end:i+1,latitude:32+i*.00005,longitude:120,yaw:i<8?180:180+(i-8)*20}))
 assert(Math.abs(Math.abs(projection.projectionModelHeadingOffset(steadyFlight))-180)<1e-6,'Backward-looking footage keeps a fixed 180-degree nose/view offset calibrated on steady flight')
@@ -38,6 +39,22 @@ assert.equal(projection.videoGroundCorners({...nadir,pitch:0},2,calibration),und
 assert.equal(projection.videoGroundCorners(nadir,2,{flatGround:false}),undefined,'Relative altitude alone must not silently become AGL')
 assert.equal(projection.videoGroundCorners({...nadir,roll:undefined},2,calibration),undefined)
 assert.equal(projection.videoGroundCorners({...nadir,relativeAltitude:-1},2,calibration),undefined)
+// Rectangular route mode must remain orthogonal for oblique/rolled footage, with
+// cross-track edges perpendicular to the flight line and the native aspect ratio.
+for(const heading of [0,37,90,179,-179])for(const pitch of [-90,-80,-65])for(const roll of [-12,0,12]){
+ const quad=projection.videoRouteCorners({...nadir,yaw:142,pitch,roll},16/9,{...calibration,yawOffset:17},heading)
+ assert(quad)
+ const local=quad.map(([lng,lat])=>[(lng-120)*m*Math.cos(32*Math.PI/180),(lat-32)*m])
+ const edges=local.map((p,i)=>[local[(i+1)%4][0]-p[0],local[(i+1)%4][1]-p[1]])
+ const dot=(a,b)=>a[0]*b[0]+a[1]*b[1],length=a=>Math.hypot(...a)
+ assert(Math.abs(dot(edges[0],edges[1]))/(length(edges[0])*length(edges[1]))<1e-8,'No trapezoid/skew in rectangular mode')
+ assert(Math.hypot(edges[0][0]+edges[2][0],edges[0][1]+edges[2][1])<1e-6,'Opposite sides remain parallel and equal')
+ assert(Math.abs(dot(edges[0],[Math.sin(heading*Math.PI/180),Math.cos(heading*Math.PI/180)]))/length(edges[0])<1e-8,'Cross-track edge stays perpendicular to the flight direction')
+ assert(Math.abs(length(edges[0])/length(edges[1])-16/9)<1e-8,'Native video aspect is preserved')
+}
+assert.equal(projection.videoRouteCorners({...nadir,pitch:0},2,calibration,0),undefined,'Rectangular mode cannot turn a horizon shot into a fictitious ground image')
+assert.equal(projection.videoRouteCorners(nadir,2,calibration,undefined),undefined)
+assert.equal(projection.videoRouteCorners(nadir,2,{flatGround:false},0),undefined)
 const rawOnly=projection.parseProjectionSrt(srt().replaceAll('[hfov: 90]','[focal_len: 240] [drone_yaw: 90]'))
 assert.equal(rawOnly[0].horizontalFov,undefined,'Raw focal_len has no known sensor calibration')
 assert(projection.projectionMissing(rawOnly[0],calibration).some(s=>s.includes('视场角')))
@@ -49,7 +66,7 @@ assert(projection.videoGroundCorners(decimal[0],16/9,calibration),'The supplied 
 assert.equal(projection.parseProjectionSrt(srt().replaceAll('[hfov: 90]','FrameCnt: 0\n[focal_len: 240]'))[0].equivalentFocalMm,undefined,'Do not mistake integer-scaled legacy focal lengths for mm')
 assert.equal(projection.videoTrackSegments([...points,{...points[1],start:10,end:11,longitude:121}]).length,1,'GPS gaps/jumps do not create invented connecting paths')
 
-// Component-level integration: API IDs, one video clock, seek sync, frame throttling,
+// Component-level integration: API IDs, one video clock, seek sync, decoded-frame updates,
 // pause and full cleanup. No business data or actual transcode requests are created.
 let draws=0,borders=0,removed=0,paused=0,aborted=false,callbackId=0
 const frames=new Map(),events=new Map(),videoEvents=new Map(),drawnTimes=[]
@@ -62,7 +79,7 @@ class Layer{addTo(group){this.group=group;group.addLayer?.(this);this.onAdd?.(ma
 const group={addTo(){return this},addLayer(){},removeLayer(){},hasLayer:()=>true,remove(){removed++}}
 const shape=()=>({addTo(){return this},setLatLng(){},setLatLngs(){}})
 const L={Layer,layerGroup:()=>group,circleMarker(){throw Error('Use the drone icon instead of a yellow dot')},divIcon:options=>options,marker(position,options){markerOptions=options;return {...shape(),getElement:()=>({querySelector:()=>droneRotation})}},polygon(){throw Error('Do not create a separate outline layer')},polyline:shape,latLng:(lat,lng)=>[lat,lng],latLngBounds:x=>x}
-let source=readFileSync('src/components/collection/CollectionVideoProjection.vue','utf8').replace('</script>','defineExpose({video,points,status,time,sync,startProjection,flatGround,fov,calibration,follow,visualYaw,currentCorners});\n</script>')
+let source=readFileSync('src/components/collection/CollectionVideoProjection.vue','utf8').replace('</script>','defineExpose({video,points,status,time,sync,startProjection,flatGround,fov,calibration,follow,visualYaw,currentCorners,routeAligned,routeHeading});\n</script>')
 const component=load('',{
  vue:Vue,leaflet:L,'@/assets/icons/drone.svg':{__esModule:true,default:'/drone.svg'},'./VideoPlaybackLocation.vue':{},'@/api/flight-review':{getFlightReviewVideoSrtFile:async(id,signal)=>{assert.equal(id,'123');signal.addEventListener('abort',()=>aborted=true);return new Blob([srt()])}},
  '@/utils/drone-model-marker':{mountDroneModel:element=>({element,setHeading(value){droneHeading=value},dispose(){modelDisposed=true}})},
@@ -80,6 +97,11 @@ const player={currentTime:0,frameTime:0,paused:true,ended:false,seeking:false,re
 function present(now,mediaTime){player.frameTime=mediaTime;const callbacks=[...frames.values()];frames.clear();for(const callback of callbacks)callback(now,{mediaTime})}
 vm.video=player;await flush();present(0,0);vm.sync();assert.match(vm.status,/数据已就绪/,'Awaiting the start action is not reported as missing camera/terrain data')
 vm.flatGround=true;await flush();vm.sync();assert(draws>0)
+assert.equal(vm.routeAligned,true,'Flight-aligned rectangle is the default')
+assert.equal(droneHeading,0)
+assert.equal(canvas.attributes['data-projection-mode'],'route-rectangle')
+assert.deepEqual(vm.currentCorners,projection.videoRouteCorners(projection.projectionAtTime(vm.points,0),2,vm.calibration,0))
+vm.routeAligned=false;await flush();vm.sync()
 assert.equal(canvas.style.width,'960px');assert.equal(canvas.style.height,'480px','Use native canvas dimensions instead of a subpixel 1px texture')
 player.currentTime=99;vm.sync();assert.equal(vm.time,0,'Map movement cannot advance pose to a different time than the captured bitmap')
 present(1500,1.5);assert.equal(vm.time,1.5);assert.equal(canvas.attributes['data-frame-time'],'1.5')
@@ -95,7 +117,7 @@ assert.deepEqual(vm.currentCorners,projection.videoGroundCorners({...projection.
 vm.visualYaw=undefined;vm.sync()
 player.paused=false;player.currentTime=99;const before=draws
 for(let i=0;i<30;i++)present(2000+i*1000/30,1+i/30)
-assert(draws-before<=11,'Ground imagery updates at 10 fps rather than every display refresh')
+assert.equal(draws-before,30,'Every new decoded video frame updates its imagery and geometry together')
 const wrappedHeading=((projection.projectionAtTime(vm.points,vm.time).yaw%360)+360)%360
 assert(Math.abs(((droneHeading-wrappedHeading+540)%360)-180)<1e-7,'GPS course cannot introduce a separate turn delay')
 assert.equal(borders,draws,'Every border is drawn on the exact same bitmap as its video frame')
@@ -106,5 +128,14 @@ player.currentTime=1.8;player.frameTime=1.8;player.seeking=false;player.paused=t
 vm.points=[{...points[0],pitch:0},{...points[1],pitch:-90}];player.currentTime=0;vm.flatGround=false;await vm.startProjection()
 assert.equal(player.currentTime,1,'Start projection skips the horizon-facing opening to a downward-facing segment')
 assert.equal(vm.flatGround,true);assert.equal(player.paused,false)
+// A route turn updates the model and rectangle together, including after seeking.
+vm.points=[{...points[0],yaw:130},{...points[0],start:1,end:2,latitude:32.00005,yaw:130},{...points[0],start:2,end:3,latitude:32.00005,longitude:120.00005,yaw:130}]
+vm.routeAligned=true;vm.visualYaw=70;await flush();present(5000,1.5)
+assert(Math.abs(droneHeading-90)<1e-4,'Ground-track heading wins over a sideways or delayed camera turn')
+assert.equal(droneHeading,vm.routeHeading,'The model and frame use the same current-frame route heading')
+assert.equal(Number(canvas.attributes['data-display-heading']),droneHeading)
+assert.deepEqual(vm.currentCorners,projection.videoRouteCorners({...projection.projectionAtTime(vm.points,1.5),yaw:70},2,vm.calibration,vm.routeHeading))
+vm.points=[{...points[0],start:0,end:.5},{...points[1],start:2,end:3}];await flush();present(5200,1)
+assert.equal(canvas.style.display,'none','Missing GPS hides the overlay rather than bridging a flight gap')
 app.unmount();assert(modelDisposed);assert(aborted);assert.equal(events.size,0);assert.equal(videoEvents.size,0);assert.equal(frames.size,0);assert(removed>=1);assert(paused>0)
-console.log('PASS: SRT camera fields, angle wrap, ray-plane geometry, invalid footprint guards, track gaps, frame throttle, seek/pause and cleanup')
+console.log('PASS: SRT camera fields, angle wrap, ray-plane geometry, invalid footprint guards, track gaps, decoded-frame updates, seek/pause and cleanup')

@@ -27,7 +27,8 @@ function makeVideo(decoded=true){
  assert.deepEqual(captures,[2],'The frame PTS, not currentTime=90, drives both pixels and pose')
  video.currentTime=99;video.emit('timeupdate');assert.deepEqual(captures,[2],'Playback progress cannot move a border independently')
  for(let i=1;i<=30;i++)video.present(i*1000/30,2+i/30)
- assert(captures.length>=10&&captures.length<=11,'Capture near 10 fps, not the browser refresh rate')
+ assert.equal(captures.length,31,'Every newly decoded frame updates pixels and pose together')
+ video.present(1010,3);assert.equal(captures.length,31,'Repeated callbacks for the same presented frame do not redraw')
  video.paused=true;video.emit('pause');assert.equal(captures.at(-1),3,'Pause freezes the last displayed frame timestamp')
  const before=captures.length
  video.seeking=true;video.emit('seeking');assert.equal(invalidated,1)
@@ -41,10 +42,12 @@ function makeVideo(decoded=true){
  now=0;const video=makeVideo(false),captures=[]
  const cancel=bindProjectionFrameClock(video,time=>captures.push(time),()=>{})
  for(let i=0;i<60;i++){now=i*1000/60;video.currentTime=i/60;const pending=[...rafs.values()];rafs.clear();for(const fn of pending)fn(now)}
- assert(captures.length<=11,'Fallback is also rate limited')
+ assert.equal(captures.length,61,'Fallback follows each new media time without a separate throttling delay')
+ const unchanged=captures.length;const repeat=[...rafs.values()];rafs.clear();for(const fn of repeat)fn(now)
+ assert.equal(captures.length,unchanged,'An unchanged fallback media timestamp does not redraw')
  video.paused=true;video.emit('pause');assert.equal(rafs.size,0)
  video.seeking=true;video.emit('seeking');const count=captures.length;video.emit('loadeddata');assert.equal(captures.length,count)
  video.seeking=false;video.currentTime=10;video.emit('seeked');assert.equal(captures.at(-1),10)
  cancel();assert.equal(rafs.size,0);assert.equal(video.events.size,0)
 }
-console.log('PASS: presented-frame timestamps, 10 fps, no independent progress clock, seek invalidation, pause, fallback and cleanup')
+console.log('PASS: every presented frame, no duplicate redraw or independent progress clock, seek invalidation, pause, fallback and cleanup')
