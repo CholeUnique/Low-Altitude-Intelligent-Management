@@ -44,6 +44,8 @@ const mediaSummaryTotal = ref<number>()
 const photoSummaryTotal = ref<number>(),videoSummaryTotal = ref<number>()
 const filteredMedia = shallowRef<CollectionMediaEntry[]>([])
 const inventoryEntries=shallowRef<CollectionMediaEntry[]>([]),inventoryReady=ref(false),inventoryLoading=ref(false)
+/** 索引数量与素材统计不一致时的提示；不阻断页面。 */
+const inventoryCountNotice = ref('')
 let inventoryController:AbortController|undefined
 let inventoryFingerprint=''
 const hasMoreMedia = ref(true)
@@ -191,9 +193,13 @@ async function prepareInventory(){
     const {loadCollectionInventory}=await import('@/utils/collection-inventory')
     const entries=await loadCollectionInventory({scope,tasks:tasks.value,total:mediaSummaryTotal.value,signal:controller.signal,request:getFlightTaskMedia})
     if(controller.signal.aborted||version!==loadVersion||scope!==cacheScope)return
-    // Do not publish a partial inventory as a complete spatial distribution.
+    // 索引来自“按任务逐个读取素材”，统计来自 media-summary，两者口径本就不同：
+    // 统计不含 other 类型；任务分页按部门级联排除；已清理/未下载素材在两边处理也不同。
+    // 因此数量不一致只作为提示，不能阻断整页——索引本身已通过分页完整性校验。
     const aerial=entries.filter(entry=>isAerialMedia(entry.media))
-    if(aerial.length!==mediaSummaryTotal.value)throw new Error(`完整成果位置索引核对失败：统计 ${mediaSummaryTotal.value} 项，索引 ${aerial.length} 项，请检查服务数据范围`)
+    inventoryCountNotice.value=aerial.length===mediaSummaryTotal.value
+      ? ''
+      : `位置索引 ${aerial.length} 项与素材统计 ${mediaSummaryTotal.value} 项不一致（任务排除范围或素材类型口径不同），地图按已读取的 ${aerial.length} 项索引展示。`
     inventoryEntries.value=entries.sort((a,b)=>captureTime(b)-captureTime(a))
     inventoryReady.value=true;queryVersion++;mediaScanLoading.value=false;clearTimeout(autoMapTimer);error.value=''
     applyInventoryFilter();saveMapCache()
@@ -610,6 +616,8 @@ onBeforeUnmount(() => {
         <div v-if="loading" class="page-state">正在读取采集任务…</div>
         <template v-else>
           <div v-if="error" class="collection-map-error" role="alert"><span>{{ error }}</span><button @click="pager ? scanCollectionMap() : loadTasks(true)">重试读取</button></div>
+          <!-- 口径差异只提示，不影响地图与筛选结果。 -->
+          <div v-else-if="inventoryCountNotice" class="collection-map-notice" role="status"><span>{{ inventoryCountNotice }}</span></div>
           <CollectionPhotoMap :total="mapSummaryTotal" :media-type="mediaTypeFilter" :initial-view="mapView" @view-change="rememberMapView" :entries="filteredMedia" :loading="mediaScanLoading||inventoryLoading" :complete="inventoryReady||!hasMoreMedia" :source="entry=>mediaSource(entry.media)" :original="entry=>localMediaUrl(entry.media)||entry.media.originalUrl||''" @preview="entry=>openMedia(entry.media,entry.task,filteredMedia)" @srt="entry=>openSrtInfo(entry.media,entry.task)"><template #overlay>
     <div v-if="previewMedia" class="preview-mask" :class="{ 'is-video': isVideoMedia(previewMedia) }" role="dialog" aria-modal="true" @click.self="closePreview">
       <button class="preview-close" title="关闭预览（Esc）" aria-label="关闭预览" @click="closePreview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
@@ -662,7 +670,7 @@ onBeforeUnmount(() => {
 
 .collection-toolbar :deep(.filter-actions){grid-column:auto}
 
-.collection-page{padding:10px;gap:8px;background:var(--ui-page-background)}.collection-heading{flex:none;margin:0}.collection-toolbar{flex:none;margin:0;background:var(--ui-panel-background);border-color:var(--ui-border);padding:8px}.summary-strip{gap:8px}.summary-card{min-height:60px;padding:8px 12px;background:var(--ui-panel-background);border-color:var(--ui-border);box-shadow:none}.summary-card b{color:var(--ui-text);font-size:21px}.summary-card small,.summary-card em{color:var(--ui-body)}.summary-card p{display:none}.summary-card i{background:#22b9d918;color:#65d8eb;width:32px;height:32px;flex-basis:32px}.results-page{background:var(--ui-bg);color:var(--ui-text)}.collection-map-error{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#71374455;color:#ffc2b5;font-size:12px}.collection-map-error button{border:1px solid var(--ui-border);background:var(--ui-input);color:var(--ui-text);border-radius:5px;padding:5px 9px;cursor:pointer}
+.collection-page{padding:10px;gap:8px;background:var(--ui-page-background)}.collection-heading{flex:none;margin:0}.collection-toolbar{flex:none;margin:0;background:var(--ui-panel-background);border-color:var(--ui-border);padding:8px}.summary-strip{gap:8px}.summary-card{min-height:60px;padding:8px 12px;background:var(--ui-panel-background);border-color:var(--ui-border);box-shadow:none}.summary-card b{color:var(--ui-text);font-size:21px}.summary-card small,.summary-card em{color:var(--ui-body)}.summary-card p{display:none}.summary-card i{background:#22b9d918;color:#65d8eb;width:32px;height:32px;flex-basis:32px}.results-page{background:var(--ui-bg);color:var(--ui-text)}.collection-map-error{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#71374455;color:#ffc2b5;font-size:12px}.collection-map-error button{border:1px solid var(--ui-border);background:var(--ui-input);color:var(--ui-text);border-radius:5px;padding:5px 9px;cursor:pointer}.collection-map-notice{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1d4a5f55;color:#a9d3e2;font-size:12px;border-left:3px solid #3d8ba8}
 </style>
 
 <style scoped lang="scss">
@@ -812,7 +820,7 @@ onBeforeUnmount(() => {
 }
 @media(max-width:760px){.collection-media-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.collection-pagination{height:auto;min-height:68px;align-items:flex-start;flex-direction:column;gap:8px}.collection-pagination nav{max-width:100%;overflow-x:auto}}
 
-.collection-page{padding:10px;gap:8px;background:var(--ui-page-background)}.collection-heading{flex:none;margin:0}.collection-toolbar{flex:none;margin:0;background:var(--ui-panel-background);border-color:var(--ui-border);padding:8px}.summary-strip{gap:8px}.summary-card{min-height:60px;padding:8px 12px;background:var(--ui-panel-background);border-color:var(--ui-border);box-shadow:none}.summary-card b{color:var(--ui-text);font-size:21px}.summary-card small,.summary-card em{color:var(--ui-body)}.summary-card p{display:none}.summary-card i{background:#22b9d918;color:#65d8eb;width:32px;height:32px;flex-basis:32px}.results-page{background:var(--ui-bg);color:var(--ui-text)}.collection-map-error{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#71374455;color:#ffc2b5;font-size:12px}.collection-map-error button{border:1px solid var(--ui-border);background:var(--ui-input);color:var(--ui-text);border-radius:5px;padding:5px 9px;cursor:pointer}
+.collection-page{padding:10px;gap:8px;background:var(--ui-page-background)}.collection-heading{flex:none;margin:0}.collection-toolbar{flex:none;margin:0;background:var(--ui-panel-background);border-color:var(--ui-border);padding:8px}.summary-strip{gap:8px}.summary-card{min-height:60px;padding:8px 12px;background:var(--ui-panel-background);border-color:var(--ui-border);box-shadow:none}.summary-card b{color:var(--ui-text);font-size:21px}.summary-card small,.summary-card em{color:var(--ui-body)}.summary-card p{display:none}.summary-card i{background:#22b9d918;color:#65d8eb;width:32px;height:32px;flex-basis:32px}.results-page{background:var(--ui-bg);color:var(--ui-text)}.collection-map-error{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#71374455;color:#ffc2b5;font-size:12px}.collection-map-error button{border:1px solid var(--ui-border);background:var(--ui-input);color:var(--ui-text);border-radius:5px;padding:5px 9px;cursor:pointer}.collection-map-notice{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1d4a5f55;color:#a9d3e2;font-size:12px;border-left:3px solid #3d8ba8}
 </style>
 
 <style scoped>
