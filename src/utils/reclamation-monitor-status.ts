@@ -1,7 +1,20 @@
 import type { GovernanceTask } from '@/api/governance-task'
-import type { MonitorNode } from '@/api/monitor'
+import type { MonitorNode, MonitorTask } from '@/api/monitor'
 
 export type ReclamationMonitorState = 'pending' | 'monitoring' | 'paused' | 'completed' | 'unavailable'
+
+const STATE_LABELS: Record<ReclamationMonitorState, string> = {
+  pending: '待执行',
+  monitoring: '监测中',
+  paused: '暂停监测',
+  completed: '已完成',
+  unavailable: '暂无监测状态',
+}
+
+/** 监测状态的中文名称；与列表、后台管理、专题总览共用同一套措辞。 */
+export function monitorStateLabel(state: ReclamationMonitorState): string {
+  return STATE_LABELS[state]
+}
 
 // Monitor detail returns a numeric status and may be unavailable (-1); it does not share the governance enum contract.
 export function reclamationMonitorState(task: { taskStatus: number }, nodes: MonitorNode[]): ReclamationMonitorState {
@@ -12,10 +25,22 @@ export function reclamationMonitorState(task: { taskStatus: number }, nodes: Mon
   return 'unavailable'
 }
 
+/**
+ * 由监测详情推导状态文案：优先用后端返回的 taskStatusDesc，
+ * 未返回时按监测节点状态换算，避免页面直接显示“状态未返回”。
+ */
+export function monitorTaskStatusLabel(task: MonitorTask): string | undefined {
+  const desc = task.taskStatusDesc?.trim()
+  if (desc) return desc
+  if (task.taskStatus == null || task.taskStatus < 0) return undefined
+  return monitorStateLabel(reclamationMonitorState({ taskStatus: Number(task.taskStatus) }, task.monitorNodes || []))
+}
+
 export function reclamationMonitorProgress(task: GovernanceTask, state: ReclamationMonitorState): GovernanceTask {
   const pending = state === 'pending', completed = state === 'completed'
   return { ...task, workflow: [
-    { key: 'monitor-pending', name: '待执行', status: pending ? 'active' : 'done' },
-    { key: 'monitor-active', name: state === 'paused' ? '暂停监测' : completed ? '已完成' : '监测中', status: pending ? 'pending' : completed ? 'done' : 'active' },
+    // 初始节点表示任务已创建；监测未开始时由第二个节点表达“待执行”语义。
+    { key: 'monitor-pending', name: '任务创建', status: pending ? 'active' : 'done', time: task.createTime },
+    { key: 'monitor-active', name: state === 'paused' ? '暂停监测' : completed ? '已完成' : state === 'pending' ? '待执行' : '监测中', status: pending ? 'pending' : completed ? 'done' : 'active' },
   ] }
 }

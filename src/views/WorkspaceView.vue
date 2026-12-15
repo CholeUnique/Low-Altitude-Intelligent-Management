@@ -21,6 +21,7 @@ import ForestryWorkflowPanel from '@/workspace-components/forestry/ForestryWorkf
 import SupplyProjectMatching from '@/workspace-components/land-supply/SupplyProjectMatching.vue'
 import SupplyPerformance from '@/workspace-components/land-supply/SupplyPerformance.vue'
 import SupplyMonitoringWorkspace from '@/workspace-components/land-supply/SupplyMonitoringWorkspace.vue'
+import { isMonitorScene } from '@/utils/monitor-scene'
 import { getScene } from '@/mocks/portal'
 import { useUserStore } from '@/stores/user'
 import { useTaskWorkbenchAccess } from '@/composables/useTaskWorkbenchAccess'
@@ -61,6 +62,11 @@ const landSceneCode = computed(() => resolveWorkspaceSceneId(sceneId.value)==='n
 const isForestryWorkspace = computed(() => workspaceSceneId.value === 'forestry-enforcement')
 /** 土地供后巡查与履约分析：项目匹配 / 履约分析 / 核查下发 / 现场核查 / 处置归档。 */
 const isSupplyWorkspace = computed(() => workspaceSceneId.value === 'land-supply-inspection')
+/**
+ * 监测类工作台：复垦与供后共用同一套监测流程（时间节点 → 自动拉取 → 补拉/暂停），
+ * 只是监管的数据对象不同。两者统一进监测工作台，不再走工作流办理页。
+ */
+const isMonitorWorkspace = computed(() => isMonitorScene(backendTask.value?.sceneCode))
 
 /**
  * 有专属流程绑定的场景：节点状态、可进入性与办理页都跟随后端流程实例。
@@ -108,7 +114,7 @@ const contextFlow = ref<TaskWorkflow>()
 const headerTodos=ref<MyWorkflowTask[]>([]),headerNoticeError=ref('')
 const useDefaultTemplate = computed(() => !isLandWorkspace.value && !isNonGrainWorkspace.value && isDefaultWorkflow(contextFlow.value))
 const backendTask = ref<import('@/api/governance-task').GovernanceTask>()
-const reclamationWorkbenchAccess = useTaskWorkbenchAccess(computed(() => backendTask.value?.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? backendTask.value.id : undefined), computed(() => backendTask.value?.sceneCode))
+const reclamationWorkbenchAccess = useTaskWorkbenchAccess(computed(() => isMonitorWorkspace.value ? backendTask.value?.id : undefined), computed(() => backendTask.value?.sceneCode))
 const currentScene = computed(() => getScene(user.organization, workspaceSceneId.value))
 let taskRequestVersion = 0
 
@@ -315,11 +321,11 @@ onMounted(() => void loadTaskContext())
     <main class="empty-body"><div class="empty-card"><h2>正在加载任务工作台…</h2></div></main>
   </div>
 
-  <div v-else-if="!taskError && task && backendTask?.sceneCode === 'LAND_RECLAMATION_SUPERVISE' && !reclamationWorkbenchAccess" class="workspace workspace-empty"><main class="empty-body"><div class="empty-card"><h2>正在核实监测权限或无权进入</h2><p>复垦监测工作台仅对当前部门已配置的复垦场景负责人开放。</p><button @click="returnToPrevious">返回</button></div></main></div>
+  <div v-else-if="!taskError && task && isMonitorWorkspace && !reclamationWorkbenchAccess" class="workspace workspace-empty"><main class="empty-body"><div class="empty-card"><h2>正在核实监测权限或无权进入</h2><p>监测工作台仅对当前部门已配置的场景负责人开放。</p><button @click="returnToPrevious">返回</button></div></main></div>
 
   <SupplyMonitoringWorkspace
-    v-else-if="!taskError && task && isSupplyWorkspace"
-    :key="task.id"
+    v-else-if="!taskError && task && (isMonitorWorkspace || isSupplyWorkspace)"
+    :key="`${task.id}:${backendTask?.sceneCode || ''}`"
     :task-id="task.id"
     :task-name="task.name"
     :dept-id="backendTask?.deptId"
@@ -388,7 +394,7 @@ onMounted(() => void loadTaskContext())
       </div>
     </main>
   </div>
-</div><WorkspaceToolBall v-if="route.params.taskId&&!taskError&&!isSupplyWorkspace" :key="`${user.activeDeptId}:${route.params.taskId}`" :task-name="task?.name||landLocation?.taskName" :geometry="landLocation?.taskId===String(route.params.taskId)?landLocation.geometry:undefined" :task-id="String(route.params.taskId)" :dept-id="backendTask?.deptId||user.activeDeptId" /></div>
+</div><WorkspaceToolBall v-if="route.params.taskId&&!taskError&&!isMonitorWorkspace&&!isSupplyWorkspace" :key="`${user.activeDeptId}:${route.params.taskId}`" :task-name="task?.name||landLocation?.taskName" :geometry="landLocation?.taskId===String(route.params.taskId)?landLocation.geometry:undefined" :task-id="String(route.params.taskId)" :dept-id="backendTask?.deptId||user.activeDeptId" /></div>
 </template>
 
 <style scoped lang="scss">

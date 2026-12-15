@@ -20,6 +20,7 @@ import WorkspaceToolBall from '@/workspace-components/shared/WorkspaceToolBall.v
 import MonitorPhotos from '@/workspace-components/land-supply/MonitorPhotos.vue'
 import { monitorDetail, monitorRange, type MonitorNode } from '@/api/monitor'
 import { reclamationMonitorState } from '@/utils/reclamation-monitor-status'
+import { isMonitorScene } from '@/utils/monitor-scene'
 import { listAnalysisMapServices, type MapServiceItem } from '@/api/map-service'
 import { inspectMapService } from '@/utils/map-service-layer'
 import { getLandTask } from '@/api/land-supervision'
@@ -83,7 +84,8 @@ function openWorkspace() {
   if (canOpenWorkspace.value && task.value) router.push({ name:'workspace', params:{sceneId:task.value.sceneCode,taskId:task.value.id} })
 }
 const facilityTask = computed(()=>isFacilityTask(task.value))
-const reclamationTask = computed(() => task.value?.sceneCode === 'LAND_RECLAMATION_SUPERVISE')
+// 复垦与供后共用监测详情（时间节点、监管影像、范围对象），按监测场景统一判定。
+const reclamationTask = computed(() => isMonitorScene(task.value?.sceneCode))
 const { facility, facts: facilityFacts, contextErrors, displayGeometry: facilityGeometry, reference: facilityReference } = useFacilityContext(detail, geometry)
 const logs = ref<GovernanceTaskOperateLog[]>([])
 const logsLoading = ref(false)
@@ -159,7 +161,7 @@ async function loadTask() {
       : { type: 'FeatureCollection', features: [] }
     if (!nextDetail) error.value = '未找到该任务或当前账号无查看权限。'
     else {
-      if (nextDetail.task.sceneCode === 'LAND_RECLAMATION_SUPERVISE') {
+      if (isMonitorScene(nextDetail.task.sceneCode)) {
         monitorServiceLoading.value = true
         void listAnalysisMapServices(user.activeDeptId).then(async services => {
           const checks = await Promise.allSettled(services.map(service => inspectMapService(service)))
@@ -177,7 +179,9 @@ async function loadTask() {
           monitorNodes.value = result.monitorNodes || []; monitorTaskStatus.value = result.taskStatus
           if (result.topicObjectId != null && !geometry.value.features.length) {
             try {
-              const range = await monitorRange(result.topicObjectId, nextDetail.task.deptId, 'LAND_RECLAMATION_SUPERVISE')
+              // 范围对象按任务自身监测场景校验，复垦与供后各读各的地块。
+              const sceneCode = String(nextDetail.task.sceneCode || '').trim().toUpperCase() as 'LAND_RECLAMATION_SUPERVISE' | 'LAND_SUPPLY_POST_SUPERVISE'
+              const range = await monitorRange(result.topicObjectId, nextDetail.task.deptId, sceneCode)
               if (version !== taskRequestVersion) return
               geometry.value = range.geometry; monitorRangeArea.value = range.area; monitorRangeName.value = range.name || result.topicObjectName || ''; taskMapFitRequest.value++
             } catch (reason) { if (version === taskRequestVersion) contextIssue.value = reason instanceof Error ? `监测范围读取失败：${reason.message}` : '监测范围读取失败。' }

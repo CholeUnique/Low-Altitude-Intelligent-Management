@@ -4,16 +4,16 @@ import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
 import { monitorPage, monitorCreate, monitorRanges, saveMonitorRange, type MonitorTask, type MonitorSceneCode } from '@/api/monitor'
-import { getTaskWorkflow } from '@/api/task-workflow'
-import { myTaskWorkState } from '@/utils/task-workflow-state'
-import { canManageReclamationTask } from '@/composables/useTaskWorkbenchAccess'
-import { defaultMonitorNodes } from '@/utils/monitor-node-defaults'
+import { canManageMonitorTask } from '@/composables/useTaskWorkbenchAccess'
+import { defaultMonitorNodes, nextMonitorNodeName } from '@/utils/monitor-node-defaults'
 import { monitorErrorMessage, monitorNodeTime } from '@/utils/monitor-time'
+import { monitorSceneName } from '@/utils/monitor-scene'
 import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
 
 const router = useRouter(), user = useUserStore()
 const props = defineProps<{ sceneCode: MonitorSceneCode }>()
-const sceneName = computed(() => props.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? '土地复垦全流程监管' : '土地供后巡查与履约分析')
+// 复垦与供后共用本页：只有场景名称不同，流程与校验完全一致。
+const sceneName = computed(() => monitorSceneName(props.sceneCode))
 const emit = defineEmits<{ back: [] }>()
 const tasks = ref<MonitorTask[]>([]), total = ref(0), page = ref(1), ranges = ref<Array<{ id: string | number; name: string; objectNo?: string }>>([])
 const accessibleTasks = ref(new Set<string>())
@@ -31,7 +31,7 @@ async function load() {
     const userId = String(user.currentUser?.id || '')
     if (userId && user.currentUser?.role !== 'ADMIN') {
       const checks = await Promise.all(tasks.value.map(async task => {
-        try { return (props.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? await canManageReclamationTask(String(task.id), userId, user.currentUser?.role, user.activeDeptId) : myTaskWorkState(await getTaskWorkflow(String(task.id)), userId)) ? String(task.id) : undefined }
+        try { return (await canManageMonitorTask(String(task.id), userId, user.currentUser?.role, user.activeDeptId, props.sceneCode)) ? String(task.id) : undefined }
         catch { return undefined }
       }))
       if (request === accessVersion && userId === String(user.currentUser?.id || '')) accessibleTasks.value = new Set(checks.filter((id): id is string => Boolean(id)))
@@ -70,7 +70,7 @@ onBeforeUnmount(() => { accessVersion++ })
     <header><div><h2>{{ sceneName }}</h2><p>设置监测范围和时间节点，查看各期匹配的无人机照片。</p></div><div class="header-actions"><button type="button" :disabled="busy" @click="emit('back')">返回专题地图</button><button type="button" :disabled="busy" @click="newTask">新建监测任务</button></div></header>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <section v-if="!creating" class="panel"><h3>监测任务</h3><p v-if="busy">正在读取…</p><p v-else-if="!tasks.length">暂无监测任务</p><table v-else><thead><tr><th>任务名称</th><th>监测范围</th><th>操作</th></tr></thead><tbody><tr v-for="task in tasks" :key="task.id"><td>{{ task.name }}</td><td>{{ task.topicObjectName || '—' }}</td><td><button v-if="accessibleTasks.has(String(task.id))" type="button" @click="open(task)">查看</button></td></tr></tbody></table><footer><span>共 {{ total }} 条 · 第 {{ page }} 页</span><button :disabled="busy || page <= 1" @click="changePage(-1)">上一页</button><button :disabled="busy || page * 20 >= total" @click="changePage(1)">下一页</button></footer></section>
-    <section v-else class="panel form"><h3>新建监测任务</h3><label>任务名称<input v-model.trim="name" maxlength="200" /></label><label>监测范围<select v-model="rangeId" :disabled="drawing"><option value="">请选择已有范围</option><option v-for="range in ranges" :key="range.id" :value="String(range.id)">{{ range.name }} {{ range.objectNo || '' }}</option></select></label><button v-if="canDraw" type="button" @click="drawing = !drawing; rangeId = ''; coordinates = []">{{ drawing ? '选择已有范围' : '绘制新范围' }}</button><p v-else>新建范围需由管理员或部门管理员操作。</p><template v-if="drawing"><label>范围名称<input v-model.trim="rangeName" maxlength="100" /></label><p>在地图上依次点击绘制边界，单击鼠标右键完成绘制。</p><TaskRangeMap v-model:coordinates="coordinates" editable /></template><h3>监测时间节点</h3><p>相邻节点间隔必须超过 7 天。</p><div v-for="(node, i) in nodes" :key="i" class="node"><input v-model.trim="node.name" :aria-label="`节点 ${i + 1} 名称`" /><SpotDateTimePicker v-model="node.time" :aria-label="`节点 ${i + 1} 时间`" /><button type="button" :disabled="nodes.length <= 1" @click="nodes.splice(i, 1)">移除</button></div><p v-if="intervalInvalid" class="error">请按时间顺序设置节点，相邻时间间隔须超过 7 天。</p><div class="actions"><button @click="nodes.push({ name: `监测节点 ${nodes.length + 1}`, time: '' })">添加节点</button><button :disabled="busy" @click="create">{{ busy ? '创建中…' : '创建任务' }}</button><button :disabled="busy" @click="creating = false; error = ''">取消</button></div></section>
+    <section v-else class="panel form"><h3>新建监测任务</h3><label>任务名称<input v-model.trim="name" maxlength="200" /></label><label>监测范围<select v-model="rangeId" :disabled="drawing"><option value="">请选择已有范围</option><option v-for="range in ranges" :key="range.id" :value="String(range.id)">{{ range.name }} {{ range.objectNo || '' }}</option></select></label><button v-if="canDraw" type="button" @click="drawing = !drawing; rangeId = ''; coordinates = []">{{ drawing ? '选择已有范围' : '绘制新范围' }}</button><p v-else>新建范围需由管理员或部门管理员操作。</p><template v-if="drawing"><label>范围名称<input v-model.trim="rangeName" maxlength="100" /></label><p>在地图上依次点击绘制边界，单击鼠标右键完成绘制。</p><TaskRangeMap v-model:coordinates="coordinates" editable /></template><h3>监测时间节点</h3><p>相邻节点间隔必须超过 7 天。</p><div v-for="(node, i) in nodes" :key="i" class="node"><input v-model.trim="node.name" :aria-label="`节点 ${i + 1} 名称`" /><SpotDateTimePicker v-model="node.time" :aria-label="`节点 ${i + 1} 时间`" /><button type="button" :disabled="nodes.length <= 1" @click="nodes.splice(i, 1)">移除</button></div><p v-if="intervalInvalid" class="error">请按时间顺序设置节点，相邻时间间隔须超过 7 天。</p><div class="actions"><button @click="nodes.push({ name: nextMonitorNodeName(sceneCode, nodes.length), time: '' })">添加节点</button><button :disabled="busy" @click="create">{{ busy ? '创建中…' : '创建任务' }}</button><button :disabled="busy" @click="creating = false; error = ''">取消</button></div></section>
   </div>
 </template>
 <style scoped>

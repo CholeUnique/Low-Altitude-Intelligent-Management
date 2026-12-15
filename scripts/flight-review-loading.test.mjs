@@ -47,6 +47,7 @@ const component = load(script, {
   vue: Vue, 'vue-router': {}, 'element-plus':{ElTooltip:{}}, '@element-plus/icons-vue':{},
   '@/components/FilterActions.vue': {},
   '@/components/RegionStepSelect.vue': {},
+  '@/workspace-components/spot-identification/SpotDateTimePicker.vue': {},
   '@/api/client':{isMockMode:()=>false}, '@/api/patrol':{getUavMediaSummary:async()=>({photoCount:6896,videoCount:12})},
   '@/utils/video-transcode':{prepareTranscodedVideo:async(media, signal, progress, force, options)=>{preparations.push({media,force});options.onSource(force?'transcoded':'original');return force?'http://video.test/compatible.mp4':'http://video.test/original.mp4'}},
   '@/api/metadata':{getMetadataOptions:async()=>[{code:'32',name:'江苏省',children:[{code:'3212',name:'泰州市',children:[{code:'321202',name:'海陵区'}]}]}]}, '@/utils/region-path':regionUtil,
