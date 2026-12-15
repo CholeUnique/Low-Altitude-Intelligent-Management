@@ -12,6 +12,7 @@ import type { LandGeometry } from '@/types/land-supervision'
 import { ApiBusinessError } from '@/api/client'
 import { monitorDetail, type MonitorNode } from '@/api/monitor'
 import { reclamationMonitorState, type ReclamationMonitorState } from '@/utils/reclamation-monitor-status'
+import { isMonitorScene } from '@/utils/monitor-scene'
 import { listAnalysisMapServices, type MapServiceItem } from '@/api/map-service'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
 import { inspectMapService } from '@/utils/map-service-layer'
@@ -118,7 +119,7 @@ const filtered = computed(() => records.value.filter((item) => {
   const matchKeyword = !keyword.value.trim() || `${item.id} ${item.spotNo} ${item.title} ${item.description} ${item.abnormalTypeDesc}`.toLowerCase().includes(keyword.value.trim().toLowerCase())
   return matchKeyword
     && (!sceneFilter.value || item.sceneCode === sceneFilter.value)
-    && (handleStatus.value === '' || (props.scopedSceneCode === 'LAND_RECLAMATION_SUPERVISE' ? reclamationSpotState(item) === handleStatus.value : item.handleStatus === handleStatus.value))
+    && (handleStatus.value === '' || (isMonitorScene(props.scopedSceneCode) ? reclamationSpotState(item) === handleStatus.value : item.handleStatus === handleStatus.value))
 }))
 const active = computed(() => filtered.value.find((item) => item.id === activeId.value) || filtered.value[0])
 const activeReclamationTaskId = computed(() => String(active.value?.taskId || active.value?.bizTaskId || ''))
@@ -272,7 +273,7 @@ const comparisonPeriods = computed<ComparisonPeriod[]>(() => {
 })
 const scopedPage = ref(1)
 const scopedBeforeId = ref(''), scopedAfterId = ref('')
-const singleMonitorImagery = computed(() => props.scopedSceneCode === 'LAND_RECLAMATION_SUPERVISE')
+const singleMonitorImagery = computed(() => isMonitorScene(props.scopedSceneCode))
 const scopedPageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / 10)))
 const scopedPageRecords = computed(() => filtered.value.slice((scopedPage.value - 1) * 10, scopedPage.value * 10))
 const scopedPeriods = computed<ComparisonPeriod[]>(() => (singleMonitorImagery.value ? [scopedAfterId.value] : [scopedBeforeId.value, scopedAfterId.value]).map((id, index) => {
@@ -418,7 +419,7 @@ function clearSpotDrawing() {
 async function handleSpotCreated(result: RecognitionSpotCreateResult) {
   cancelSpotCreation()
   await loadSpots(result.spotNos?.[0])
-  if (props.scopedSceneCode === 'LAND_RECLAMATION_SUPERVISE' && result.taskId) {
+  if (isMonitorScene(props.scopedSceneCode) && result.taskId) {
     reviewMessage.value = '图斑和监测任务已创建。'
     window.dispatchEvent(new Event('workflow-todos-changed'))
   }
@@ -711,7 +712,7 @@ async function loadSpots(preferredSpotNo?: string) {
     reclamationMonitorNodes.value = {}
     reclamationMonitorErrors.value = {}
     reclamationMonitorLoading.value = {}
-    if (props.scopedSceneCode === 'LAND_RECLAMATION_SUPERVISE') {
+    if (isMonitorScene(props.scopedSceneCode)) {
       const ids = [...new Set(records.value.map(item => item.taskId || item.bizTaskId).filter((id): id is string => !!id))]
       let cursor = 0
       const readStatus = async () => {

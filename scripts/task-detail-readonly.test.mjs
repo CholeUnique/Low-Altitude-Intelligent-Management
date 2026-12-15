@@ -42,6 +42,7 @@ const component = evaluate(compileScript(descriptor, { id: 'task-detail-readonly
   '@/utils/task-imagery': imagery,
   '@/composables/useTaskWorkbenchAccess': { useTaskWorkbenchAccess: () => vue.computed(() => false) },
   '@/utils/reclamation-monitor-status': await bundle('src/utils/reclamation-monitor-status.ts'),
+  '@/utils/monitor-scene': await bundle('src/utils/monitor-scene.ts'),
   '@/utils/workspace-navigation': await bundle('src/utils/workspace-navigation.ts'),
   '@/workspace-components/farmland-facilities/use-facility-context': facilityContext,
   '@/api/governance-task': {

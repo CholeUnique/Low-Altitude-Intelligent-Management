@@ -18,6 +18,7 @@ import { useUserStore } from '@/stores/user'
 import type { GovernanceTask, GovernanceTaskStatus, TaskGeometryFeatureCollection } from '@/api/governance-task'
 import type { SceneDictionaryItem } from '@/api/scene'
 import { distinctMonitorScenes, findOrganizationScene, isTaskVisibleForOrganization } from '@/utils/scene-visibility'
+import { isMonitorScene } from '@/utils/monitor-scene'
 import { facilityTaskGeometry, isFacilityTask } from '@/utils/facility-task'
 
 const router = useRouter()
@@ -73,8 +74,21 @@ const rootDepartments = computed(() => {
   const ids = new Set(departments.value.map((item) => item.id))
   return departments.value.filter((item) => !item.parentId || item.parentId === '0' || !ids.has(item.parentId))
 })
-const childDepartments = computed(() =>
-  departments.value.filter((item) => item.parentId === draftFilters.parentDeptId))
+/**
+ * 所属部门筛选只列二级部门（一级部门下的直接子部门）。
+ * 一级部门已由当前登录身份确定，不需要再选；三级及以下不进入筛选项。
+ */
+const childDepartments = computed(() => {
+  const rootId = loginParentDeptId.value || draftFilters.parentDeptId
+  if (!rootId) return []
+  const roots = new Set(rootDepartments.value.map((item) => item.id))
+  return departments.value.filter((item) => {
+    // 归属必须精确等于当前一级部门，避免把更深层级当成二级部门列出。
+    if (item.parentId !== rootId) return false
+    // 该部门本身不能再是一级部门（防止数据自引用）。
+    return !roots.has(item.id)
+  })
+})
 const selectedDeptId = computed(() => childDeptId.value || parentDeptId.value || user.activeDeptId)
 const tableElement = ref<HTMLElement>()
 const requestPageSize = ref(7)
@@ -104,7 +118,7 @@ function formatTime(value?: string) {
 }
 
 function taskStatusClass(task: GovernanceTask) {
-  if (task.sceneCode === 'LAND_RECLAMATION_SUPERVISE') {
+  if (isMonitorScene(task.sceneCode)) {
     const state = monitorStates.value[task.id]
     if (state === 'pending' || state === 'paused') return 'pending'
     if (state === 'monitoring') return 'running'
@@ -129,7 +143,7 @@ function monitorProgressTask(task: GovernanceTask): GovernanceTask {
   return reclamationMonitorProgress(task, !state || state === 'error' ? 'unavailable' : state)
 }
 async function loadMonitorStates(tasks: GovernanceTask[], requestId: number) {
-  const candidates = tasks.filter(task => task.sceneCode === 'LAND_RECLAMATION_SUPERVISE')
+  const candidates = tasks.filter(task => isMonitorScene(task.sceneCode))
   let next = 0
   await Promise.all(Array.from({ length: Math.min(2, candidates.length) }, async () => {
     while (next < candidates.length && requestId === latestRequest) {
@@ -238,7 +252,8 @@ async function loadTasks() {
       while (next < candidates.length && requestId === latestRequest) {
         const index = next++
         const task = candidates[index]!
-        if (task.sceneCode === 'LAND_RECLAMATION_SUPERVISE') continue
+        // 监测类任务不启动工作流，进度由监测节点投影，不按流程读取。
+        if (isMonitorScene(task.sceneCode)) continue
         try { projected[index] = projectTaskListWorkflow(task, await getTaskWorkflow(task.id)) }
         catch (error) { failedHandlers[task.id]=true; failures.push(`${task.taskNo}：${error instanceof Error ? error.message : '读取失败'}`) }
       }
@@ -285,23 +300,41 @@ async function loadDepartments() {
   departmentLoading.value = true
   departmentError.value = ''
   try {
-    departments.value = await getDepartmentList({ deptId: user.activeDeptId })
-    const selected = departments.value.find((item) => item.id === user.activeDeptId)
-    let root = selected
+    // /dept/list 传入 deptId 时返回的是以该部门为根的子树，找不到真正的祖先。
+    // 先不带 deptId 取完整部门树，才能正确回溯到一级部门；失败再退回按当前部门查询。
+    let list: DepartmentInfo[] = []
+    try {
+      list = await getDepartmentList()
+    } catch {
+      list = await getDepartmentList({ deptId: user.activeDeptId })
+    }
+    departments.value = list
+    // 登录身份对应的一级部门：沿 parentId 一路向上，而不是取“列表里没有父节点的那条”。
+    const byId = new Map(list.map(item => [item.id, item]))
+    const loginDept = byId.get(String(user.activeDeptId || ''))
+      || list.find(item => item.name === user.currentUser?.deptName)
+    let root = loginDept
     const visited = new Set<string>()
     while (root?.parentId && root.parentId !== '0' && !visited.has(root.id)) {
       visited.add(root.id)
-      const parent = departments.value.find(item => item.id === root?.parentId)
+      const parent = byId.get(root.parentId)
       if (!parent) break
       root = parent
     }
-    loginParentDeptId.value = root?.id || user.activeDeptId || ''
-    loginChildDeptId.value = selected && root && selected.id !== root.id && selected.parentId === root.id ? selected.id : ''
+    loginParentDeptId.value = root?.id || String(user.activeDeptId || '')
+    // 登录部门本身就是二级部门时默认选中它；更深的层级归到其所属二级部门，一级部门则不限。
+    let secondLevel = loginDept
+    while (secondLevel && secondLevel.parentId && secondLevel.parentId !== loginParentDeptId.value) {
+      const parent = byId.get(secondLevel.parentId)
+      if (!parent || parent.id === secondLevel.id) { secondLevel = undefined; break }
+      secondLevel = parent
+    }
+    loginChildDeptId.value = secondLevel && secondLevel.id !== loginParentDeptId.value ? secondLevel.id : ''
     parentDeptId.value = loginParentDeptId.value
     childDeptId.value = loginChildDeptId.value
   } catch (error) {
     departments.value = []
-    loginParentDeptId.value = user.activeDeptId || ''
+    loginParentDeptId.value = String(user.activeDeptId || '')
     loginChildDeptId.value = ''
     parentDeptId.value = loginParentDeptId.value
     childDeptId.value = ''
@@ -336,7 +369,12 @@ function applyFilters() {
   void loadTasks()
 }
 function resetFilters() { Object.assign(draftFilters, { keyword: '', status: '', priority: '', parentDeptId: loginParentDeptId.value, childDeptId: loginChildDeptId.value, handlerFilter: '', sceneFilter: '' }); applyFilters() }
+// 一级部门不可选，始终跟随登录身份；只需保证子部门在其范围内。
 watch(() => draftFilters.parentDeptId, () => {
+  if (!childDepartments.value.some((item) => item.id === draftFilters.childDeptId)) draftFilters.childDeptId = ''
+})
+watch(loginParentDeptId, (rootId) => {
+  draftFilters.parentDeptId = rootId
   if (!childDepartments.value.some((item) => item.id === draftFilters.childDeptId)) draftFilters.childDeptId = ''
 })
 watch([currentPage, requestPageSize], () => applyTaskRecords(projectedTasks.value, latestRequest))
@@ -382,12 +420,9 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
       <label>所属场景<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.sceneFilter" :disabled="sceneLoading"><ElOption value="" :label="String(sceneLoading ? '场景字典加载中…' : '全部场景')" /><ElOption v-for="scene in sceneOptions" :key="scene.id" :value="scene.id" :label="String(scene.shortName)" /></ElSelect></label>
       <label>任务状态<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.status"><ElOption value="" label="全部状态" /><ElOption :value="0" label="待执行" /><ElOption :value="1" label="执行中" /><ElOption :value="2" label="待核查" /><ElOption :value="3" label="已失败" /><ElOption :value="4" label="已取消" /><ElOption :value="5" label="已完成" /></ElSelect></label>
       <label>所属部门
-        <div class="department-filter">
-          <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.parentDeptId" disabled aria-label="当前登录一级部门" :placeholder="departmentLoading ? '部门加载中…' : '当前登录部门'">
-            <ElOption v-for="item in rootDepartments" :key="item.id" :value="item.id" :label="String(item.name)" />
-            <ElOption v-if="loginParentDeptId && !rootDepartments.some(item => item.id === loginParentDeptId)" :value="loginParentDeptId" :label="user.currentUser?.deptList?.find(item => String(item.deptId) === loginParentDeptId)?.deptName || user.currentUser?.deptName || '当前登录部门'" />
-          </ElSelect>
-          <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.childDeptId" :disabled="departmentLoading || !draftFilters.parentDeptId || !childDepartments.length">
+        <div class="department-filter department-filter--single">
+          <!-- 一级部门由当前登录身份决定，不在筛选栏显示；这里只筛选其下的二级部门。 -->
+          <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.childDeptId" aria-label="所属二级部门" :disabled="departmentLoading || !childDepartments.length">
             <ElOption value="" label="全部二级部门" />
             <ElOption v-for="item in childDepartments" :key="item.id" :value="item.id" :label="String(item.name)" />
           </ElSelect>
@@ -409,7 +444,7 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
       <div v-for="(task, index) in taskRows" :key="task.id" class="task-table-row">
         <span class="task-sequence">{{ (currentPage-1)*requestPageSize+index+1 }}</span><span class="task-name"><b :title="task.name">{{ task.name }}</b><small :title="task.taskNo">{{ task.taskNo }}</small></span>
         <span><em class="scene-tag">{{ task.sceneName }}</em></span>
-        <span><em class="status-tag" :class="taskStatusClass(task)" :title="task.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? monitorStateLabel(task) : task.taskStatusDesc">{{ task.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? monitorStateLabel(task) : task.taskStatusDesc }}</em></span>
+        <span><em class="status-tag" :class="taskStatusClass(task)" :title="isMonitorScene(task.sceneCode) ? monitorStateLabel(task) : task.taskStatusDesc">{{ isMonitorScene(task.sceneCode) ? monitorStateLabel(task) : task.taskStatusDesc }}</em></span>
         <span class="task-created" :title="formatTime(task.createTime)">{{ formatTime(task.createTime) }}</span>
         <span class="task-handler" :title="handlerName(task)">{{ handlerName(task) }}</span>
         <span class="task-owner"><b>{{ task.deptName }}</b><small v-if="task.assigneeName || task.assigneeId">{{ task.assigneeName || `负责人 #${task.assigneeId}` }}</small></span>
@@ -417,7 +452,7 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
           <ElPopover v-if="taskRangeGeometries[task.id]" trigger="hover" placement="left" :width="350" :show-after="180" :hide-after="150" :persistent="false" popper-class="task-location-popover"><template #reference><button class="task-range-preview-trigger" :aria-label="`查看${task.name}的位置和坐标`"><TaskRangeThumbnail :geo-json="taskRangeGeometries[task.id]!" /></button></template><template #default><TaskLocationPreview :geo-json="taskRangeGeometries[task.id]" :title="task.name" /></template></ElPopover>
           <i v-else class="range-thumb range-thumb--empty" :title="taskRangePreviewLoading ? '正在读取真实任务范围' : '暂无任务范围'">{{ taskRangePreviewLoading ? '…' : '—' }}</i>
         </span>
-        <span><template v-if="task.sceneCode === 'LAND_RECLAMATION_SUPERVISE'"><TaskWorkflowProgress v-if="monitorStates[task.id] && monitorStates[task.id] !== 'unavailable' && monitorStates[task.id] !== 'error'" :task="monitorProgressTask(task)" compact /><span v-else>{{ monitorStateLabel(task) }}</span></template><TaskWorkflowProgress v-else :task="task" compact /></span>
+        <span><template v-if="isMonitorScene(task.sceneCode)"><TaskWorkflowProgress v-if="monitorStates[task.id] && monitorStates[task.id] !== 'unavailable' && monitorStates[task.id] !== 'error'" :task="monitorProgressTask(task)" compact /><span v-else>{{ monitorStateLabel(task) }}</span></template><TaskWorkflowProgress v-else :task="task" compact /></span>
         <span class="task-actions"><button @click="openTask(task)">查看</button></span>
       </div>
       <div v-if="taskLoading" class="empty-tasks">正在加载真实任务数据…</div>
@@ -493,6 +528,8 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
 .search-box input::placeholder { color: #8999a8; transition: opacity .15s ease; }
 .search-box input:focus::placeholder { opacity: 0; }
 .department-filter { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* 一级部门由登录身份确定且不显示，筛选栏只保留二级部门下拉。 */
+.department-filter--single { grid-template-columns: minmax(0, 1fr); }
 .department-filter select { min-width: 0; width: 100%; }
 .task-table { margin-top: 14px; border-color: #dfe6ec; background: #fff; border-radius: 6px; box-shadow: 0 2px 10px #2449690a; }
 .task-table-row { min-height: 62px; border-bottom-color: #edf1f4; }

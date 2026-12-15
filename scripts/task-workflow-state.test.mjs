@@ -74,13 +74,14 @@ const reviewFlow = { flowInstanceId: '2', status: 'RUNNING', timeline: [realRevi
 const displayed = listState.projectTaskListWorkflow(waitingTask, reviewFlow)
 assert.equal(displayed.taskStatus, 1, '工作流运行中不能仍显示待执行，执行中筛选必须能找到它')
 assert.equal(displayed.taskStatusDesc, '科室初核处理中')
-assert.deepEqual(displayed.workflow.map(step => step.name), ['待执行', '科室初核'])
+// 首个节点是“任务创建”（带任务创建时间），不是“待执行”；“待执行”只用于业务状态列。
+assert.deepEqual(displayed.workflow.map(step => step.name), ['任务创建', '科室初核'])
 assert.deepEqual(displayed.workflow.map(step => step.status), ['done', 'active'])
 assert.equal(waitingTask.taskStatus, 0, '列表显示投影不修改原始接口数据')
 assert.equal(listState.projectTaskListWorkflow(waitingTask, undefined), waitingTask, '未启动流程保留真实业务状态')
 const departmentNode = { ...realReview, id: 'next', nodeKey: 'department-confirmation', nodeName: '部门确认' }
 const advanced = listState.projectTaskListWorkflow(waitingTask, { ...reviewFlow, timeline: [{ ...realReview, status: 'COMPLETED' }, departmentNode, pending], currentNode: departmentNode })
-assert.deepEqual(advanced.workflow.map(step => step.name), ['待执行', '科室初核', '部门确认'], '只追加实际已产生节点，不显示预置未来节点')
+assert.deepEqual(advanced.workflow.map(step => step.name), ['任务创建', '科室初核', '部门确认'], '只追加实际已产生节点，不显示预置未来节点')
 assert.equal(advanced.taskStatusDesc, '部门确认处理中')
 const looped = listState.projectTaskListWorkflow(waitingTask, { ...reviewFlow, timeline: [{ ...realReview, id: 'old', status: 'COMPLETED' }, realReview], currentNode: realReview })
 assert.equal(looped.workflow.length, 3, '循环节点保留不同实例，只去重当前节点与时间线的同一实例')
