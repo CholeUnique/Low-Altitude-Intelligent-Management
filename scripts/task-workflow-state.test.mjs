@@ -74,6 +74,7 @@ const reviewFlow = { flowInstanceId: '2', status: 'RUNNING', timeline: [realRevi
 const displayed = listState.projectTaskListWorkflow(waitingTask, reviewFlow)
 assert.equal(displayed.taskStatus, 1, '工作流运行中不能仍显示待执行，执行中筛选必须能找到它')
 assert.equal(displayed.taskStatusDesc, '科室初核处理中')
+// 首个节点是“任务创建”（带任务创建时间），不是“待执行”；“待执行”只用于业务状态列。
 assert.deepEqual(displayed.workflow.map(step => step.name), ['任务创建', '科室初核'])
 assert.deepEqual(displayed.workflow.map(step => step.status), ['done', 'active'])
 assert.equal(waitingTask.taskStatus, 0, '列表显示投影不修改原始接口数据')

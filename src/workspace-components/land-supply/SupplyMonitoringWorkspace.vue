@@ -12,8 +12,9 @@ import MonitorPhotos from './MonitorPhotos.vue'
 import { geometryLocation } from '@/utils/geometry-location'
 import { workspaceReturnPath } from '@/utils/workspace-navigation'
 import { firstAccessiblePath } from '@/utils/access-control'
-import { defaultMonitorNodes } from '@/utils/monitor-node-defaults'
+import { defaultMonitorNodes, nextMonitorNodeName } from '@/utils/monitor-node-defaults'
 import { monitorErrorMessage, monitorNodeTime } from '@/utils/monitor-time'
+import { isMonitorScene, monitorWorkbenchTitle, type MonitorSceneCode } from '@/utils/monitor-scene'
 
 const props = defineProps<{ taskId: string; taskName?: string; deptId?: string; sceneCode?: string }>()
 const router = useRouter()
@@ -30,6 +31,12 @@ const locationOpen = ref(false)
 const location = computed(() => geometryLocation(geometry.value))
 const photoCount = computed(() => original.value.reduce((sum, node) => sum + (Number(node.fetchCount) || 0), 0))
 const nodes = ref<Array<{ id?: string | number; name: string; time: string }>>([])
+/** 当前场景编码：只接受监测类场景，其余编码不读取监测范围、不套用默认节点。 */
+const monitorSceneCode = (): MonitorSceneCode | undefined => {
+  const code = props.sceneCode
+  if (!code || !isMonitorScene(code)) return undefined
+  return code.trim().toUpperCase() as MonitorSceneCode
+}
 const paused = computed(() => original.value.length > 0 && original.value.every(node => node.fetchStatus === 'PAUSED'))
 const invalidInterval = computed(() => {
   const dates = nodes.value.map(node => node.time ? new Date(node.time).getTime() : NaN)
@@ -40,11 +47,13 @@ async function load() {
   try {
     const [task, range] = await Promise.all([monitorDetail(props.taskId), getGovernanceTaskGeometry(props.taskId, undefined, false, props.deptId).catch(() => ({ type: 'FeatureCollection' as const, features: [] }))])
     geometry.value = range; original.value = task.monitorNodes || []
-    if (!range.features.length && task.topicObjectId != null && props.sceneCode === 'LAND_RECLAMATION_SUPERVISE') {
-      try { geometry.value = (await monitorRange(task.topicObjectId, props.deptId, 'LAND_RECLAMATION_SUPERVISE')).geometry }
+    // 复垦与供后共用监测范围读取：范围对象按各自 sceneCode 校验，避免串用另一个专题的地块。
+    const sceneCode = monitorSceneCode()
+    if (!range.features.length && task.topicObjectId != null && sceneCode) {
+      try { geometry.value = (await monitorRange(task.topicObjectId, props.deptId, sceneCode)).geometry }
       catch (reason) { error.value = reason instanceof Error ? `监测范围读取失败：${reason.message}` : '监测范围读取失败。' }
     }
-    nodes.value = original.value.length ? original.value.map(node => ({ id: node.id, name: node.nodeName, time: node.nodeTime || '' })) : props.sceneCode === 'LAND_RECLAMATION_SUPERVISE' ? defaultMonitorNodes(props.sceneCode) : []
+    nodes.value = original.value.length ? original.value.map(node => ({ id: node.id, name: node.nodeName, time: node.nodeTime || '' })) : (sceneCode ? defaultMonitorNodes(sceneCode) : [])
     editing.value = false
   }
   catch (e) { error.value = e instanceof Error ? e.message : '监测范围读取失败' }
@@ -67,7 +76,7 @@ onMounted(load)
 
 <template>
   <div class="supply-monitor">
-    <WorkbenchHeader :title="sceneCode === 'LAND_SUPPLY_POST_SUPERVISE' ? '土地供后巡查监测' : '土地复垦监测'" :task-name="taskName" :user-id="String(user.currentUser?.id || '')" back-label="返回" @back="returnToPrevious" />
+    <WorkbenchHeader :title="monitorWorkbenchTitle(sceneCode)" :task-name="taskName" :user-id="String(user.currentUser?.id || '')" back-label="返回" @back="returnToPrevious" />
     <main>
       <div class="layout">
         <section class="card map-card"><div class="card-head"><div><h2>监测范围</h2><p>地块位置与边界</p></div><span class="map-tag"><i></i>影像地图</span></div><div class="map-frame"><TaskRangeMap v-if="geometry.features.length" :geo-json="geometry" show-dom-imagery /><div v-else class="map-empty">{{ loading ? '正在读取监测范围…' : error || '该任务暂无监测范围' }}</div><button v-if="location" class="location-button" type="button" :aria-expanded="locationOpen" @click="locationOpen = !locationOpen">⌖　位置信息</button><SpotLocationPanel v-if="locationOpen && location" :longitude="location.lng" :latitude="location.lat" @close="locationOpen = false" /></div><div class="map-caption"><span><i></i>青色边界表示监测范围</span><span v-if="location">范围中心 {{ location.lng.toFixed(6) }}, {{ location.lat.toFixed(6) }}</span></div></section>
@@ -75,7 +84,7 @@ onMounted(load)
           <div class="summary"><div><span>监测节点</span><strong>{{ original.length }} <small>个</small></strong></div><div><span>关联照片</span><strong>{{ photoCount }} <small>张</small></strong></div><div><span>数据来源</span><b>无人机照片</b></div></div>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <div class="nodes-content" tabindex="0" aria-label="监测节点及照片列表">
-          <template v-if="editing"><div class="section-title"><b>编辑监测节点</b><span>相邻时间须超过 7 天</span></div><div v-for="(node, index) in nodes" :key="node.id || `new-${index}`" class="node"><span class="node-index">{{ String(index + 1).padStart(2, '0') }}</span><label>节点名称<input v-model.trim="node.name" :aria-label="`第 ${index + 1} 个节点名称`" maxlength="40" /></label><label>监测时间<SpotDateTimePicker v-model="node.time" :aria-label="`第 ${index + 1} 个节点时间`" /></label><button type="button" class="text-button" :disabled="nodes.length <= 1" @click="nodes.splice(index, 1)">移除</button></div><p v-if="invalidInterval" class="error">节点时间须按顺序排列，且相邻节点间隔超过 7 天。</p><div class="actions"><button type="button" class="secondary" @click="nodes.push({ name: `监测节点 ${nodes.length + 1}`, time: '' })">＋ 添加节点</button><button type="button" class="primary" :disabled="busy" @click="save">保存修改</button><button type="button" class="secondary" :disabled="busy" @click="load">取消</button></div></template>
+          <template v-if="editing"><div class="section-title"><b>编辑监测节点</b><span>相邻时间须超过 7 天</span></div><div v-for="(node, index) in nodes" :key="node.id || `new-${index}`" class="node"><span class="node-index">{{ String(index + 1).padStart(2, '0') }}</span><label>节点名称<input v-model.trim="node.name" :aria-label="`第 ${index + 1} 个节点名称`" maxlength="40" /></label><label>监测时间<SpotDateTimePicker v-model="node.time" :aria-label="`第 ${index + 1} 个节点时间`" /></label><button type="button" class="text-button" :disabled="nodes.length <= 1" @click="nodes.splice(index, 1)">移除</button></div><p v-if="invalidInterval" class="error">节点时间须按顺序排列，且相邻节点间隔超过 7 天。</p><div class="actions"><button type="button" class="secondary" @click="nodes.push({ name: nextMonitorNodeName(sceneCode, nodes.length), time: '' })">＋ 添加节点</button><button type="button" class="primary" :disabled="busy" @click="save">保存修改</button><button type="button" class="secondary" :disabled="busy" @click="load">取消</button></div></template>
           <template v-else><div class="actions"><button type="button" class="primary" :disabled="busy || loading" @click="editing = true">编辑节点</button><button type="button" class="secondary" :disabled="busy || loading || !original.length" @click="action(() => setMonitorStatus(taskId, paused ? 'RESUME' : 'PAUSE'))">{{ paused ? '恢复监测' : '暂停监测' }}</button><button type="button" class="secondary" :disabled="busy || loading || paused || !original.length" @click="action(() => fetchMonitor(taskId))">手动补拉</button><button type="button" class="danger" :disabled="busy || loading" @click="remove">删除任务</button></div><div class="section-title"><b>监测记录</b><span>按节点查看各期照片</span></div><div v-if="loading" class="empty-state">正在读取监测节点…</div><div v-else-if="!original.length && !error" class="empty-state"><div class="empty-icon">◷</div><b>暂无监测节点</b><p>添加时间节点后，可按期查看监测影像。</p><button type="button" class="secondary" @click="editing = true">＋ 添加节点</button></div><div v-else class="timeline"><article v-for="(node, index) in original" :key="node.id" class="monitor-node"><div class="timeline-marker"><i></i></div><div class="node-card"><div class="node-head"><div><small>第 {{ index + 1 }} 期</small><h3>{{ node.nodeName }}</h3></div><span class="status" :class="`status-${node.fetchStatus}`">{{ labels[node.fetchStatus] || node.fetchStatus }}</span></div><div class="node-meta"><span>◷　{{ node.nodeTime?.replace('T', ' ') || '未设置时间' }}</span><span>▧　{{ node.fetchCount || 0 }} 张照片</span></div><p v-if="node.fetchRemark && !node.photos?.length" class="remark">{{ node.fetchRemark }}</p><MonitorPhotos v-if="node.photos?.length" :photos="node.photos" :token="user.token" /></div></article></div></template>
           </div><div class="data-note"><b>ⓘ</b><span>照片来自已入库的无人机素材，系统按节点时间自动匹配范围内的照片。</span></div>
         </section>

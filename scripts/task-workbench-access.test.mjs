@@ -12,8 +12,14 @@ const scene=Vue.ref(undefined)
 const deps = {
   vue: Vue,
   '@/api/governance-task': { getGovernanceTaskDetail: async id => ({task:{id,deptId:taskDept,sceneCode:taskScene}}) },
-  '@/api/scene': { getBizSceneAssignees: async deptId => { if(failAssignees) throw new Error('denied'); return [{sceneCode:'LAND_RECLAMATION_SUPERVISE',deptId,assigneeId:owner}] } },
+  '@/api/scene': { getBizSceneAssignees: async deptId => { if(failAssignees) throw new Error('denied'); return [{sceneCode:taskScene,deptId,assigneeId:owner}] } },
   '@/stores/user': { useUserStore: () => user },
+  '@/utils/monitor-scene': (() => {
+    const code = ts.transpileModule(readFileSync('src/utils/monitor-scene.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+    const m = { exports: {} }
+    new Function('require', 'module', 'exports', code)(() => {}, m, m.exports)
+    return m.exports
+  })(),
   '@/api/task-workflow': { getTaskWorkflow: id => {
     requests.push(id)
     if (id === 'slow') return new Promise(resolve => { resolveSlow = resolve })
@@ -40,5 +46,11 @@ owner='u2';task.value='monitor-other';await flush();assert.equal(allowed.value,f
 owner='u1';taskDept='3';task.value='monitor-cross-dept';await flush();assert.equal(allowed.value,false,'其他部门的任务不能进入')
 taskDept='2';taskScene='FOREST_LAW_ENFORCE';task.value='monitor-wrong-scene';await flush();assert.equal(allowed.value,false,'场景不匹配时不能进入')
 taskScene='LAND_RECLAMATION_SUPERVISE';failAssignees=true;task.value='monitor-error';await flush();assert.equal(allowed.value,false,'负责人核验失败不得放行')
+failAssignees=false
+// 供后与复垦使用同一套监测权限规则，只有场景编码不同。
+scene.value='LAND_SUPPLY_POST_SUPERVISE'
+taskScene='LAND_SUPPLY_POST_SUPERVISE';owner='u1';task.value='supply-monitor';await flush();assert.equal(allowed.value,true,'当前部门供后负责人允许进入无工作流监测任务')
+taskScene='LAND_SUPPLY_POST_SUPERVISE';owner='u2';task.value='supply-monitor-other';await flush();assert.equal(allowed.value,false,'供后非负责人不能进入')
+taskScene='LAND_SUPPLY_POST_SUPERVISE';owner='u1';taskDept='3';task.value='supply-cross-dept';await flush();assert.equal(allowed.value,false,'供后其他部门任务不能进入')
 scope.stop()
 console.log('PASS: workbench access requires matching workflow participant and excludes system administrators')

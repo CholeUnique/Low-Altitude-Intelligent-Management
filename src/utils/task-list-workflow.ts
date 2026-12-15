@@ -18,6 +18,7 @@ export function projectTaskListWorkflow(task: GovernanceTask, flow?: TaskWorkflo
     status: node.status === 'PROCESSING' ? 'active' : node.status === 'PENDING' ? 'pending' : 'done',
     time: node.submitTime || node.createTime,
   }))
+  // 首个节点表示任务已经创建（后端创建时间），不是“等待办理”，避免与真正的待办混淆。
   if (steps.length) steps.unshift({ key: 'task-created', name: '任务创建', status: 'done', time: task.createTime })
   const current = flow.currentNode || [...nodes].reverse().find(node => node.status === 'PROCESSING')
   // 已失败/取消的任务不能因历史工作流记录重新显示为执行中。

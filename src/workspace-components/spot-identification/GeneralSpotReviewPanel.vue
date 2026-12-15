@@ -22,6 +22,7 @@ import { getNonGrainReviewerId, isNonGrainScene } from '@/api/non-grain-assignme
 import type { MapServiceItem } from '@/api/map-service'
 import { useUserStore } from '@/stores/user'
 import { useSpotAddress } from '@/composables/useSpotAddress'
+import { isMonitorScene } from '@/utils/monitor-scene'
 import SpotDistributionMap from './SpotDistributionMap.vue'
 import type { ComparisonPeriod, SynchronizedMapView } from './SpotDistributionMap.vue'
 
@@ -91,7 +92,7 @@ const statuses = [
 const ignoreSpotActionCopy = { title: '忽略图斑', description: '忽略后图斑记录仍可查询，但不再参与派单，也不能用于创建核查任务。', confirm: '确认忽略' }
 
 // 复垦图斑属于持续监测任务，不进入核查派单列表。
-const visibleRecords = computed(() => records.value.filter((item) => item.handleStatus !== -1 && item.sceneCode !== 'LAND_RECLAMATION_SUPERVISE'))
+const visibleRecords = computed(() => records.value.filter((item) => item.handleStatus !== -1 && !isMonitorScene(item.sceneCode)))
 const sceneOptions = computed(() => [...new Map(visibleRecords.value.filter(item => item.sceneCode).map(item => [
   item.sceneCode, { value: item.sceneCode, label: scenes.value.find(scene => scene.code === item.sceneCode)?.name || item.sourceSceneName || item.sceneCode },
 ])).values()].sort((a, b) => a.label.localeCompare(b.label, 'zh-CN')))
@@ -193,7 +194,7 @@ function imageryThumbnailPeriod(service: MapServiceItem, index: number): Compari
   return { number: index + 1, label: service.name, kind: 'map-service', mapService: service }
 }
 function canSelect(item: ReviewSpot) {
-  if (item.sceneCode === 'LAND_RECLAMATION_SUPERVISE' || item.derivedTaskId || item.handleStatus !== 0) return false
+  if (isMonitorScene(item.sceneCode) || item.derivedTaskId || item.handleStatus !== 0) return false
   const first = selected.value[0]
   return !first || selectedIds.value.includes(item.id)
     || (first.sceneCode === item.sceneCode && first.deptId === item.deptId)

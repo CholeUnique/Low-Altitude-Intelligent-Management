@@ -66,7 +66,7 @@ assert(projection.videoGroundCorners(decimal[0],16/9,calibration),'The supplied 
 assert.equal(projection.parseProjectionSrt(srt().replaceAll('[hfov: 90]','FrameCnt: 0\n[focal_len: 240]'))[0].equivalentFocalMm,undefined,'Do not mistake integer-scaled legacy focal lengths for mm')
 assert.equal(projection.videoTrackSegments([...points,{...points[1],start:10,end:11,longitude:121}]).length,1,'GPS gaps/jumps do not create invented connecting paths')
 
-// Component-level integration: API IDs, one video clock, seek sync, frame throttling,
+// Component-level integration: API IDs, one video clock, seek sync, decoded-frame updates,
 // pause and full cleanup. No business data or actual transcode requests are created.
 let draws=0,borders=0,removed=0,paused=0,aborted=false,callbackId=0
 const frames=new Map(),events=new Map(),videoEvents=new Map(),drawnTimes=[]
@@ -117,7 +117,7 @@ assert.deepEqual(vm.currentCorners,projection.videoGroundCorners({...projection.
 vm.visualYaw=undefined;vm.sync()
 player.paused=false;player.currentTime=99;const before=draws
 for(let i=0;i<30;i++)present(2000+i*1000/30,1+i/30)
-assert(draws-before<=11,'Ground imagery updates at 10 fps rather than every display refresh')
+assert.equal(draws-before,30,'Every new decoded video frame updates its imagery and geometry together')
 const wrappedHeading=((projection.projectionAtTime(vm.points,vm.time).yaw%360)+360)%360
 assert(Math.abs(((droneHeading-wrappedHeading+540)%360)-180)<1e-7,'GPS course cannot introduce a separate turn delay')
 assert.equal(borders,draws,'Every border is drawn on the exact same bitmap as its video frame')
@@ -138,4 +138,4 @@ assert.deepEqual(vm.currentCorners,projection.videoRouteCorners({...projection.p
 vm.points=[{...points[0],start:0,end:.5},{...points[1],start:2,end:3}];await flush();present(5200,1)
 assert.equal(canvas.style.display,'none','Missing GPS hides the overlay rather than bridging a flight gap')
 app.unmount();assert(modelDisposed);assert(aborted);assert.equal(events.size,0);assert.equal(videoEvents.size,0);assert.equal(frames.size,0);assert(removed>=1);assert(paused>0)
-console.log('PASS: SRT camera fields, angle wrap, ray-plane geometry, invalid footprint guards, track gaps, frame throttle, seek/pause and cleanup')
+console.log('PASS: SRT camera fields, angle wrap, ray-plane geometry, invalid footprint guards, track gaps, decoded-frame updates, seek/pause and cleanup')

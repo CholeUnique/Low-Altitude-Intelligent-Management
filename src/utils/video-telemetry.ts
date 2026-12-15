@@ -115,18 +115,34 @@ export async function decodeVideoSrt(file: Blob): Promise<string> {
   return new TextDecoder(encoding).decode(bytes)
 }
 
-/** 以媒体时钟驱动，倍速/拖动/暂停均不依赖累计墙钟。返回完整清理函数。 */
+/** 以媒体时钟驱动，按解码帧同步；倍速/拖动/暂停均不依赖累计墙钟。返回完整清理函数。 */
 export function bindVideoTelemetryClock(video: HTMLVideoElement, update: (time: number) => void) {
-  let frame: number | undefined
-  let lastTick = -Infinity
+  let frame: number | undefined, videoFrame: number | undefined
+  const decoded = typeof video.requestVideoFrameCallback === 'function'
   const sync = () => update(video.currentTime)
-  const stop = () => { if (frame !== undefined) cancelAnimationFrame(frame); frame = undefined }
-  const tick = (now: number) => {
+  const stop = () => {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    if (videoFrame !== undefined) video.cancelVideoFrameCallback(videoFrame)
     frame = undefined
-    if (now - lastTick >= 1000 / 30 - .5) { sync(); lastTick = now }
-    if (!video.paused && !video.ended) frame = requestAnimationFrame(tick)
+    videoFrame = undefined
   }
-  const start = () => { sync(); if (frame === undefined && !video.paused && !video.ended) frame = requestAnimationFrame(tick) }
+  const schedule = () => {
+    if (video.paused || video.ended) return
+    if (decoded) {
+      if (videoFrame === undefined) videoFrame = video.requestVideoFrameCallback(() => {
+        videoFrame = undefined
+        sync()
+        schedule()
+      })
+    } else if (frame === undefined) {
+      frame = requestAnimationFrame(() => {
+        frame = undefined
+        sync()
+        schedule()
+      })
+    }
+  }
+  const start = () => { sync(); schedule() }
   const pause = () => { stop(); sync() }
   const events = { play: start, playing: start, pause, ended: pause, waiting: pause, timeupdate: sync, seeking: sync, seeked: sync, loadedmetadata: sync, ratechange: sync, emptied: sync }
   for (const [event, handler] of Object.entries(events)) video.addEventListener(event, handler)
