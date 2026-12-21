@@ -61,12 +61,12 @@ export const useLandSupervisionStore = defineStore('land-supervision', () => {
     if(demo.value)return demoRegions.value.map(item=>({...item,objectType:'SCOPE' as const}))
     assertLive(); return [...await api.listLandObjects(user.activeDeptId || '',sceneCode),...temporaryRegions.value.map(item=>({...item,objectType:'SCOPE' as const}))]
   }
-  async function page(sceneCode: LandSceneCode, regionIds: string[], keyword = '', stage = '', pageNum = 1) {
+  async function page(sceneCode: LandSceneCode, regionIds: string[], keyword = '', stage = '', pageNum = 1, pageSize = 10) {
     assertAccess()
-    if (!demo.value) { assertLive(); return api.listLandTasks({ deptId: user.activeDeptId || '', sceneCode, regionIds, keyword, stage: stage || undefined, pageNum, pageSize: 10 }) }
+    if (!demo.value) { assertLive(); return api.listLandTasks({ deptId: user.activeDeptId || '', sceneCode, regionIds, keyword, stage: stage || undefined, pageNum, pageSize }) }
     const scoped = demoTasks.value.filter(t => t.sceneCode === sceneCode && t.regionIds.some(id => regionIds.includes(id)))
     const records = scoped.filter(t => `${t.name} ${t.taskNo}`.includes(keyword) && (!stage || t.stage === stage))
-    return { records: records.slice((pageNum-1)*10,pageNum*10), total: records.length, pageNum, pageSize: 10, statistics: demoLandStatistics(sceneCode, scoped) }
+    return { records: records.slice((pageNum-1)*pageSize,pageNum*pageSize), total: records.length, pageNum, pageSize, statistics: demoLandStatistics(sceneCode, scoped) }
   }
   async function create(input: LandTaskCreate) { assertAccess(); if (demo.value) return demoCreate(input); assertLive(); return api.createLandTask(user.activeDeptId || '',input) }
   async function detail(id: string) {

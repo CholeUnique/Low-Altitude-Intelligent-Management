@@ -25,9 +25,10 @@ const rangeGeometry = {
 }
 
 const deps = {
-  vue: Vue,
+  vue: Vue,'@/composables/useFillPage':{useFillPage(){}},
   'vue-router': { useRouter: () => ({ push: value => calls.push(value) }) },
   '@element-plus/icons-vue': {},
+  '@/components/land-supervision/LandOverviewFrame.vue':{},
   '@/components/collection/CollectionBasemapControl.vue': {},
   '@/components/land-supervision/LandSceneMap.vue': {},
   '@/components/land-supervision/LandImageComparison.vue': {},

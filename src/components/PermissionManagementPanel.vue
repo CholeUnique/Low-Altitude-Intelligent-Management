@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PanelListPager from '@/components/PanelListPager.vue'
+import { usePanelList } from '@/composables/usePanelList'
 import { computed, onMounted, ref } from 'vue'
 import { getUserDetail, getUserPage } from '@/api/account-management'
 import {
@@ -19,6 +21,8 @@ const isSystemAdmin = computed(() => userStore.currentUser?.role === 'ADMIN')
 const isDepartmentAdmin = computed(() => userStore.isActiveDepartmentAdmin)
 
 const users = ref<CurrentUser[]>([])
+const listPanel = ref<HTMLElement>()
+const { page: listPage, size: listSize, rows: listRows, reset: resetList } = usePanelList(listPanel, users, ':scope > button')
 const userKeyword = ref('')
 const userLoading = ref(false)
 const selectedUserId = ref('')
@@ -64,9 +68,6 @@ function describeError(error: unknown) {
 function showNotice(message: string) {
   notice.value = message
   errorMessage.value = ''
-  window.setTimeout(() => {
-    if (notice.value === message) notice.value = ''
-  }, 2600)
 }
 
 function showError(error: unknown) {
@@ -99,9 +100,17 @@ async function loadUsers() {
   userLoading.value = true
   try {
     const deptId = isDepartmentAdmin.value ? userStore.activeDeptId : undefined
-    const result = await getUserPage({ pageNum: 1, pageSize: 100, keyword: userKeyword.value.trim(), role: isSystemAdmin.value ? '' : 'USER', deptId })
+    const query = { keyword: userKeyword.value.trim(), role: isSystemAdmin.value ? '' : 'USER', deptId } as const
+    const records: CurrentUser[] = []
+    for (let pageNum = 1; ; pageNum++) {
+      const result = await getUserPage({ ...query, pageNum, pageSize: 100 })
+      if (version !== userLoadVersion) return
+      if (!result.records?.length) break
+      records.push(...result.records)
+      if (records.length >= result.total) break
+    }
     // 与用户管理页使用同一身份来源：role=USER 还可能是部门管理员。
-    const resolved = await Promise.all((result.records || []).map(async (record) => {
+    const resolved = await Promise.all(records.map(async (record) => {
       const row = normalizeUser(record)
       if (!needsDepartmentRoleLookup(row, isDepartmentAdmin.value)) return row
       try {
@@ -112,6 +121,7 @@ async function loadUsers() {
       }
     }))
     if (version !== userLoadVersion) return
+    resetList()
     users.value = resolved.filter(canAssignPermissions)
     if (!users.value.some((item) => String(item.id) === selectedUserId.value)) {
       selectedUserId.value = users.value[0] ? String(users.value[0].id) : ''
@@ -291,34 +301,33 @@ onMounted(async () => {
 
 <template>
   <div class="permission-panel">
-    <div v-if="notice" class="permission-message permission-message--success">{{ notice }}</div>
-    <div v-if="errorMessage" class="permission-message permission-message--error">{{ errorMessage }}<button type="button" @click="errorMessage = ''">×</button></div>
-
-    <div class="permission-heading">
-      <div><h2>权限管理</h2><p>按所属部门配置功能访问权限；部门管理员只能管理本部门普通用户，不能管理同级管理员</p></div>
-      <button class="button button--ghost" type="button" :disabled="permissionLoading" @click="loadPermissions()">刷新权限</button>
-    </div>
+    <OperationToast v-model="notice" type="success" />
+    <OperationToast v-model="errorMessage" type="error" />
 
     <div class="permission-layout">
       <section class="user-card">
         <header><div><h3>{{ isSystemAdmin ? '选择用户' : '选择普通用户' }}</h3><span>{{ users.length }} 人</span></div></header>
         <form class="user-search" @submit.prevent="loadUsers"><input class="ui-filter-search" v-model.trim="userKeyword" placeholder="搜索账号、姓名或手机号"><button type="submit">查询</button></form>
-        <div class="user-list">
+        <div ref="listPanel" class="user-list">
           <div v-if="userLoading" class="permission-empty">正在加载用户…</div>
           <div v-else-if="!users.length" class="permission-empty">暂无符合条件的用户</div>
-          <button v-for="user in users" v-else :key="user.id" type="button" :class="{ active: String(user.id) === selectedUserId }" @click="selectUser(user)">
+          <button v-for="user in listRows" v-else :key="user.id" type="button" :class="{ active: String(user.id) === selectedUserId }" @click="selectUser(user)">
             <span class="user-avatar">{{ (user.realName || user.nickname || user.username || '用').slice(0, 1) }}</span>
             <span class="user-info"><strong>{{ user.realName || user.nickname || user.username }}</strong><small>@{{ user.username }}</small></span>
             <span class="user-role">{{ userRoleLabel(user) }}</span>
           </button>
         </div>
+        <PanelListPager v-model="listPage" :total="users.length" :size="listSize" aria-label="用户分页" />
       </section>
 
       <section class="permission-card">
         <header class="selected-user-header">
           <div v-if="selectedUser"><span class="selected-avatar">{{ (selectedUser.realName || selectedUser.nickname || selectedUser.username).slice(0, 1) }}</span><div><h3>{{ selectedUser.realName || selectedUser.nickname || selectedUser.username }}</h3><p>@{{ selectedUser.username }} · {{ userRoleLabel(selectedUser) }}</p></div></div>
           <div v-else><div><h3>请选择用户</h3><p>选择用户后可查询和配置部门权限</p></div></div>
-          <span v-if="selectedUser" class="department-count">{{ permissions.length }} 个所属部门</span>
+          <div>
+            <span v-if="selectedUser" class="department-count">{{ permissions.length }} 个所属部门</span>
+            <button class="button button--ghost" type="button" :disabled="permissionLoading" @click="loadPermissions()">刷新权限</button>
+          </div>
         </header>
 
         <div v-if="permissionLoading" class="permission-empty permission-empty--large">正在查询用户权限…</div>
@@ -355,7 +364,7 @@ onMounted(async () => {
               <div class="menu-checks">
                 <span v-if="!module.children.length" class="no-menu-item">暂无启用的二级权限项</span>
                 <label v-for="menu in module.children" v-else :key="menu.id" :class="{ default: menu.defaultFlag === 1 }">
-                  <input type="checkbox" :checked="checkedMenuIds.has(menu.id)" @change="togglePermission(menu.id)"><span>{{ menu.name }}</span><em v-if="menu.defaultFlag === 1">默认</em>
+                  <input type="checkbox" :checked="checkedMenuIds.has(menu.id)" @change="togglePermission(menu.id)"><span>{{ menu.name === '我的待办' ? '我的任务' : menu.name }}</span><em v-if="menu.defaultFlag === 1">默认</em>
                 </label>
               </div>
             </div>
@@ -368,10 +377,9 @@ onMounted(async () => {
 
 <style scoped>
 .permission-panel{height:100%;min-height:0;display:flex;flex-direction:column;color:var(--ui-body)}
-.permission-heading{min-height:54px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between}
-.permission-heading h2,.permission-heading p,.permission-card h3,.user-card h3{margin:0}
-.permission-heading h2{font-size:25px;color:var(--ui-text)}
-.permission-heading p{margin-top:6px;color:var(--ui-muted);font-size:14px}
+
+.permission-card h3,.user-card h3{margin:0}
+
 .button{min-height:40px;padding:0 17px;color:var(--ui-text);background:var(--ui-input);border:1px solid var(--ui-border);border-radius:var(--ui-control-radius);cursor:pointer;transition:background var(--ui-motion),border-color var(--ui-motion)}
 .button:hover:not(:disabled){background:var(--ui-hover);border-color:var(--ui-accent)}
 .button:disabled{opacity:.45;cursor:not-allowed}
@@ -397,6 +405,8 @@ onMounted(async () => {
 .user-info strong{overflow:hidden;color:var(--ui-text);font-size:14px;text-overflow:ellipsis;white-space:nowrap}
 .user-info small{margin-top:4px;color:var(--ui-muted)}
 .user-role{padding:3px 6px;color:var(--ui-link);background:var(--ui-selected);border-radius:4px;font-size:12px}
+.selected-user-header{flex-wrap:wrap;gap:8px}
+.selected-user-header>div:last-child{margin-left:auto;flex-wrap:wrap}
 .selected-user-header>div{display:flex;align-items:center;gap:11px}
 .selected-avatar{width:42px;height:42px;font-size:18px}
 .selected-user-header h3{font-size:20px}
@@ -442,7 +452,7 @@ onMounted(async () => {
 .menu-checks label:has(input:checked){color:var(--ui-text)}
 .menu-checks label.default em{padding:1px 6px;color:var(--ui-link);background:var(--ui-selected);border-radius:4px;font-size:12px;font-style:normal}
 .permission-empty{min-height:180px;display:flex;align-items:center;justify-content:center;color:var(--ui-muted);font-size:13px}
-.permission-empty--large{min-height:500px;flex-direction:column;gap:8px}
+.permission-empty--large{flex:1;min-height:0;overflow:auto;flex-direction:column;gap:8px}
 .permission-empty--large b{color:var(--ui-text);font-size:16px}
 .permission-empty--large span{color:var(--ui-muted)}
 .permission-message{position:fixed;top:82px;left:50%;z-index:120;max-width:560px;padding:11px 40px 11px 16px;transform:translateX(-50%);color:#fff;border-radius:var(--ui-control-radius);box-shadow:0 10px 30px #00131faa;font-size:13px}
@@ -455,13 +465,11 @@ onMounted(async () => {
 .permission-layout{grid-template-columns:260px minmax(0,1fr)}
 .matrix-head,.module-row{grid-template-columns:175px minmax(0,1fr)}
 .matrix-toolbar{padding:10px 14px;align-items:flex-start;gap:10px;flex-direction:column}
-.permission-matrix{max-height:520px}
 }
 @media(max-width:780px){
-.permission-layout{grid-template-columns:1fr}
-.user-card{min-height:320px}
-.user-list{max-height:260px}
-.permission-card{min-height:600px}
+.permission-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,2fr) minmax(0,3fr)}
+.user-card,.permission-card{min-height:0;overflow:auto}
+.user-list,.permission-matrix{min-height:100px}
 .scope-note{grid-template-columns:auto 1fr}
 .scope-note p{grid-column:1/-1;text-align:left}
 .matrix-head,.module-row{grid-template-columns:1fr}

@@ -84,7 +84,7 @@ let componentSource = readFileSync('src/workspace-components/spot-identification
 componentSource = componentSource.replace('</script>', 'defineExpose({ tab, data, raw, busy, error, expanded, gpsFilter, searchInput, page, pageSize, pageRecords, selectedRecord, download, load });\n</script>')
 const { descriptor } = parse(componentSource)
 const Dialog = load(compileScript(descriptor, { id: 'srt-test', inlineTemplate: true }).content, {
-  vue: Vue, '@/utils/video-telemetry': telemetry, '@/utils/srt-inspector': inspector,
+  vue: Vue,'@/composables/useFillPage':{useFillPage(){}}, '@/utils/video-telemetry': telemetry, '@/utils/srt-inspector': inspector,
   '@/api/flight-review': { getFlightReviewVideoSrtFile: (id, signal) => new Promise((resolve, reject) => pending.push({ id, signal, resolve, reject })) },
 }).default
 const media = { id: '210987654321000001', taskId: 'task1', fileName: 'A.mp4', type: 'video' }

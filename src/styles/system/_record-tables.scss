@@ -1,0 +1,91 @@
+@use 'sass:list';
+
+// 横向滚动由整个表格共用，纵向滚动只交给数据区。两侧预留同宽的滚动条槽。
+:is(#app, body) :is(div, section):has(> table[data-record-table]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-gutter: auto;
+  > :is(header, .panel-title) { flex: none; }
+}
+
+:is(#app, body) table[data-record-table] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  > thead, > tbody {
+    display: block;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    overflow: hidden;
+  }
+  > thead { flex: none; }
+  > tbody {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+  > thead, > thead > tr > th { position: static; }
+  > :is(thead, tbody) > tr:not(.off-page) {
+    display: table;
+    table-layout: fixed;
+    border-collapse: collapse;
+    width: 100%;
+  }
+  > :is(thead, tbody) > tr > :is(th, td) {
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+  }
+}
+.service-table-wrap.is-measuring table[data-record-table] > tbody > tr.off-page {
+  display: table;
+  table-layout: fixed;
+  border-collapse: collapse;
+  width: 100%;
+}
+
+// 表头与每条记录使用同一份列宽。空态、加载提示仍跨整行。
+@mixin columns($name, $widths) {
+  :is(#app, body) table[data-record-table='#{$name}'] > :is(thead, tbody) > tr {
+    @for $i from 1 through list.length($widths) {
+      > :is(th, td):nth-child(#{$i}):not([colspan]) { width: list.nth($widths, $i); }
+    }
+  }
+}
+@include columns(users, 15% 12% 15% 12% 7% 16% 23%);
+@include columns(departments, 14% 12% 10% 9% 11% 5% 6% 13% 20%);
+@include columns(resources, 3% 18% 14% 20% 10% 15% 20%);
+@include columns(logs, 17% 15% 16% 18% 9% 13% 6% 6%);
+@include columns(metadata, 24% 16% 10% 13% 8% 9% 20%);
+@include columns(scenes, 15% 10% 12% 12% 12% 5% 6% 12% 16%);
+@include columns(services, 11% 10% 5% 7% 13% 10% 7% 4% 5% 6% 7% 15%);
+@include columns(ledger, 11% 14% 10% 6% 11% 8% 11% 11% 18%);
+@include columns(monitor, 40% 40% 20%);
+@include columns(tickets, 13% 15% 19% 9% 7% 8% 13% 16%);
+@include columns(results, 18% 9% 8% 8% 8% 9% 10% 6% 9% 15%);
+@include columns(preview, 10% 20% 35% 35%);
+@include columns(telemetry, 8% 22% 20% 18% 16% 16%);
+@include columns(routes, 5% 19% 12% 15% 8% 10% 10% 21%);
+@include columns(milestones, 20% 23% 23% 16% 18%);
+@include columns(materials, 40% 20% 20% 20%);
+
+#app .task-list-page .task-table {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  .task-table-head { position: static; }
+}
+#app .task-table-body { flex: 1; min-height: 0; }
+#app :is(.task-table-head, .task-table-body, .plan-list-panel > header, .plan-list-body) {
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+#app :is(.task-table-body, .plan-list-body) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

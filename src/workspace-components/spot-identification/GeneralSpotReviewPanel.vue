@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PanelListPager from '@/components/PanelListPager.vue'
+import { usePanelList } from '@/composables/usePanelList'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   createTasksFromAbnormals,
@@ -67,11 +69,6 @@ const departmentOptionsLoading = ref(false)
 const departmentOptionsError = ref(false)
 const operationMessage = ref('')
 const operationError = ref('')
-watch(operationMessage, (message, _previous, onCleanup) => {
-  if (!message) return
-  const timer = window.setTimeout(() => { operationMessage.value = '' }, 4500)
-  onCleanup(() => window.clearTimeout(timer))
-})
 type PendingSpotAction = { id: string; spotNo: string; title: string; deptId: string; handleStatus: number }
 const pendingSpotAction = ref<PendingSpotAction>()
 const spotActionBusy = ref(false)
@@ -102,6 +99,9 @@ const filtered = computed(() => visibleRecords.value.filter((item) => {
     && (!sceneFilter.value || item.sceneCode === sceneFilter.value)
     && (statusFilter.value === '' || item.handleStatus === statusFilter.value)
 }))
+const listPanel = ref<HTMLElement>()
+const { page: listPage, size: listSize, rows: listRows, reset: resetList, offset: listOffset, reveal: revealSpot } = usePanelList(listPanel, filtered, '.spot-row')
+watch([keyword, sceneFilter, statusFilter], resetList)
 const active = computed(() => filtered.value.find((item) => item.id === activeId.value) || filtered.value[0])
 const statusCounts = computed(() => statuses.map((status) => ({
   ...status, count: visibleRecords.value.filter((item) => item.handleStatus === status.value).length,
@@ -170,6 +170,7 @@ function formatTime(value?: string) {
   return value ? value.replace('T', ' ').slice(0, 16) : '-'
 }
 function selectSpot(id: string) {
+  revealSpot(filtered.value.findIndex(item => item.id === id))
   activeId.value = id
   activeImageIndex.value = 0
   synchronizedMapView.value = undefined
@@ -603,16 +604,16 @@ onBeforeUnmount(() => {
       <div class="heading-actions"><button :disabled="!selectedIds.length || creatingTasks" @click="openTaskCreateDialog">{{ `勾选图斑创建任务（${selectedIds.length}）` }}</button></div>
     </section>
 
-    <div v-if="operationMessage" class="operation-message success" role="status">{{ operationMessage }}</div>
-    <div v-if="operationError" class="operation-message error" role="alert">{{ operationError }}<button type="button" aria-label="关闭提示" @click="operationError = ''">×</button></div>
+    <OperationToast v-model="operationMessage" type="success" />
+    <OperationToast v-model="operationError" type="error" />
 
     <section class="review-layout">
       <aside class="spot-list panel">
         <header><b>问题图斑列表</b><span>{{ filtered.length }} / {{ visibleRecords.length }} 处</span></header>
         <div class="filters"><input class="ui-filter-search" v-model="keyword" placeholder="搜索图斑编号、名称或类型" /><div><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="sceneFilter" aria-label="场景筛选"><ElOption value="" label="全部场景" /><ElOption v-for="item in sceneOptions" :key="item.value" :value="item.value" :label="String(item.label)" /></ElSelect><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="statusFilter"><ElOption value="" label="全部状态" /><ElOption v-for="item in statuses" :key="item.value" :value="item.value" :label="String(item.label)" /></ElSelect></div></div>
-        <div class="spot-scroll">
+        <div ref="listPanel" class="spot-scroll">
           <button
-            v-for="(item,index) in filtered"
+            v-for="(item, index) in listRows"
             :key="item.id"
             class="spot-row"
             :class="{ active: active?.id === item.id, checked: selectedIds.includes(item.id) }"
@@ -620,10 +621,11 @@ onBeforeUnmount(() => {
             @click="selectSpotRow(item)"
           >
             <input type="checkbox" :aria-label="`勾选图斑 ${item.title}`" :checked="selectedIds.includes(item.id)" :disabled="!canSelect(item)" @click.stop="selectSpotRow(item)" />
-            <i>{{ index + 1 }}</i><span><b>{{ item.title }}</b><small>图斑 {{ item.spotNo }} · {{ item.abnormalTypeDesc }}</small><small v-if="item.sourceTaskName" class="source-task">来源任务：{{ item.sourceTaskName }}</small></span><em :class="`status-${item.handleStatus}`">{{ statusLabel(item.handleStatus) }}</em>
+            <i>{{ listOffset + index + 1 }}</i><span><b>{{ item.title }}</b><small>图斑 {{ item.spotNo }} · {{ item.abnormalTypeDesc }}</small><small v-if="item.sourceTaskName" class="source-task">来源任务：{{ item.sourceTaskName }}</small></span><em :class="`status-${item.handleStatus}`">{{ statusLabel(item.handleStatus) }}</em>
           </button>
           <div v-if="loading" class="empty">正在读取疑似图斑…</div><div v-else-if="loadError" class="empty error-text">{{ loadError }}</div><div v-else-if="!filtered.length" class="empty">暂无符合条件的疑似图斑</div>
         </div>
+        <PanelListPager v-model="listPage" :total="filtered.length" :size="listSize" aria-label="核查任务图斑分页" />
       </aside>
 
       <div class="center-column">
@@ -723,7 +725,7 @@ onBeforeUnmount(() => {
             <div><dt>编号</dt><dd>{{ pendingSpotAction.spotNo }}</dd></div>
             <div><dt>当前状态</dt><dd>{{ statusLabel(pendingSpotAction.handleStatus) }}</dd></div>
           </dl>
-          <p v-if="spotActionError" class="spot-action-dialog__error" role="alert">{{ spotActionError }}</p>
+          <OperationToast v-model="spotActionError" type="error" />
         </div>
         <footer><button type="button" class="spot-action-dialog__cancel" :disabled="spotActionBusy" @click="closeSpotAction">返回</button><button type="button" class="spot-action-dialog__confirm" :disabled="spotActionBusy" @click="submitSpotAction">{{ spotActionBusy ? '正在处理…' : ignoreSpotActionCopy.confirm }}</button></footer>
       </section>

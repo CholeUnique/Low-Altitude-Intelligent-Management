@@ -9,6 +9,7 @@ import {
   toProjectOptions,
   toRouteList,
 } from '@/adapters/dasFly'
+import type { MediaFilter, OptionalBounds } from './collection-media'
 import type { PatrolProjectOption, UavFlightTaskOption } from '@/adapters/dasFly'
 
 export interface PageQuery {
@@ -103,6 +104,10 @@ export interface UavFlightSummary {
 }
 
 export interface UavMediaSummary {
+  locatedCount?: number
+  unlocatedCount?: number
+  taskCount?: number
+  deviceCount?: number
   totalCount?: number
   photoCount?: number
   videoCount?: number
@@ -366,11 +371,15 @@ export async function getUavFlightSummary(): Promise<UavFlightSummary> {
   }
 }
 
-export async function getUavMediaSummary(deptId?: string): Promise<UavMediaSummary> {
-  const data = await apiClient.post<never, Record<string, unknown> | null>('/v1/uav/statistics/media-summary', { deptId })
+export async function getUavMediaSummary(deptId?: string, filter?: Omit<MediaFilter, 'deptId'> & OptionalBounds, signal?: AbortSignal): Promise<UavMediaSummary> {
+  const data = await apiClient.post<never, Record<string, unknown> | null>('/v1/uav/statistics/media-summary', { ...filter, deptId }, { signal })
   const item = data || {}
   return {
     totalCount: optionalNumber(item.totalCount),
+    locatedCount: optionalNumber(item.locatedCount),
+    unlocatedCount: optionalNumber(item.unlocatedCount),
+    taskCount: optionalNumber(item.taskCount),
+    deviceCount: optionalNumber(item.deviceCount),
     photoCount: optionalNumber(item.photoCount),
     videoCount: optionalNumber(item.videoCount),
     otherCount: optionalNumber(item.otherCount),
@@ -467,12 +476,54 @@ function droneInfoOf(device: Record<string, unknown>): { sn: string; callsign?: 
   return { sn: valueOf(device, 'sn', 'droneSn', 'aircraftSn') }
 }
 
-export async function getLiveStreams(): Promise<{ list: LiveStream[]; total: number; onlineDeviceCount: number }> {
+// 只在当前登录和部门内复用临时分享码，不持久化直播凭据。
+let liveScope = ''
+const liveShares = new Map<string, { pending: Promise<unknown>; expires: number }>()
+
+function liveExpiry(raw: string) {
+  if (/^\d{10}$/.test(raw)) return Number(raw) * 1000
+  if (/^\d{13}$/.test(raw)) return Number(raw)
+  return Date.parse(raw.replace(' ', 'T'))
+}
+
+function currentLiveScope() {
+  return JSON.stringify([localStorage.getItem('access_token'), localStorage.getItem('active_dept_id')])
+}
+
+function cachedLiveShare(sn: string) {
+  const scope = currentLiveScope()
+  if (scope !== liveScope) {
+    liveShares.clear()
+    liveScope = scope
+  }
+  const cutoff = Date.now() + 30_000
+  for (const [key, entry] of liveShares) {
+    if (!(entry.expires > cutoff)) liveShares.delete(key)
+  }
+  const cached = liveShares.get(sn)
+  if (cached) return cached.pending
+  const entry = { pending: getLiveShareCode(sn), expires: Infinity }
+  liveShares.set(sn, entry)
+  entry.pending.then(response => {
+    const share = unwrapLiveResponse(response)
+    entry.expires = liveExpiry(valueOf(share, 'expiresAt', 'expireAt', 'expireTime'))
+    if (liveShares.get(sn) === entry && (!(entry.expires > cutoff) || !valueOf(share, 'code', 'shareCode', 'share_code'))) {
+      liveShares.delete(sn)
+    }
+  }, () => {
+    if (liveShares.get(sn) === entry) liveShares.delete(sn)
+  })
+  return entry.pending
+}
+
+export async function getLiveStreams(onReady?: (stream: LiveStream) => void): Promise<{ list: LiveStream[]; total: number; onlineDeviceCount: number }> {
+  const scope = currentLiveScope()
   // 直播由在线设备提供，与是否存在执行中的飞行任务无关。
   const devicePage = await apiClient.post<never, { records?: Array<Record<string, unknown>> }>('/v1/uav/device/page', {
     pageNum: 1,
     pageSize: 200,
   })
+  if (scope !== currentLiveScope()) return { list: [], total: 0, onlineDeviceCount: 0 }
   const onlineDevices = (devicePage.records || []).filter((device) =>
     Number(device.deviceOnlineStatus ?? device.onlineStatus ?? device.online ?? 0) === 1,
   )
@@ -484,7 +535,10 @@ export async function getLiveStreams(): Promise<{ list: LiveStream[]; total: num
     const useDockFeed = drone.online === false && !!dockSn
     const sn = useDockFeed ? dockSn : drone.sn
     if (!sn) throw new Error('在线设备未返回飞机 SN')
-    return toDeviceLiveStream(device, { ...drone, sn }, await getLiveShareCode(sn), useDockFeed)
+    const stream = toDeviceLiveStream(device, { ...drone, sn }, await cachedLiveShare(sn), useDockFeed)
+    if (scope !== currentLiveScope()) throw new Error('直播会话已切换')
+    onReady?.(stream)
+    return stream
   }))
   const list = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
   return { list, total: list.length, onlineDeviceCount: onlineDevices.length }

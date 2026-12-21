@@ -2530,6 +2530,14 @@ async function createArcGisLayer(
   return { layer, bounds }
 }
 
+export async function createTopicImageLayer(service: import('./topic-imagery').TopicImage): Promise<MapServiceLayerHandle> {
+  if (!service.periodServices?.length) return createMapServiceLayer(service)
+  const handles = await Promise.all(service.periodServices.map(item => createMapServiceLayer(item)))
+  const bounds = L.latLngBounds([])
+  for (const handle of handles) if (handle.bounds?.isValid()) bounds.extend(handle.bounds)
+  return { layer: L.layerGroup(handles.map(handle => handle.layer)), bounds: bounds.isValid() ? bounds : undefined }
+}
+
 export async function createMapServiceLayer(service: MapServiceItem, color?: string, options: MapServiceLayerOptions = {}): Promise<MapServiceLayerHandle> {
   const url = serviceRoot(service.serviceUrl)
   const type = normalizedType(service.type)

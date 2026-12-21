@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 const props = withDefaults(defineProps<{
   modelValue?: string
   placeholder?: string
+  confirmLabel?: string
   compact?: boolean
   dateOnly?: boolean
   disabled?: boolean
@@ -141,7 +142,7 @@ onBeforeUnmount(() => {
             <strong>{{ pad(draft.getHours()) }} : {{ pad(draft.getMinutes()) }}</strong>
           </div>
         </div>
-        <footer><button type="button" @click="open=false">取消</button><button class="primary" type="button" :disabled="!!min&&outputValue(draft)<min" @click="confirm">确定</button></footer>
+        <footer><button type="button" @click="open=false">取消</button><button class="primary" type="button" :disabled="!!min&&outputValue(draft)<min" @click="confirm">{{ confirmLabel || '确定' }}</button></footer>
       </section>
     </Teleport>
   </div>

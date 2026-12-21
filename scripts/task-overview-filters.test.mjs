@@ -21,7 +21,7 @@ const stats=query=>{statCalls.push(query);const r={overview:{},sceneStats:[],tas
 const task=query=>({id:query.deptId+'-'+(query.sceneCode||'all'),deptId:query.deptId,taskStatus:0,sceneCode:query.sceneCode||'TEST',createTime:'2026-11-15T10:00:00',planStartTime:undefined})
 const source=fs.readFileSync('src/views/TaskOverviewView.vue','utf8').replace('</script>','defineExpose({filters,appliedFilters,applyFilters,resetFilters,tasks,loadData,toggleScene,choosePeriod,period,currentDeptName});\n</script>')
 const component=load(compileScript(parse(source).descriptor,{id:'overview'}).content,{
- vue:Vue,'echarts/core':{init(){},use(){}},'echarts/charts':{LineChart:{},PieChart:{}},'echarts/components':{GridComponent:{},LegendComponent:{},TooltipComponent:{}},'echarts/renderers':{CanvasRenderer:{}},'@/layouts/TaskCenterLayout.vue':{},
+ vue:Vue,'@/components/FilterDateRange.vue':{},'echarts/core':{init(){},use(){}},'echarts/charts':{LineChart:{},PieChart:{}},'echarts/components':{GridComponent:{},LegendComponent:{},TooltipComponent:{}},'echarts/renderers':{CanvasRenderer:{}},'@/layouts/TaskCenterLayout.vue':{},
  '@/api/business-statistics':{getBusinessDashboardStatisticsResults:async q=>stats({...q})},
  '@/api/governance-task':{getGovernanceTaskPage:async q=>{taskCalls.push({...q});if(q.sceneCode==='SLOW')await new Promise(resolve=>delayed.push(resolve));return {records:[task(q)],total:1}}},
  '@/api/pagination':{collectPages:async fn=>(await fn(1,100)).records},'@/stores/user':{useUserStore:()=>user},'@/utils/scene-visibility':{isTaskVisibleForOrganization:(_o,t,id)=>t.deptId===id},

@@ -15,7 +15,7 @@ export interface LandRecognitionItem {
 }
 interface TopicObject {
   version?:number
-  sourceType?:string;sourceDatasetId?:string|number
+  sourceType?:string;sourceDatasetId?:string|number;beforeImageId?:string|number;afterImageId?:string|number
   id:string|number;objectNo?:string;topicCode:string;objectType:string;name:string;remark?:string;geometryJson?:string
   area?:number;auditStatus:number;createTime?:string
 }
@@ -26,7 +26,9 @@ const key=(deptId:string,scene:string,id:string)=>`${deptId}:${scene}:${id}`
 function normalize(raw:TopicObject,deptId:string):LandRecognitionItem {
   let metadata:Record<string,unknown>={}
   try{metadata=JSON.parse(raw.remark||'{}').landRecognition||{}}catch{/* Legacy remarks remain plain text. */}
-  const ids=Array.isArray(metadata.mapServiceIds)?metadata.mapServiceIds.map(String):[]
+  const beforeImageId=String(raw.beforeImageId ?? metadata.beforeImageId ?? '') || undefined
+  const afterImageId=String(raw.afterImageId ?? metadata.afterImageId ?? '') || undefined
+  const ids=beforeImageId && afterImageId ? [beforeImageId,afterImageId] : Array.isArray(metadata.mapServiceIds)?metadata.mapServiceIds.map(String):[]
   return {version:raw.version,rawRemark:raw.remark,geometryIssue:raw.sourceType==='UPLOAD'&&raw.geometryJson?uploadedLandGeometryIssue(landPolygons(raw.geometryJson)):undefined,sourceType:raw.sourceType,sourceDatasetId:raw.sourceDatasetId==null?undefined:String(raw.sourceDatasetId),id:String(raw.id),spotNo:raw.objectNo||String(raw.id),sceneCode:raw.topicCode,title:raw.name,
     description:typeof metadata.description==='string'?metadata.description:raw.remark||'',
     abnormalType:String(metadata.abnormalType||''),abnormalTypeDesc:String(metadata.abnormalTypeName||metadata.abnormalType||(raw.objectType==='CONFIRMED'?'确认违规用地':'疑似违规用地')),
@@ -34,7 +36,7 @@ function normalize(raw:TopicObject,deptId:string):LandRecognitionItem {
     handleStatus:raw.auditStatus===0?-1:raw.auditStatus===2?4:0,
     boundaryGeoJson:landPolygons(raw.geometryJson),mapServices:ids.map(id=>({id} as MapServiceItem)),
     regionIds:Array.isArray(metadata.regionIds)?metadata.regionIds.map(String):[],
-    beforeImageId:metadata.beforeImageId?String(metadata.beforeImageId):undefined,afterImageId:metadata.afterImageId?String(metadata.afterImageId):undefined,
+    beforeImageId,afterImageId,
     taskId:links.get(key(deptId,raw.topicCode,String(raw.id))),
   }
 }
@@ -42,16 +44,39 @@ function assertScene(spot:LandRecognitionItem,scene:LandSceneCode){if(spot.scene
 export async function getLandRecognitionDetail(query:{deptId?:string;id:string}){
   return normalize(await apiClient.post<never,TopicObject>(`${prefix}/detail`,query),query.deptId||'')
 }
-export async function getLandRecognitionPage(query:{deptId?:string;sceneCode:LandSceneCode;keyword?:string;handleStatus?:number;pageNum:number;pageSize:number}){
-  const page=await apiClient.post<never,{records:TopicObject[];total:number}>(`${prefix}/page`,{
+export async function getLandRecognitionPage(query:{
+  deptId?:string;sceneCode:LandSceneCode;keyword?:string;pageNum:number;pageSize:number;allForStatus?:boolean
+}){
+  // 审核状态不能表示是否已经生成任务。筛选时按批读取不含几何的对象列表，统一关联一次任务。
+  const readPage=(pageNum:number,pageSize:number)=>apiClient.post<never,{records:TopicObject[];total:number}>(`${prefix}/page`,{
     deptId:query.deptId,topicCode:query.sceneCode,objectType:query.sceneCode==='ILLEGAL_LAND_EARLY_WARN'?'SUSPECT':'CONFIRMED',
-    keyword:query.keyword,auditStatus:query.handleStatus===-1?0:query.handleStatus===0?query.sceneCode==='ILLEGAL_LAND_EARLY_WARN'?1:-1:query.handleStatus===4?2:undefined,
-    pageNum:query.pageNum,pageSize:query.pageSize,
+    keyword:query.keyword,pageNum,pageSize,
   })
+  const page=query.allForStatus ? await readPage(1,200) : await readPage(query.pageNum,query.pageSize)
+  if(query.allForStatus){
+    const seen=new Set(page.records.map(item=>String(item.id)))
+    for(let n=2;page.records.length<page.total;n++){
+      const next=await readPage(n,200)
+      if(!next.records.length || next.total!==page.total)throw new Error('图斑列表已变化，请刷新后重试。')
+      for(const item of next.records){
+        if(seen.has(String(item.id)))throw new Error('图斑分页重复，请刷新后重试。')
+        seen.add(String(item.id))
+        page.records.push(item)
+      }
+    }
+  }
   const records=page.records.map(item=>normalize(item,query.deptId||''))
-  // The published object model has no taskId. Recover links from the persisted task source marker.
-  const taskLinks=records.length?await listTaskLinks(query.deptId||'',query.sceneCode):[]
-  await Promise.all(records.map(async item=>{const task=await findTask(query.deptId||'',query.sceneCode,item,taskLinks);if(task){item.taskId=String(task.id);if(item.area==null)item.area=task.rangeArea;links.set(key(query.deptId||'',query.sceneCode,item.id),item.taskId)}else{item.taskId=undefined;links.delete(key(query.deptId||'',query.sceneCode,item.id))}}))
+  const deptId=query.deptId||''
+  const tasks=records.length?await listTaskLinks(deptId,query.sceneCode):[]
+  const byObject=indexTaskLinks(tasks)
+  for(const item of records){
+    const task=linkedTask(byObject,item)
+    const cacheKey=key(deptId,query.sceneCode,item.id)
+    item.taskId=task?String(task.id):undefined
+    if(item.taskId)links.set(cacheKey,item.taskId)
+    else links.delete(cacheKey)
+    if(item.area==null)item.area=task?.rangeArea
+  }
   return {...page,records}
 }
 export async function saveLandRecognition(input:RecognitionSpotAddInput & {abnormalTypeName?:string;regionIds?:string[];beforeImageId?:string;afterImageId?:string}):Promise<LandRecognitionItem>{
@@ -101,8 +126,24 @@ async function listTaskLinks(deptId:string,scene:LandSceneCode):Promise<TaskLink
     if(records.length>=Number(page.total))return records
   }
 }
-async function findTask(deptId:string,scene:LandSceneCode,spot:Pick<LandRecognitionItem,'id'|'spotNo'>,knownTasks?:TaskLink[]):Promise<TaskLink|undefined>{
-  const matches=(knownTasks||await listTaskLinks(deptId,scene)).filter(item=>item.sceneCode===scene&&(item.sourceTopicObjectId!=null||item.topicObjectId!=null?String(item.sourceTopicObjectId??item.topicObjectId)===spot.id:item.description?.includes(`[专题对象:${spot.id}]`)))
+function indexTaskLinks(tasks:TaskLink[]){
+  const byObject=new Map<string,TaskLink[]>()
+  for(const task of tasks){
+    const source=task.sourceTopicObjectId??task.topicObjectId
+    const ids=source!=null?[String(source)]:Array.from((task.description||'').matchAll(/\[专题对象:([^\]]+)\]/g),match=>match[1]!)
+    for(const id of new Set(ids)){
+      const group=byObject.get(id)||[]
+      group.push(task)
+      byObject.set(id,group)
+    }
+  }
+  return byObject
+}
+async function findTask(deptId:string,scene:LandSceneCode,spot:Pick<LandRecognitionItem,'id'|'spotNo'>):Promise<TaskLink|undefined>{
+  return linkedTask(indexTaskLinks(await listTaskLinks(deptId,scene)),spot)
+}
+function linkedTask(byObject:Map<string,TaskLink[]>,spot:Pick<LandRecognitionItem,'id'|'spotNo'>){
+  const matches=byObject.get(spot.id)||[]
   if(matches.length>1)throw new Error(`专题对象 ${spot.spotNo} 已关联多条任务，请由后台核对，停止再次创建。`)
   return matches[0]
 }

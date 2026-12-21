@@ -22,16 +22,66 @@
       svg { width: 24px; height: 24px; }
     }
   }
-  :is(.kpi-grid .kpi-card strong, .summary-grid .summary-card strong,
-    .summary-cards > article b, .fleet-cards > article b,
-    .summary-strip .summary-card strong > b, .metric-grid > article b,
-    .stat-grid > article b, .stats > article strong, .scene-summary > article b) {
-    color: var(--ui-text); font-size: 34px; line-height: 40px;
-    font-family: var(--ui-font); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+
+// Only numeric strips. Task details and workbench summaries also use metric-grid / summary-strip.
+#app :is(.collection-page .summary-strip, .fleet-cards, .summary-cards,
+    .task-status-metrics, .flight-review .summary-grid, .general-review .stat-grid,
+    .kpi-grid, .ledger .stats, .scene-summary, .service-overview, .metadata-overview) {
+  gap: var(--ui-panel-gap);
+
+  > :is(article, button, .summary-card, .kpi-card), &.metadata-overview > div {
+    box-sizing: border-box;
+    min-width: 0;
+    height: var(--ui-metric-height);
+    min-height: var(--ui-metric-height);
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 1px;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+    background: var(--ui-panel-background);
+    box-shadow: var(--ui-shadow);
+
+    &:has(> i) {
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 13px;
+    }
+    > i + :is(div, span) {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    > span:first-child, > div > span, > span > small {
+      display: block;
+      margin: 0;
+      font: 400 12px/18px var(--ui-font);
+      color: var(--ui-muted);
+      white-space: nowrap;
+    }
+    :is(strong, b) {
+      display: flex;
+      align-items: baseline;
+      align-self: flex-start;
+      gap: 4px;
+      margin: 0;
+      color: var(--ui-text);
+      font: 700 34px/40px var(--ui-font);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    :is(strong, b) > :is(small, em) {
+      margin: 0;
+      color: var(--ui-muted);
+      font: 400 13px/20px var(--ui-font);
+    }
+    // Notes and progress tracks are separate from the units inside the value.
+    > small, > .kpi-track, > div > :is(em, small), > span > p { display: none; }
   }
-  :is(.fleet-cards > article b small, .summary-cards > article b small,
-    .metric-grid > article b small, .summary-strip .summary-card strong > em) {
-    color: var(--ui-muted); font-size: 13px; line-height: 20px; font-weight: 400;
-  }
-  .summary-strip .summary-card strong { line-height: 40px; }
 }

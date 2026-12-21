@@ -5,10 +5,10 @@ import * as Vue from 'vue'
 import {parse,compileScript} from '@vue/compiler-sfc'
 import {renderToString} from '@vue/server-renderer'
 
-const source=readFileSync('src/components/land-supervision/LandShpUploadDialog.vue','utf8').replace('</script>','defineExpose({dataset,parsed,submit,datasetImported,error,uncertain});\n</script>')
+const source=readFileSync('src/components/land-supervision/LandShpUploadDialog.vue','utf8').replace('</script>','defineExpose({dataset,submit,datasetImported,error,uncertain});\n</script>')
 const imports=[],events=[];let saved=[],fail=false
 class ApiBusinessError extends Error{}
-const deps={vue:Vue,'@element-plus/icons-vue':{Upload:Vue.defineComponent({render:()=>null})},'@/stores/user':{useUserStore:()=>({currentUser:{id:'user'},activeDeptId:'2'})},'@/api/client':{ApiBusinessError},'@/api/land-shp-upload':{
+const deps={vue:Vue,'@/components/TopicImageFields.vue':{},'@element-plus/icons-vue':{Upload:Vue.defineComponent({render:()=>null})},'@/stores/user':{useUserStore:()=>({currentUser:{id:'user'},activeDeptId:'2'})},'@/api/client':{ApiBusinessError},'@/api/land-shp-upload':{
   savedLandDatasets:async()=>({records:saved}),
   importLandDataset:async(...args)=>{imports.push(args);if(fail)throw new ApiBusinessError('导入失败');saved=[{id:'10',topicCode:'FOREST_LAW_ENFORCE',datasetName:'范围',featureCount:1,hasTopicObjects:true}];return 1},
   verifyLandDatasetPlacement:async()=>{},

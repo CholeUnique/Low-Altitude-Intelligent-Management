@@ -3,7 +3,7 @@ import { nextTick, ref, watch } from 'vue'
 
 const props = defineProps<{
   open: boolean
-  action: 'enable' | 'disable' | 'delete' | 'restore'
+  action: 'enable' | 'disable' | 'delete' | 'purge' | 'restore'
   subject: string
   target: string
   description: string
@@ -13,7 +13,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ cancel: []; confirm: [] }>()
 const cancelButton = ref<HTMLButtonElement | null>(null)
-const actionLabel = () => props.action === 'enable' ? '启用' : props.action === 'delete' ? '删除' : props.action === 'restore' ? '恢复' : (props.disableLabel || '停用')
+const actionLabel = () => props.action === 'purge' ? '彻底删除' : props.action === 'enable' ? '启用' : props.action === 'delete' ? '删除' : props.action === 'restore' ? '恢复' : (props.disableLabel || '停用')
 
 watch(() => props.open, async (open) => {
   if (open) {
@@ -30,11 +30,11 @@ function cancel() {
 <template>
   <Teleport to="body">
     <div v-if="open" class="status-dialog-mask" @mousedown.self="cancel">
-      <section class="status-dialog" :class="`status-dialog--${action}`" role="alertdialog" aria-modal="true" aria-labelledby="status-dialog-title" aria-describedby="status-dialog-description" @keydown.esc.stop="cancel">
+      <section class="status-dialog" :class="`status-dialog--${action === 'purge' ? 'delete' : action}`" role="alertdialog" aria-modal="true" aria-labelledby="status-dialog-title" aria-describedby="status-dialog-description" @keydown.esc.stop="cancel">
         <div class="status-dialog__heading">
           <span class="status-dialog__icon" aria-hidden="true">{{ action === 'enable' || action === 'restore' ? '✓' : '!' }}</span>
           <div>
-            <small>{{ action === 'delete' ? '删除确认' : action === 'restore' ? '恢复确认' : '状态变更' }}</small>
+            <small>{{ action === 'purge' ? '不可恢复' : action === 'delete' ? '删除确认' : action === 'restore' ? '恢复确认' : '状态变更' }}</small>
             <h2 id="status-dialog-title">确认{{ actionLabel() }}{{ subject }}？</h2>
           </div>
           <button class="status-dialog__close" type="button" aria-label="关闭弹窗" :disabled="busy" @click="cancel">×</button>

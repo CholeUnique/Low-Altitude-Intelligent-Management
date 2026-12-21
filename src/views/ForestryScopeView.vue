@@ -1,67 +1,95 @@
 <script setup lang="ts">
+import { useFillPage } from '@/composables/useFillPage'
 import MapBackgroundControl from '@/components/collection/CollectionBasemapControl.vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Upload, Refresh, Location, Delete, Plus } from '@element-plus/icons-vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import LandOverviewFrame from '@/components/land-supervision/LandOverviewFrame.vue'
+import { ArrowLeft, ArrowRight, Upload, Refresh, Location, Delete, Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
-import { listForestryScopes, getForestryScope, deleteForestryScope, type ForestryScope } from '@/api/forestry-scopes'
-import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
-import { topicRole } from '@/utils/geographic-topic'
+import { drawForestryScope, listForestryScopes, getForestryScope, deleteForestryScope, type ForestryScope } from '@/api/forestry-scopes'
 import type { LandGeometry, LandTopicObject } from '@/types/land-supervision'
 import LandSceneMap from '@/components/land-supervision/LandSceneMap.vue'
 import LandShpUploadDialog from '@/components/land-supervision/LandShpUploadDialog.vue'
-import ManualSpotCreatePanel from '@/workspace-components/spot-identification/ManualSpotCreatePanel.vue'
-import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
-import { getRecognitionSpotPage, reviewRecognitionSpots, type RecognitionSpotCreateResult, type RecognitionSpotItem } from '@/api/recognition-spot'
-import { createTasksFromAbnormals, updateGovernanceTask } from '@/api/governance-task'
-import { startCreatedSpotTask } from '@/utils/start-created-spot-task'
-import { ApiBusinessError } from '@/api/client'
 import '@/styles/land-supervision.scss'
-import '@/styles/land-recognition.scss'
 
-const user=useUserStore(),rows=ref<ForestryScope[]>([]),selected=ref<ForestryScope>(),checked=ref<string[]>([])
-const mapRef=ref<InstanceType<typeof LandSceneMap>>()
-const drawing=ref(false), draft=ref<LandGeometry>(), scenes=ref<SceneDictionaryItem[]>([])
-const coordinates=computed<Array<[number,number]>>(()=>draft.value?.type==='Polygon' ? draft.value.coordinates[0]!.slice(0,-1).map(point=>[point[0]!,point[1]!]) : [])
-const taskSpot=ref<RecognitionSpotItem>(), taskDialog=ref(false), taskBusy=ref(false), taskUncertain=ref(false), taskName=ref(''), taskPriority=ref(1), taskError=ref('')
-function createForestTask(){draft.value=undefined;detailError.value='';mapRef.value?.start('plot')}
-function cancelCreation(){mapRef.value?.stop();draft.value=undefined}
-function drawn(kind:'region'|'plot',geometry:GeoJSON.Polygon){if(kind==='plot')draft.value=geometry as LandGeometry}
-async function spotCreated(result:RecognitionSpotCreateResult){
-  draft.value=undefined
-  try{
-    if(result.spotNos?.length!==1)throw new Error('图斑已保存，但未能唯一确认图斑编号，请在分析管理中核对。')
-    const page=await getRecognitionSpotPage({deptId:user.activeDeptId,sceneCode:'FOREST_LAW_ENFORCE',keyword:result.spotNos[0],pageNum:1,pageSize:20})
-    const matches=page.records.filter(item=>item.spotNo===result.spotNos[0])
-    if(matches.length!==1)throw new Error('图斑已保存，但未能唯一查询到图斑，请在分析管理中核对。')
-    taskSpot.value=matches[0];taskName.value=`${matches[0]!.title}核查`.slice(0,200);taskPriority.value=1;taskError.value='';taskUncertain.value=false;taskDialog.value=true
-  }catch(reason){detailError.value=`图斑已保存，但无法确认任务创建信息：${reason instanceof Error?reason.message:'查询失败'}。请在分析管理中核对，勿重复新增。`}
+const user=useUserStore(),rows=shallowRef<ForestryScope[]>([]),selected=ref<ForestryScope>(),checked=ref<string[]>([])
+const mapPanel = ref<HTMLElement>()
+const listClosed = ref(false)
+const propertiesClosed = ref(false)
+const narrow = ref(false)
+watch(mapPanel, (panel, _, onCleanup) => {
+  if (!panel) return
+  const observer = new ResizeObserver(([entry]) => {
+    if (!entry) return
+    narrow.value = entry.contentRect.width < 660
+  })
+  observer.observe(panel)
+  onCleanup(() => observer.disconnect())
+})
+// 窄屏只展开一侧，优先保留正在查看或绘制的对象。
+watch(narrow, value => {
+  if (!value || listClosed.value || propertiesClosed.value) return
+  if (selected.value || drawing.value || draft.value) listClosed.value = true
+  else propertiesClosed.value = true
+})
+watch(propertiesClosed, closed => {
+  if (narrow.value && !closed) listClosed.value = true
+})
+function toggleList() {
+  listClosed.value = !listClosed.value
+  if (narrow.value && !listClosed.value) propertiesClosed.value = true
 }
-async function confirmTask(){
-  const spot=taskSpot.value;if(!spot||taskBusy.value||taskUncertain.value||!taskName.value.trim())return
-  taskBusy.value=true;taskError.value='';let createdId=''
-  try{
-    const deptId=spot.deptId||user.activeDeptId;if(!deptId)throw new Error('图斑缺少所属部门。')
-    if(spot.handleStatus===-1){const reviewed=await reviewRecognitionSpots({deptId,ids:[spot.id]});if(!reviewed.count)throw new Error('图斑审核未成功，请刷新后核对。');spot.handleStatus=0}
-    if(spot.handleStatus!==0||spot.taskId)throw new Error('图斑状态已变化，请刷新后核对。')
-    const tasks=await createTasksFromAbnormals({deptId,abnormalIds:[spot.id],merge:false,priority:taskPriority.value,startFlow:false})
-    if(tasks.length!==1||!tasks[0]?.id){taskUncertain.value=true;throw new Error('任务创建结果无法确认，请到任务列表核对，勿重复提交。')}
-    const task=tasks[0];createdId=task.id
-    await updateGovernanceTask({id:task.id,deptId:task.deptId||deptId,name:taskName.value.trim()})
-    await startCreatedSpotTask(task,spot.sceneCode,deptId)
-    taskDialog.value=false;window.dispatchEvent(new Event('workflow-todos-changed'));detailError.value='核查任务已创建并启动。'
-  }catch(reason){
-    if(createdId){taskUncertain.value=true;taskError.value=`任务 ${createdId} 已创建，但后续处理失败：${reason instanceof Error?reason.message:'未知错误'}。请到任务列表核对，勿重复提交。`}
-    else{if(!(reason instanceof ApiBusinessError))taskUncertain.value=true;taskError.value=`${reason instanceof Error?reason.message:'创建失败'}${taskUncertain.value?' 请刷新并核对任务，勿重复提交。':''}`}
-  }finally{taskBusy.value=false}
+const mapRef=ref<InstanceType<typeof LandSceneMap>>()
+const drawing=ref(false), draft=ref<LandGeometry>()
+const scopeName = ref(''), remark = ref(''), success = ref(''), saveError = ref('')
+function startScope() {
+  propertiesClosed.value = false
+  selectionVersion++
+  selected.value = undefined
+  detailError.value = ''
+  draft.value = undefined
+  mapRef.value?.start('region')
+}
+function cancelCreation() {
+  mapRef.value?.stop()
+  draft.value = undefined
+  scopeName.value = remark.value = ''
+}
+function drawn(kind: 'region' | 'plot', geometry: GeoJSON.Polygon) {
+  if (kind === 'region') {
+    draft.value = geometry as LandGeometry
+    propertiesClosed.value = false
+  }
+}
+async function saveScope() {
+  const dept = user.activeDeptId
+  if (!dept || busy.value || !canWrite.value || !draft.value || !scopeName.value.trim()) return
+  busy.value = true
+  saveError.value = ''
+  try {
+    const created = await drawForestryScope(dept, scopeName.value, draft.value, remark.value)
+    if (!alive || dept !== user.activeDeptId) return
+    selected.value = created
+    focus.value = created.geometry || draft.value
+    cancelCreation()
+    success.value = '监管范围已新增'
+    keyword.value = ''
+    await load()
+    const index = rows.value.findIndex(item => item.id === created.id)
+    if (index >= 0) pageNum.value = Math.floor(index / pageSize.value) + 1
+  } catch (reason) {
+    saveError.value = reason instanceof Error ? reason.message : '监管范围保存失败'
+  } finally {
+    busy.value = false
+  }
 }
 const keyword=ref(''),loading=ref(false),busy=ref(false),error=ref(''),detailError=ref(''),uploadOpen=ref(false),deleteCandidate=ref<ForestryScope>()
-const focus=ref<LandGeometry>(),services=ref<MapServiceItem[]>([]),imageId=ref('')
-const imagery=computed(()=>services.value.find(item=>String(item.id)===imageId.value))
+const focus=shallowRef<LandGeometry>()
 const canWrite=computed(()=>user.hasPermission('special-analysis'))
 const filtered=computed(()=>rows.value.filter(item=>`${item.name} ${item.objectNo||''} ${item.regionCode||''}`.toLowerCase().includes(keyword.value.trim().toLowerCase())))
-const pageNum=ref(1),pageSize=12
-const pageCount=computed(()=>Math.max(1,Math.ceil(filtered.value.length/pageSize)))
-const pageRows=computed(()=>filtered.value.slice((pageNum.value-1)*pageSize,pageNum.value*pageSize))
+const pageNum=ref(1),pageSize=ref(12), scopeRecords=ref<HTMLElement>()
+useFillPage(scopeRecords, pageNum, pageSize, () => filtered.value.length, undefined, ':scope > article')
+const pageCount=computed(()=>Math.max(1,Math.ceil(filtered.value.length/pageSize.value)))
+const pageRows=computed(()=>filtered.value.slice((pageNum.value-1)*pageSize.value,pageNum.value*pageSize.value))
 watch(keyword,()=>{pageNum.value=1})
 watch(pageCount,count=>{if(pageNum.value>count)pageNum.value=count})
 const checkedSet=computed(()=>new Set(checked.value))
@@ -69,18 +97,46 @@ const mapObjects=computed<LandTopicObject[]>(()=>rows.value.flatMap(item=>item.g
 const missing=computed(()=>rows.value.filter(item=>!item.geometry).length)
 const attributes=computed(()=>{try{const value=JSON.parse(selected.value?.propsJson||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?Object.entries(value):[]}catch{return []}})
 let alive=true,version=0,selectionVersion=0
-function fitAll(){const coordinates=mapObjects.value.flatMap(item=>item.geometry.type==='Polygon'?[item.geometry.coordinates]:item.geometry.coordinates);focus.value=coordinates.length?{type:'MultiPolygon',coordinates}:undefined}
+function fitAll() {
+  void nextTick(() => mapRef.value?.fitObjects())
+}
 async function choose(id:string){
-  const item=rows.value.find(item=>item.id===id);if(!item||busy.value)return
+  const item=rows.value.find(item=>item.id===id);if(!item||busy.value||drawing.value||draft.value)return
+  propertiesClosed.value = false
   const request=++selectionVersion;selected.value=item;detailError.value='';if(item.geometry)focus.value=item.geometry
   try{const detail=await getForestryScope(user.activeDeptId||'',id);if(alive&&request===selectionVersion){selected.value={...item,...detail,geometry:detail.geometry||item.geometry};if(selected.value.geometry)focus.value=selected.value.geometry}}
   catch(reason){if(alive&&request===selectionVersion)detailError.value=reason instanceof Error?reason.message:'属性读取失败'}
 }
-async function load(){
-  const request=++version;loading.value=true;error.value=''
-  try{const result=await listForestryScopes(user.activeDeptId||'');if(!alive||request!==version)return;rows.value=result;checked.value=result.map(item=>item.id);if(selected.value&&!result.some(item=>item.id===selected.value?.id)){selectionVersion++;selected.value=undefined}fitAll();if(selected.value)await choose(selected.value.id)}
-  catch(reason){if(alive&&request===version)error.value=reason instanceof Error?reason.message:'监管范围读取失败'}
-  finally{if(alive&&request===version)loading.value=false}
+async function load(refresh = true) {
+  const request = ++version
+  const deptId = user.activeDeptId || ''
+  loading.value = true
+  error.value = ''
+  let displayed = false
+  function show(items: ForestryScope[]) {
+    if (!alive || request !== version || deptId !== (user.activeDeptId || '') || rows.value === items) return
+    const hidden = new Set(displayed ? rows.value.filter(item => !checkedSet.value.has(item.id)).map(item => item.id) : [])
+    rows.value = items
+    checked.value = displayed && !checked.value.length ? [] : items.filter(item => !hidden.has(item.id)).map(item => item.id)
+    displayed = true
+    if (!selected.value && items.some(item => item.geometry)) fitAll()
+  }
+  try {
+    const result = await listForestryScopes(deptId, {
+      account: user.currentUser, refresh, onPreview: items => { if (!rows.value.length || !refresh || items.some(item => item.geometry)) show(items) },
+    })
+    if (!alive || request !== version || deptId !== (user.activeDeptId || '')) return
+    if (selected.value && !result.some(item => item.id === selected.value?.id)) {
+      selectionVersion++
+      selected.value = undefined
+    }
+    show(result)
+    if (selected.value && refresh) await choose(selected.value.id)
+  } catch (reason) {
+    if (alive && request === version) error.value = reason instanceof Error ? reason.message : '监管范围读取失败'
+  } finally {
+    if (alive && request === version) loading.value = false
+  }
 }
 async function remove(){
   if(!deleteCandidate.value||busy.value||!canWrite.value)return
@@ -88,34 +144,160 @@ async function remove(){
   try{await deleteForestryScope(user.activeDeptId||'',deleteCandidate.value.id);selectionVersion++;selected.value=undefined;deleteCandidate.value=undefined;await load()}
   catch(reason){detailError.value=reason instanceof Error?reason.message:'删除失败'}finally{busy.value=false}
 }
-void load()
-void getSceneDictionary(user.organization.scenes,user.activeDeptId).then(items=>{if(alive)scenes.value=items}).catch(reason=>{if(alive)detailError.value=reason instanceof Error?reason.message:'场景读取失败'})
-void listEnabledMapServices(user.activeDeptId).then(items=>{if(alive)services.value=items.filter(item=>topicRole(item,[])==='imagery')}).catch(()=>{})
+void load(false)
 onBeforeUnmount(()=>{alive=false;version++;selectionVersion++})
 </script>
 <template>
   <section class="land-topic land-regulatory-topic forestry-scopes" aria-label="林业监管对象">
     <p v-if="error" class="land-error" role="alert">{{ error }}</p>
-    <div class="scope-layout">
-      <aside class="land-panel scope-list"><input v-model="keyword" placeholder="搜索名称、编号、区划" aria-label="搜索监管对象"/><label class="scope-all"><input type="checkbox" :checked="rows.length>0&&checked.length===rows.length" :indeterminate="checked.length>0&&checked.length<rows.length" @change="checked=($event.target as HTMLInputElement).checked?rows.map(item=>item.id):[]"/>显示全部范围<button @click="fitAll"><Location/>定位全部</button></label>
-        <div class="scope-records" :aria-busy="loading"><p v-if="loading">正在读取监管范围…</p><p v-else-if="!rows.length">暂无监管范围</p><p v-else-if="!filtered.length">没有匹配的监管对象</p><article v-for="item in pageRows" :key="item.id" :class="{selected:selected?.id===item.id}"><input v-model="checked" type="checkbox" :value="item.id" :aria-label="`显示${item.name}`"/><button @click="choose(item.id)"><b>{{ item.name }}</b><small>{{ item.objectNo }} · {{ item.area==null?'面积未返回':(item.area/(2000/3)).toFixed(2)+'亩' }}</small></button></article></div>
-        <footer v-if="!loading&&filtered.length" class="scope-pagination" aria-label="监管范围分页"><span>共 {{ filtered.length }} 条 · {{ pageNum }} / {{ pageCount }}</span><div><button type="button" :disabled="pageNum<=1" @click="pageNum=Math.max(1,pageNum-1)">上一页</button><button type="button" :disabled="pageNum>=pageCount" @click="pageNum=Math.min(pageCount,pageNum+1)">下一页</button></div></footer>
-      </aside>
-      <main class="scope-map"><LandSceneMap :background-controls="true" ref="mapRef" :draft="draft" :regions="[]" :objects="mapObjects" :tasks="[]" :selected-object-id="selected?.id" :focus="focus" :imagery="imagery" @select-object="choose" @drawing="drawing=$event" @drawn="drawn"/><nav class="land-map-toolbar" aria-label="监管对象地图工具栏"><MapBackgroundControl v-if="mapRef?.map" :map="mapRef.map" @imagery-change="imageId=$event[$event.length-1]||''"/><button class="primary" :disabled="!canWrite||busy||drawing||!!draft" @click="createForestTask"><Plus/>新增违法核查任务</button><button class="primary" :disabled="!canWrite||busy" @click="uploadOpen=true"><Upload/>上传监管范围 SHP</button><button :disabled="loading||busy" @click="load"><Refresh/>刷新</button></nav><p v-if="missing" class="scope-map-warning">{{ missing }} 个对象缺少有效边界，请检查源数据。</p></main>
-      <aside class="land-panel scope-properties"><p v-if="draft && !imageId" class="land-error" role="status">保存图斑前，请在背景影像中选择一个地图服务。</p><ManualSpotCreatePanel v-if="draft" topic-mode fixed-scene scene-code="FOREST_LAW_ENFORCE" :scenes="scenes" :dept-id="user.activeDeptId" :map-services="services" :initial-map-service-ids="imageId ? [imageId] : []" :coordinates="coordinates" @cancel-drawing="cancelCreation" @created="spotCreated"/><template v-else><header><h2>对象属性</h2><button v-if="selected" aria-label="关闭对象属性" @click="selected=undefined;selectionVersion++">×</button></header><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><template v-if="selected"><h3>{{ selected.name }}</h3><dl><dt>对象编号</dt><dd>{{ selected.objectNo||selected.id }}</dd><dt>面积</dt><dd>{{ selected.area==null?'—':(selected.area/(2000/3)).toFixed(2)+' 亩' }}</dd><dt>所属区划</dt><dd>{{ selected.regionCode||'—' }}</dd><dt>数据来源</dt><dd>{{ selected.sourceDesc||selected.sourceType||'—' }}</dd><dt>创建时间</dt><dd>{{ selected.createTime?.replace('T',' ')||'—' }}</dd><template v-for="[key,value] in attributes" :key="key"><dt>{{ key }}</dt><dd>{{ typeof value==='object'?JSON.stringify(value):value??'—' }}</dd></template></dl><p v-if="selected.remark">{{ selected.remark }}</p><footer><button :disabled="!selected.geometry" @click="focus=selected.geometry"><Location/>定位</button><button :disabled="!canWrite||busy" @click="deleteCandidate=selected"><Delete/>删除</button></footer></template><p v-else>请选择地图范围或列表中的监管对象。</p></template></aside>
-    </div>
-    <Teleport to="body"><div v-if="taskDialog" class="land-dialog-mask"><section class="land-dialog forest-task-dialog" role="dialog" aria-modal="true" aria-label="创建林业核查任务"><header><h2>创建核查任务</h2></header><p>图斑已保存。确认后将审核图斑并生成林业核查任务。</p><label>任务名称<input v-model.trim="taskName" maxlength="200" :disabled="taskBusy||taskUncertain"/></label><label>优先级<select v-model.number="taskPriority" :disabled="taskBusy||taskUncertain"><option :value="0">低</option><option :value="1">中</option><option :value="2">高</option></select></label><p v-if="taskError" class="land-error" role="alert">{{ taskError }}</p><footer><button :disabled="taskBusy" @click="taskDialog=false">取消</button><button :disabled="taskBusy||taskUncertain||!taskName.trim()" @click="confirmTask">{{ taskBusy?'正在创建…':'确认创建任务' }}</button></footer></section></div></Teleport>
-    <LandShpUploadDialog :open="uploadOpen" scene-code="FOREST_LAW_ENFORCE" purpose="SCOPE" @close="uploadOpen=false" @imported="load"/>
-    <Teleport to="body"><div v-if="deleteCandidate" class="land-dialog-mask"><section class="land-dialog" role="dialog" aria-modal="true" aria-label="删除林业监管对象"><header><h2>删除监管对象</h2></header><p>确认删除“{{ deleteCandidate.name }}”？删除该专题监管对象后将从地图和列表移除，原始上传数据集保留。</p><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><footer><button :disabled="busy" @click="deleteCandidate=undefined">取消</button><button :disabled="busy" @click="remove">{{ busy?'正在删除…':'确认删除' }}</button></footer></section></div></Teleport>
+    <LandOverviewFrame v-model:collapsed="propertiesClosed" class="scope-layout"
+                       :class="{ 'list-closed': listClosed }" drawer-label="对象属性">
+      <template #toolbar>
+        <nav class="land-map-toolbar" aria-label="监管对象地图工具栏">
+          <MapBackgroundControl v-if="mapRef?.map" :map="mapRef.map"/>
+          <button class="primary" :disabled="!canWrite||!user.activeDeptId||loading||busy||drawing||!!draft" @click="startScope"><Plus/>新增监管范围</button>
+          <button class="primary" :disabled="!canWrite||busy||drawing||!!draft" @click="uploadOpen=true"><Upload/>上传监管范围 SHP</button>
+          <button :disabled="loading||busy||drawing||!!draft" @click="load()"><Refresh/>刷新</button>
+        </nav>
+      </template>
+      <template #default="{ collapsed, host }">
+        <button class="scope-list-toggle" type="button" :aria-expanded="!listClosed"
+                :aria-label="listClosed ? '展开监管对象列表' : '收起监管对象列表'"
+                :title="listClosed ? '展开监管对象列表' : '收起监管对象列表'" @click="toggleList">
+          <ArrowRight v-if="listClosed" /><ArrowLeft v-else />
+        </button>
+        <aside class="land-left-panel land-panel scope-list" :inert="listClosed" :aria-hidden="listClosed"><input v-model="keyword" placeholder="搜索名称、编号、区划" aria-label="搜索监管对象"/><label class="scope-all"><input type="checkbox" :checked="rows.length>0&&checked.length===rows.length" :indeterminate="checked.length>0&&checked.length<rows.length" @change="checked=($event.target as HTMLInputElement).checked?rows.map(item=>item.id):[]"/>显示全部范围<button @click="fitAll"><Location/>定位全部</button></label>
+          <div ref="scopeRecords" class="scope-records" :aria-busy="loading"><p v-if="loading && !rows.length">正在读取监管范围…</p><p v-else-if="!rows.length">暂无监管范围</p><p v-else-if="!filtered.length">没有匹配的监管对象</p><article v-for="item in pageRows" :key="item.id" :class="{selected:selected?.id===item.id}"><input v-model="checked" type="checkbox" :value="item.id" :aria-label="`显示${item.name}`"/><button @click="choose(item.id)"><b>{{ item.name }}</b><small>{{ item.objectNo }} · {{ item.area==null?'面积未返回':(item.area/(2000/3)).toFixed(2)+'亩' }}</small></button></article></div>
+          <footer v-if="filtered.length" class="scope-pagination" aria-label="监管范围分页">
+            <div class="page-record-count">
+              <span>共 <b>{{ filtered.length }}</b> 条记录</span>
+              <span>每页显示 <b>{{ pageSize }}</b> 条</span>
+            </div>
+            <div class="scope-page-controls">
+              <button type="button" :disabled="pageNum <= 1" @click="pageNum--">上一页</button>
+              <span aria-live="polite"><b>{{ pageNum }}</b> / {{ pageCount }}</span>
+              <button type="button" :disabled="pageNum >= pageCount" @click="pageNum++">下一页</button>
+            </div>
+          </footer>
+        </aside>
+        <main ref="mapPanel" class="land-map-panel scope-map"><LandSceneMap :background-controls="true" ref="mapRef" :draft="draft" :regions="[]" :objects="mapObjects" :tasks="[]" :selected-object-id="selected?.id" :focus="focus" @select-object="choose" @drawing="drawing=$event" @drawn="drawn"/></main>
+        <p v-if="loading && rows.length" class="scope-map-warning">正在更新监管范围…</p><p v-else-if="missing && !error" class="scope-map-warning">{{ missing }} 个对象缺少有效边界，请检查源数据。</p>
+        <aside class="land-right-panel" :inert="collapsed" :aria-hidden="collapsed">
+          <div class="land-panel scope-properties">
+          <form v-if="draft || drawing" class="scope-create" @submit.prevent="saveScope">
+            <header><h2>新增监管范围</h2><button type="button" :disabled="busy" @click="cancelCreation">取消</button></header>
+            <template v-if="drawing">
+              <p>在地图上点击至少三个顶点，右键完成，Esc 取消。</p>
+              <footer><button type="button" class="primary" @click="mapRef?.finish()">完成绘制</button></footer>
+            </template>
+            <template v-else>
+              <label>范围名称<input v-model="scopeName" required :disabled="busy" placeholder="请输入监管范围名称" /></label>
+              <label>备注<textarea v-model="remark" rows="4" :disabled="busy" placeholder="选填" /></label>
+              <footer>
+                <button type="button" :disabled="busy" @click="startScope">重新绘制</button>
+                <button class="primary" type="submit" :disabled="busy || !scopeName.trim()">{{ busy ? '正在保存…' : '保存监管范围' }}</button>
+              </footer>
+            </template>
+          </form>
+          <template v-else><header><h2>对象属性</h2><button v-if="selected" aria-label="关闭对象属性" @click="selected=undefined;selectionVersion++">×</button></header><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><template v-if="selected"><h3>{{ selected.name }}</h3><dl><dt>对象编号</dt><dd>{{ selected.objectNo||selected.id }}</dd><dt>面积</dt><dd>{{ selected.area==null?'—':(selected.area/(2000/3)).toFixed(2)+' 亩' }}</dd><dt>所属区划</dt><dd>{{ selected.regionCode||'—' }}</dd><dt>数据来源</dt><dd>{{ selected.sourceDesc||selected.sourceType||'—' }}</dd><dt>创建时间</dt><dd>{{ selected.createTime?.replace('T',' ')||'—' }}</dd><template v-for="[key,value] in attributes" :key="key"><dt>{{ key }}</dt><dd>{{ typeof value==='object'?JSON.stringify(value):value??'—' }}</dd></template></dl><p v-if="selected.remark">{{ selected.remark }}</p><footer><button :disabled="!selected.geometry" @click="focus=selected.geometry"><Location/>定位</button><button :disabled="!canWrite||busy" @click="deleteCandidate=selected"><Delete/>删除</button></footer></template><p v-else>请选择地图范围或列表中的监管对象。</p></template>
+          </div>
+        </aside>
+        <OperationToast v-model="success" type="success" />
+        <OperationToast v-model="saveError" type="error" />
+        <LandShpUploadDialog :host="host" :open="uploadOpen" scene-code="FOREST_LAW_ENFORCE" purpose="SCOPE" @close="uploadOpen=false" @imported="load()"/>
+        <Teleport :to="host || 'body'"><div v-if="deleteCandidate" class="land-dialog-mask"><section class="land-dialog" role="dialog" aria-modal="true" aria-label="删除林业监管对象"><header><h2>删除监管对象</h2></header><p>确认删除“{{ deleteCandidate.name }}”？删除该专题监管对象后将从地图和列表移除，原始上传数据集保留。</p><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><footer><button :disabled="busy" @click="deleteCandidate=undefined">取消</button><button :disabled="busy" @click="remove">{{ busy?'正在删除…':'确认删除' }}</button></footer></section></div></Teleport>
+      </template>
+    </LandOverviewFrame>
   </section>
 </template>
 <style scoped>
-.forest-task-dialog label{display:grid;gap:6px;margin:12px 0}.forest-task-dialog input,.forest-task-dialog select{padding:8px;background:#0b293b;color:#e3f3fa;border:1px solid #426d82;border-radius:5px}.forestry-scopes{display:flex;flex-direction:column;min-height:0;gap:12px;padding:12px}.scope-layout{display:grid;grid-template-columns:250px minmax(0,1fr) 280px;gap:12px;flex:1;min-height:0}.scope-list{display:flex;flex-direction:column;gap:12px;min-height:0}.scope-all{display:flex;align-items:center;gap:5px;font-size:12px}.scope-all button{margin-left:auto;padding:5px}.scope-records{flex:1;min-height:0;overflow:auto;scrollbar-width:none}.scope-records article{display:flex;align-items:center;gap:8px;border:1px solid #6cb6d337;border-radius:8px;margin-bottom:8px;padding:8px}.scope-records article.selected{border-color:#52d7e5;background:#18596a}.scope-records article>button{min-width:0;flex:1;display:grid;gap:5px;text-align:left;border:0;background:transparent;padding:2px;overflow-wrap:anywhere}.scope-records small{font-size:11px;color:#a3c5d5}.scope-map{position:relative;min-width:0;min-height:350px;overflow:hidden;border-radius:12px;border:1px solid #75b8d145}.scope-map-warning{position:absolute;left:12px;bottom:40px;z-index:500;background:#132e3eef;padding:8px;color:#ffc77e;font-size:12px}.scope-properties{overflow:auto;scrollbar-width:none}.scope-properties header{display:flex;justify-content:space-between;align-items:center}.scope-properties h2{font-size:15px;margin:0}.scope-properties h3{font-size:14px;overflow-wrap:anywhere}.scope-properties dl{display:grid;grid-template-columns:85px minmax(0,1fr);gap:10px 8px;font-size:12px}.scope-properties dt{color:#a5c9d5}.scope-properties dd{margin:0;overflow-wrap:anywhere;color:#e0f5fa}.scope-properties footer{display:flex;gap:8px}.scope-properties svg,.scope-all svg{width:15px;height:15px;vertical-align:middle;margin-right:4px}@media(max-width:1200px){.scope-layout{grid-template-columns:210px minmax(0,1fr)}.scope-properties{grid-column:1/-1;max-height:300px}}@media(max-width:700px){.forestry-scopes{overflow:auto}.scope-layout{display:flex;flex-direction:column}.scope-list{max-height:350px}.scope-map{min-height:450px}}
+.scope-create input,.scope-create textarea{box-sizing:border-box;width:100%;font:inherit;resize:vertical}.scope-create label{display:grid;gap:6px;margin:12px 0}.scope-create input,.scope-create textarea{padding:8px;background:#0b293b;color:#e3f3fa;border:1px solid #426d82;border-radius:5px}.forestry-scopes{display:flex;flex-direction:column;min-height:0;gap:var(--ui-panel-gap);padding:var(--ui-panel-gap)}
+.scope-list{display:flex;flex-direction:column;gap:12px;min-height:0}.scope-all{display:flex;align-items:center;gap:5px;font-size:12px}.scope-all button{margin-left:auto;padding:5px}.scope-records{flex:1;min-height:0;overflow:auto;scrollbar-width:none}.scope-records article{display:flex;align-items:center;gap:8px;border:1px solid #6cb6d337;border-radius:8px;margin-bottom:8px;padding:8px}.scope-records article.selected{border-color:#52d7e5;background:#18596a}.scope-records article>button{min-width:0;flex:1;display:grid;gap:5px;text-align:left;border:0;background:transparent;padding:2px;overflow-wrap:anywhere}.scope-records small{font-size:11px;color:#a3c5d5}.scope-properties{overflow:auto;scrollbar-width:none}.scope-properties header{display:flex;justify-content:space-between;align-items:center}.scope-properties h2{font-size:15px;margin:0}.scope-properties h3{font-size:14px;overflow-wrap:anywhere}.scope-properties dl{display:grid;grid-template-columns:85px minmax(0,1fr);gap:10px 8px;font-size:12px}.scope-properties dt{color:#a5c9d5}.scope-properties dd{margin:0;overflow-wrap:anywhere;color:#e0f5fa}.scope-properties footer{display:flex;gap:8px}.scope-properties svg,.scope-all svg{width:15px;height:15px;vertical-align:middle;margin-right:4px}
 .scope-records{scrollbar-width:thin;scrollbar-color:#4c879c #0a2635;padding-right:3px}
 .scope-records::-webkit-scrollbar{width:7px}
 .scope-records::-webkit-scrollbar-track{background:#0a2635;border-radius:5px}
 .scope-records::-webkit-scrollbar-thumb{background:#4c879c;border:1px solid #0a2635;border-radius:5px}
-.scope-pagination{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none;color:#9dc5d4;font-size:11px}
-.scope-pagination>div{display:flex;gap:5px}
-.scope-pagination button{padding:5px 7px;border:1px solid #426d82;border-radius:5px;background:#0b293b;color:#d4edf5;font:inherit;cursor:pointer}.scope-pagination button:disabled{opacity:.4;cursor:default}
+.scope-pagination {
+  display: grid;
+  flex: none;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-divider);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.scope-pagination .page-record-count {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+}
+.scope-page-controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-muted);
+}
+.scope-page-controls b { color: #68e6ff; }
+.scope-page-controls button { padding: 5px 10px; font: inherit; border-radius: 6px; }
+.scope-page-controls button:first-child { justify-self: start; }
+.scope-page-controls button:last-child { justify-self: end; }
+.scope-layout {
+  --list-width: min(clamp(250px, 18vw, 300px), 100% - 84px);
+  --list-edge: calc(var(--list-width) + var(--gap));
+  --legend-space: 0px;
+}
+.scope-layout.list-closed { --list-edge: 0px; }
+.scope-layout:has(.land-map-legend) { --legend-space: 120px; }
+.scope-map :deep(.land-map-legend) { max-height: 108px; overflow: auto; }
+.scope-layout .scope-list {
+  position: absolute;
+  inset: var(--gap) auto calc(var(--legend-space) + var(--gap)) var(--gap);
+  width: var(--list-width);
+  z-index: 600;
+  background: var(--ui-glass, #103745ed);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 6px 24px #00142140;
+  transition: transform var(--ui-panel-motion);
+}
+.list-closed .scope-list { transform: translateX(calc(-100% - var(--gap))); pointer-events: none; }
+.scope-layout .scope-list-toggle {
+  position: absolute;
+  z-index: 610;
+  left: var(--list-edge);
+  top: calc(var(--gap) + 10px);
+  width: 24px;
+  height: 44px;
+  padding: 0;
+  background: #103745ee;
+  border-radius: 0 7px 7px 0;
+  border-left: none;
+  transition: left var(--ui-panel-motion);
+}
+.scope-list-toggle svg { width: 12px; }
+.forestry-scopes .scope-layout .land-right-panel { grid-template-rows: minmax(0, 1fr); }
+.forestry-scopes .scope-layout :deep(.overview-actions) {
+  max-width: calc(100% - var(--list-edge) - var(--edge) - 70px);
+}
+.scope-map-warning {
+  position: absolute;
+  left: 50%;
+  bottom: var(--gap);
+  transform: translateX(-50%);
+  background: #132e3eef;
+  padding: 8px;
+  color: #ffc77e;
+  font-size: 12px;
+  pointer-events: none;
+}
+@container (max-width: 1260px) {
+  .forestry-scopes .scope-layout :deep(.overview-actions) { left: var(--gap); right: auto; max-width: calc(100% - 2 * var(--gap)); }
+  .forestry-scopes .scope-layout :is(.scope-list, .land-right-panel) { top: 74px; }
+  .forestry-scopes .scope-layout .scope-list-toggle,
+  .forestry-scopes .scope-layout :deep(.overview-drawer-toggle) { top: 84px; }
+}
+@container (max-width: 660px) {
+  .forestry-scopes .scope-layout :is(.scope-list, .land-right-panel) { top: 124px; }
+  .forestry-scopes .scope-layout .scope-list-toggle,
+  .forestry-scopes .scope-layout :deep(.overview-drawer-toggle) { top: 134px; }
+}
 </style>

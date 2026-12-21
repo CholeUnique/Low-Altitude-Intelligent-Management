@@ -213,11 +213,17 @@ export async function getFlightReviewTasks(deptId: string | undefined, pageNum: 
   }))
 }
 
-export async function getFlightReviewMedia(taskId: string, pageNum: number, pageSize = 200, deptId?: string) {
-  const data = await apiClient.post<never, RawPage>('/v1/uav/flight-task/media/page', { taskId, pageNum, pageSize, deptId })
+export async function getFlightReviewPlanMedia(query: {
+  planId: string
+  deptId?: string
+  mediaType: 'PHOTO' | 'VIDEO'
+  pageNum: number
+  pageSize: number
+}, signal: AbortSignal) {
+  const data = await apiClient.post<never, RawPage>('/v1/uav/flight-task/media/page', query, { signal })
   return page(data, (item): FlightReviewMedia => ({
-    id: value(item, 'id'),
-    taskId,
+    id: value(item, 'id') || value(item, 'mediaId'),
+    taskId: value(item, 'flightTaskId') || value(item, 'taskId'),
     fileName: value(item, 'fileName'),
     type: value(item, 'type'),
     thumbnailUrl: value(item, 'thumbnailUrl'),

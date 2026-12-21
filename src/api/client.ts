@@ -89,9 +89,15 @@ export class ApiBusinessError extends Error {
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 15000,
-  transformResponse: [(data: unknown) => {
+  transformResponse: [(data: unknown, _headers: unknown, status?: number) => {
     if (typeof data !== 'string' || !data) return data
-    return parseJsonWithSafeIntegers(data)
+    try {
+      return parseJsonWithSafeIntegers(data)
+    } catch {
+      // 网关可能返回 HTML 错误页，保留 Axios 的 HTTP 状态与错误拦截流程。
+      if (status && status >= 400) return undefined
+      throw new Error('服务返回了非 JSON 响应，请检查接口地址和网关配置。')
+    }
   }],
 })
 

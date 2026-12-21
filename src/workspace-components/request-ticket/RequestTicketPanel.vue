@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFillPage } from '@/composables/useFillPage'
 import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
 import FilterActions from '@/components/FilterActions.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -26,9 +27,16 @@ const summaryCounts = ref<{ total?: number; pending?: number; running?: number; 
 const total = ref(0)
 const pageNum = ref(1)
 const pageSize = ref(10)
+const ticketTable = ref<HTMLElement>()
+useFillPage(ticketTable, pageNum, pageSize, () => total.value, loadPage)
 const loading = ref(false)
 const error = ref('')
 const message = ref('')
+const messageType = ref<'success' | 'error'>('error')
+function notify(text: string, type: 'success' | 'error' = 'error') {
+  messageType.value = type
+  message.value = text
+}
 const detail = ref<RequestTicket>()
 const showCreate = ref(false)
 const submitting = ref(false)
@@ -94,7 +102,9 @@ function formatTime(value?: string) {
 function toTimestamp(value: string) { return value ? new Date(value).getTime() : undefined }
 function displayCount(value?: number) { return value === undefined ? '--' : value }
 
+let pageRequest = 0
 async function loadPage() {
+  const request = ++pageRequest
   loading.value = true
   error.value = ''
   try {
@@ -106,14 +116,16 @@ async function loadPage() {
       priority: appliedFilters.priority === '' ? undefined : Number(appliedFilters.priority),
       status: appliedFilters.status === '' ? undefined : Number(appliedFilters.status),
     })
+    if (request !== pageRequest) return
     records.value = data.records
     total.value = data.total
   } catch (reason) {
+    if (request !== pageRequest) return
     records.value = []
     total.value = 0
     error.value = reason instanceof Error ? reason.message : '工单列表加载失败'
   } finally {
-    loading.value = false
+    if (request === pageRequest) loading.value = false
   }
 }
 
@@ -169,8 +181,8 @@ function requestTicketScope(): RequestTicketScope | undefined {
 }
 
 async function submitTicket() {
-  if (!form.name.trim() || !form.type) { message.value = '请填写工单名称并选择工单类型'; return }
-  if (form.startTime && form.endTime && toTimestamp(form.startTime)! > toTimestamp(form.endTime)!) { message.value = '结束时间不能早于开始时间'; return }
+  if (!form.name.trim() || !form.type) { notify('请填写工单名称并选择工单类型'); return }
+  if (form.startTime && form.endTime && toTimestamp(form.startTime)! > toTimestamp(form.endTime)!) { notify('结束时间不能早于开始时间'); return }
   submitting.value = true
   message.value = ''
   try {
@@ -183,27 +195,27 @@ async function submitTicket() {
       scope,
     })
     showCreate.value = false
-    message.value = '需求工单提交成功'
+    notify('需求工单提交成功', 'success')
     pageNum.value = 1
     await Promise.all([loadPage(), loadSummary()])
-  } catch (reason) { message.value = reason instanceof Error ? reason.message : '需求工单提交失败' }
+  } catch (reason) { notify(reason instanceof Error ? reason.message : '需求工单提交失败') }
   finally { submitting.value = false }
 }
 
 async function openDetail(id: string) {
   message.value = ''
   try { detail.value = await getRequestTicketDetail(id) }
-  catch (reason) { message.value = reason instanceof Error ? reason.message : '工单详情加载失败' }
+  catch (reason) { notify(reason instanceof Error ? reason.message : '工单详情加载失败') }
 }
 
 async function removeTicket(ticket: RequestTicket) {
   if (!window.confirm(`确定删除需求工单“${ticket.name}”吗？`)) return
   try {
     await deleteRequestTicket(ticket.id)
-    message.value = '需求工单已删除'
+    notify('需求工单已删除', 'success')
     if (records.value.length === 1 && pageNum.value > 1) pageNum.value -= 1
     await Promise.all([loadPage(), loadSummary()])
-  } catch (reason) { message.value = reason instanceof Error ? reason.message : '删除需求工单失败' }
+  } catch (reason) { notify(reason instanceof Error ? reason.message : '删除需求工单失败') }
 }
 
 onMounted(() => void loadInitial())
@@ -217,9 +229,9 @@ onMounted(() => void loadInitial())
       <article><i>↗</i><div><span>执行中</span><b>{{ displayCount(summaryCounts.running) }}<small>条</small></b><em>按计划推进中的工单</em></div></article>
       <article><i>✓</i><div><span>已完成</span><b>{{ displayCount(summaryCounts.completed) }}<small>条</small></b><em>可查看历史执行记录</em></div></article>
     </section>
-    <section class="ticket-card filters-card"><header><b>筛选工单</b></header><div class="filter-grid"><label><span>工单名称</span><input class="ui-filter-search" v-model="filters.name" placeholder="搜索工单名称" @keyup.enter="applyFilters" /></label><label><span>工单类型</span><ElSelect class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.type"><ElOption value="" label="全部类型" /><ElOption v-for="item in types" :key="item.id" :value="item.name" :label="String(item.name)" /></ElSelect></label><label><span>优先级</span><ElSelect class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.priority"><ElOption value="" label="全部优先级" /><ElOption value="0" label="高" /><ElOption value="1" label="中" /><ElOption value="2" label="低" /></ElSelect></label><label><span>工单状态</span><ElSelect class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.status"><ElOption value="" label="全部状态" /><ElOption value="0" label="待执行" /><ElOption value="1" label="执行中" /><ElOption value="2" label="已完成" /><ElOption value="3" label="已关闭" /></ElSelect></label><FilterActions @query="applyFilters" @reset="resetFilters" /><button class="create-ticket-button" type="button" @click="openCreate"><span aria-hidden="true">＋</span> 新建工单</button></div></section>
-    <section class="ticket-card table-card"><header><div><b>工单列表</b><span>共 {{ total }} 条结果</span></div></header><div class="table-wrap"><table><thead><tr><th>工单编号</th><th>工单名称</th><th>工单描述</th><th>工单类型</th><th>优先级</th><th>状态</th><th>工单期限</th><th>操作</th></tr></thead><tbody><tr v-for="ticket in records" :key="ticket.id"><td><b class="number">{{ ticket.number || ticket.id }}</b></td><td><b>{{ ticket.name }}</b><small>{{ ticket.createByName || '--' }}</small></td><td class="description">{{ ticket.description || '--' }}</td><td><span class="type-tag">{{ typeLabel(ticket.type) }}</span></td><td><span class="priority" :class="`p-${ticket.priority}`">{{ priorityLabel(ticket.priority) }}</span></td><td><span class="status" :class="`s-${ticket.status}`">{{ statusLabel(ticket.status) }}</span></td><td>{{ formatTime(ticket.startTime) }}<br />至 {{ formatTime(ticket.endTime) }}</td><td><button type="button" @click="openDetail(ticket.id)">查看</button><button type="button" class="danger" @click="removeTicket(ticket)">删除</button></td></tr><tr v-if="loading"><td colspan="8" class="empty-row">正在加载需求工单…</td></tr><tr v-else-if="error"><td colspan="8" class="empty-row error">{{ error }}</td></tr><tr v-else-if="!records.length"><td colspan="8" class="empty-row">暂无符合条件的需求工单</td></tr></tbody></table></div><footer><span>第 {{ pageNum }} / {{ pageCount }} 页，共 {{ total }} 条</span><div><button :disabled="pageNum <= 1" @click="changePage(pageNum - 1)">‹</button><b>{{ pageNum }}</b><button :disabled="pageNum >= pageCount" @click="changePage(pageNum + 1)">›</button></div></footer></section>
-    <p v-if="message" class="ticket-message" @click="message = ''">{{ message }}</p>
+    <section class="ticket-card filters-card" aria-label="筛选工单"><div class="filter-grid"><label><input aria-label="工单名称" class="ui-filter-search" v-model="filters.name" placeholder="搜索工单名称" @keyup.enter="applyFilters" /></label><label><ElSelect aria-label="工单类型" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.type"><ElOption value="" label="全部类型" /><ElOption v-for="item in types" :key="item.id" :value="item.name" :label="String(item.name)" /></ElSelect></label><label><ElSelect aria-label="优先级" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.priority"><ElOption value="" label="全部优先级" /><ElOption value="0" label="高" /><ElOption value="1" label="中" /><ElOption value="2" label="低" /></ElSelect></label><label><ElSelect aria-label="工单状态" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.status"><ElOption value="" label="全部状态" /><ElOption value="0" label="待执行" /><ElOption value="1" label="执行中" /><ElOption value="2" label="已完成" /><ElOption value="3" label="已关闭" /></ElSelect></label><FilterActions @query="applyFilters" @reset="resetFilters" /><button class="create-ticket-button" type="button" @click="openCreate"><span aria-hidden="true">＋</span> 新建工单</button></div></section>
+    <section class="ticket-card table-card"><header><div><b>工单列表</b><span>共 {{ total }} 条结果</span></div></header><div ref="ticketTable" :aria-busy="loading" class="table-wrap"><table data-record-table="tickets"><thead><tr><th>工单编号</th><th>工单名称</th><th>工单描述</th><th>工单类型</th><th>优先级</th><th>状态</th><th>工单期限</th><th>操作</th></tr></thead><tbody><tr v-for="ticket in records" :key="ticket.id"><td><b class="number">{{ ticket.number || ticket.id }}</b></td><td><b>{{ ticket.name }}</b><small>{{ ticket.createByName || '--' }}</small></td><td class="description">{{ ticket.description || '--' }}</td><td><span class="type-tag">{{ typeLabel(ticket.type) }}</span></td><td><span class="priority" :class="`p-${ticket.priority}`">{{ priorityLabel(ticket.priority) }}</span></td><td><span class="status" :class="`s-${ticket.status}`">{{ statusLabel(ticket.status) }}</span></td><td>{{ formatTime(ticket.startTime) }}<br />至 {{ formatTime(ticket.endTime) }}</td><td><button type="button" @click="openDetail(ticket.id)">查看</button><button type="button" class="danger" @click="removeTicket(ticket)">删除</button></td></tr><tr v-if="loading"><td colspan="8" class="empty-row">正在加载需求工单…</td></tr><tr v-else-if="error"><td colspan="8" class="empty-row error">{{ error }}</td></tr><tr v-else-if="!records.length"><td colspan="8" class="empty-row">暂无符合条件的需求工单</td></tr></tbody></table></div><footer><span class="page-record-count">共 <b>{{ total }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span><div><span>第 {{ pageNum }} / {{ pageCount }} 页</span><button :disabled="pageNum <= 1" @click="changePage(pageNum - 1)">‹</button><b>{{ pageNum }}</b><button :disabled="pageNum >= pageCount" @click="changePage(pageNum + 1)">›</button></div></footer></section>
+    <OperationToast v-model="message" :type="messageType" />
 
     <div v-if="showCreate" class="modal-mask" @click.self="showCreate = false">
       <form class="ticket-modal create-modal" @submit.prevent="submitTicket">

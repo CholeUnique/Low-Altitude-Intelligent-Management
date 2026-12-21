@@ -20,6 +20,7 @@
     "test:workflow-display": "node scripts/forestry-workflow.test.mjs && node scripts/workflow-display.test.mjs",
     "test:task-detail": "node scripts/task-detail-readonly.test.mjs",
     "test:task-list": "node scripts/task-list-department-filter.test.mjs",
+    "test:operation-log": "node scripts/operation-log-labels.test.mjs",
     "test:monitor-topics": "node scripts/monitor-scene-parity.test.mjs && node scripts/monitor-scene-contract.test.mjs && node scripts/monitor-scene-filter.test.mjs && node scripts/reclamation-monitor-defaults.test.mjs && node scripts/reclamation-monitor-status.test.mjs && node scripts/supply-monitor-todo.test.mjs && node scripts/supply-topic-route.test.mjs && node scripts/scene-task-map.test.mjs && node scripts/monitor-range.test.mjs && node scripts/monitor-photos.test.mjs",
     "test:task-overview": "node scripts/task-overview-filters.test.mjs",
     "test:forestry-scopes": "node scripts/forestry-scopes.test.mjs && node scripts/land-shp-dialog.test.mjs",

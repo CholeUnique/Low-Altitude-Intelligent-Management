@@ -6,13 +6,101 @@ import {parse,compileScript} from '@vue/compiler-sfc'
 function compile(file,deps,expose){const module={exports:{}};const source=readFileSync(file,'utf8').replace('</script>',`defineExpose({${expose}})\n</script>`);const code=compileScript(parse(source).descriptor,{id:file}).content;new Function('require','module','exports',ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert(name in deps,name);return deps[name]},module,module.exports);return module.exports.default}
 const user=Vue.reactive({activeDeptId:'2',currentUser:{id:'u',role:'USER',deptList:[{deptId:'2',deptName:'本部门'}]}}),calls=[]
 const resource={id:'123',deptId:'2',title:'图斑',deleted:0,handleStatus:0}
-const deps={vue:Vue,'@/stores/user':{useUserStore:()=>user},'@/api/account-management':{getDepartmentList:async()=>[{id:'2',name:'本部门'},{id:'3',name:'其他部门',status:0}]},'@/api/admin-resources':{adminResourcePage:async(kind,input)=>{calls.push({kind,input});return {records:[resource],total:22}},adminResourceDetail:async(kind,id,dept)=>({id,deptId:dept,title:'图斑'}),deleteAdminResource:async(kind,id,dept)=>calls.push({action:'delete',kind,id,dept}),restoreAdminResource:async(kind,id,dept)=>calls.push({action:'restore',kind,id,dept}),forceAdminTaskStatus:async(id,dept,status,reason)=>calls.push({action:'status',id,dept,status,reason})}}
+const deps={vue:Vue,'@/api/forestry-scopes':{FORESTRY_TOPIC:'FOREST_LAW_ENFORCE'},'@/composables/useFillPage':{useFillPage(){}},'@/stores/user':{useUserStore:()=>user},'@/api/account-management':{getDepartmentList:async()=>[{id:'2',name:'本部门'},{id:'3',name:'其他部门',status:0}]},'@/api/admin-resources':{adminResourcePage:async(kind,input)=>{calls.push({kind,input});return {records:[resource],total:22}},adminResourceDetail:async(kind,id,dept)=>({id,deptId:dept,title:'图斑'}),deleteAdminResource:async(kind,id,dept)=>calls.push({action:'delete',kind,id,dept}),restoreAdminResource:async(kind,id,dept)=>calls.push({action:'restore',kind,id,dept}),forceAdminTaskStatus:async(id,dept,status,reason)=>calls.push({action:'status',id,dept,status,reason})}}
 deps['@/components/StatusConfirmDialog.vue']={default:{}}
-const component=compile('src/components/AdminResourceManagementPanel.vue',deps,'deptId,rows,load,mutate,openStatus,saveStatus,targetStatus,reason,statusTarget,departments,error,page,changePage');component.render=()=>null
+Object.assign(deps, {
+  '@/api/client': { ApiBusinessError: class extends Error {} },
+  '@/api/scene': { getBizSceneList: async () => [] },
+  '@/api/task-workflow': { getTaskWorkflow: async () => ({}) },
+  '@/api/monitor': {},
+  '@/utils/task-list-workflow': { projectTaskListWorkflow: task => task },
+  '@/utils/reclamation-monitor-status': {},
+  '@/utils/monitor-scene': { isMonitorScene: () => false },
+})
+const purgeCalls=[]
+const adapter={exports:{}}
+const code=ts.transpileModule(readFileSync('src/api/admin-resources.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+new Function('require','exports',code)(()=>({apiClient:{post:async(path,body)=>{purgeCalls.push({path,body})}}}),adapter.exports)
+deps['@/api/admin-resources'].purgeAdminResource=adapter.exports.purgeAdminResource
+const component=compile('src/components/AdminResourceManagementPanel.vue',deps,'category,switchCategory,sceneCode,changeDept,resetFilters,statusFilter,deletedFilter,selectedIds,keyword,purgeTarget,confirmPurge,notice,deptId,rows,load,mutate,openStatus,saveStatus,targetStatus,reason,statusTarget,departments,error,page,changePage');component.render=()=>null
 const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null});let vm;const resourceKind=Vue.ref('abnormal');const app=renderer.createApp({render:()=>Vue.h(component,{kind:resourceKind.value,ref:x=>vm=x})});globalThis.window={confirm:()=>true};app.mount({});const flush=async()=>{for(let i=0;i<10;i++){await Promise.resolve();await Vue.nextTick()}};await flush()
 assert.equal(calls[0].input.deptId,'2');assert.equal(calls[0].input.pageSize,10);vm.changePage(1);await flush();assert.equal(calls.at(-1).input.pageNum,2);assert.equal(calls.at(-1).input.pageSize,10);vm.changePage(1);await flush();vm.changePage(1);await flush();assert.equal(vm.page,3,'不可超过最后一页');vm.changePage(-1);await flush();assert.equal(vm.page,2);await vm.mutate(resource,false);assert.deepEqual(calls.find(x=>x.action==='delete'),{action:'delete',kind:'abnormal',id:'123',dept:'2'})
 vm.deptId='3';await vm.load();assert.match(vm.error,/部门身份已变化/);assert(!calls.some(x=>x.input?.deptId==='3'))
 user.currentUser.role='ADMIN';await flush();assert.deepEqual(vm.departments.map(x=>x.deptId),['2','3'],'管理员可选择全部部门，包括停用部门');vm.deptId='3';await vm.load();assert.equal(calls.at(-1).input.deptId,'3')
 await vm.mutate({...resource,deptId:'3',deleted:1,deletedTime:'2026-12-01',recoverable:false},true);assert(!calls.some(x=>x.action==='restore'),'历史不可恢复数据不能提交恢复')
 resourceKind.value='task';await flush();vm.openStatus({id:'123',deptId:'2',taskStatus:0,name:'测试任务'});vm.targetStatus=1;vm.reason='修正状态';await vm.saveStatus();assert.deepEqual(calls.find(x=>x.action==='status'),{action:'status',id:'123',dept:'2',status:1,reason:'修正状态'})
+vm.purgeTarget=vm.rows[0]
+await vm.confirmPurge()
+assert.equal(purgeCalls.length,0,'正常记录不能彻底删除')
+for(const kind of ['task','abnormal']){
+  resourceKind.value=kind
+  await flush()
+  const id='9223372036854775801'
+  vm.rows=[{...resource,id,deleted:1,recoverable:false,deptId:'3'}]
+  vm.purgeTarget=vm.rows[0]
+  const previous=purgeCalls.length
+  await vm.confirmPurge()
+  assert.equal(purgeCalls.length,previous,'禁止跨部门提交')
+  vm.rows=[{...resource,id,deleted:1,recoverable:false}]
+  vm.purgeTarget=vm.rows[0]
+  await Promise.all([vm.confirmPurge(),vm.confirmPurge()])
+  assert.equal(purgeCalls.length,previous+1,'避免重复提交')
+  assert.deepEqual(purgeCalls.at(-1),{path:'/v1/biz/'+kind+'/admin/purge',body:{id,deptId:'2'}})
+  assert.equal(vm.purgeTarget,undefined)
+  assert.match(vm.notice,/已彻底删除/)
+}
+resourceKind.value='abnormal'
+await flush()
+vm.selectedIds=['123']
+vm.keyword='旧关键词'
+vm.sceneCode='LAND_SUPPLY_POST_SUPERVISE'
+vm.statusFilter=1
+vm.category='scope'
+vm.switchCategory()
+await flush()
+assert.equal(calls.at(-1).kind,'scope')
+assert.equal(vm.sceneCode,'FOREST_LAW_ENFORCE')
+assert.equal(vm.statusFilter,'')
+vm.resetFilters()
+await flush()
+assert.equal(calls.at(-1).input.sceneCode,'FOREST_LAW_ENFORCE')
+vm.changeDept()
+await flush()
+assert.equal(vm.sceneCode,'FOREST_LAW_ENFORCE')
+assert.deepEqual(vm.selectedIds,[])
+assert.equal(vm.keyword,'')
+assert.equal(vm.deletedFilter,0)
+assert.equal(vm.page,1)
+vm.category='abnormal'
+vm.switchCategory()
+await flush()
+assert.equal(calls.at(-1).kind,'abnormal')
+assert.equal(vm.sceneCode,'')
+assert.equal(vm.deletedFilter,'')
+const scopeApi={},scopeCalls=[],invalidations=[]
+const scopeRow={id:'55',deptId:'2',topicCode:'FOREST_LAW_ENFORCE',objectType:'SCOPE',name:'林地',objectNo:'F-1',objectStatus:'NORMAL'}
+new Function('require','exports',code)(id=>id==='./forestry-scopes'?{
+  FORESTRY_TOPIC:scopeRow.topicCode,invalidateForestryScopes:dept=>invalidations.push(dept)
+}:{apiClient:{post:async(path,body)=>{
+  scopeCalls.push({path,body})
+  return path.endsWith('/page')?{records:[scopeRow],total:1}:scopeRow
+}}},scopeApi)
+const input={deptId:'2',pageNum:1,pageSize:10,deletedFilter:1,keyword:'林',handleStatus:-1}
+const page=await scopeApi.adminResourcePage('scope',input)
+assert.equal(page.records[0].spotNo,'F-1')
+assert.equal(page.records[0].handleStatusName,'正常')
+assert.deepEqual(scopeCalls[0],{path:'/v1/biz/topic/object/page',body:{
+  deptId:'2',pageNum:1,pageSize:10,keyword:'林',topicCode:scopeRow.topicCode,objectType:'SCOPE',deletedFilter:1,
+}})
+await scopeApi.deleteAdminResource('scope','55','2')
+await scopeApi.restoreAdminResource('scope','55','2')
+assert.deepEqual(scopeCalls.slice(-2),[
+  {path:'/v1/biz/topic/object/delete',body:{ids:['55']}},
+  {path:'/v1/biz/topic/object/restore',body:{deptId:'2',id:'55'}}
+])
+assert.deepEqual(invalidations,['2','2'])
+assert.throws(()=>scopeApi.purgeAdminResource('scope','55','2'),/不支持/)
+await assert.rejects(scopeApi.adminResourceDetail('scope','55','3'),/不一致/)
+scopeRow.objectType='PLOT'
+await assert.rejects(scopeApi.adminResourcePage('scope',input),/不一致/)
 app.unmount();console.log('PASS: admin resource requests enforce department scope and recovery conditions')

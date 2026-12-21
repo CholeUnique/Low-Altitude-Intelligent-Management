@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import TopicImageFields from '@/components/TopicImageFields.vue'
+import { topicImages, topicImageIds } from '@/utils/topic-imagery'
+import { isMonitorScene } from '@/utils/monitor-scene'
 import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
@@ -22,6 +25,26 @@ const user = useUserStore()
 const uploadDialog = ref<HTMLElement>()
 const scenes = ref<SceneDictionaryItem[]>([])
 const imageryMapServices = ref<MapServiceItem[]>([])
+const uploadTitle = computed(() => {
+  switch (props.fixedSceneCode) {
+    case 'FOREST_LAW_ENFORCE': return '上传林业违法图斑'
+    case 'LAND_RECLAMATION_SUPERVISE': return '上传复垦监管图斑'
+    case 'LAND_SUPPLY_POST_SUPERVISE': return '上传供后监管图斑'
+    default: return '线下AI识别结果上传'
+  }
+})
+const single = computed(() => isMonitorScene(props.fixedSceneCode))
+const scopedUpload = computed(() => single.value || props.fixedSceneCode === 'FOREST_LAW_ENFORCE')
+const periods = computed(() => topicImages(imageryMapServices.value))
+const before = ref(''), after = ref('')
+const referenceIds = computed(() => {
+  if (!scopedUpload.value) return form.mapServiceIds
+  const ids = single.value ? [after.value] : [before.value, after.value]
+  const images = ids.map(id => periods.value.find(image => String(image.id) === id))
+  if (new Set(ids).size !== ids.length || images.some(image => !image)) return []
+  // 第 1、2 位分别为前后期代表服务，其他同一期分幅随后提交。
+  return [...new Set([...ids, ...images.flatMap(image => topicImageIds(image!))])]
+})
 let optionsRequestVersion = 0
 const files = ref<File[]>([])
 const loading = ref(true)
@@ -112,6 +135,7 @@ watch(() => user.activeDeptId, () => {
   imageryMapServices.value = []
   form.sceneCode = ''
   form.mapServiceIds = []
+  before.value = after.value = ''
   abnormalTypes.value = []
   void loadOptions()
 }, { immediate: true })
@@ -119,6 +143,10 @@ watch(typeField, () => {
   typeMappings.value = Object.fromEntries(distinctValues.value.map((value) => [value, '']))
 })
 
+function referenceError() {
+  if (scopedUpload.value && !referenceIds.value.length) return single.value ? '请选择监管影像。' : '请选择不同的前、后期影像。'
+  return ''
+}
 function validatePreview() {
   const suffixes = new Set(files.value.map((file) => file.name.split('.').pop()?.toLowerCase()))
   if (!files.value.length) return '请选择 Shapefile 文件组。'
@@ -126,7 +154,7 @@ function validatePreview() {
   if (!suffixes.has('prj')) return '请选择同名的 .prj 坐标系文件。'
   if (!form.sceneCode) return '请选择所属场景。'
   if (props.fixedSceneCode && form.sceneCode !== props.fixedSceneCode) return '图斑所属场景与当前专题不一致。'
-  return ''
+  return referenceError()
 }
 function validateConfirm() {
   if (!previewResult.value?.batchNo) return '请先解析并预览图斑文件。'
@@ -139,7 +167,8 @@ function validateConfirm() {
   if (distinctValues.value.some((value) => !value.trim())) return '所选字段包含空值，无法完成类型映射，请选择其他字段。'
   if (distinctValues.value.some((value) => !typeMappings.value[value])) return '请为每个字段取值选择对应的异常类型。'
   if (distinctValues.value.some((value) => !abnormalTypes.value.some((item) => item.value === typeMappings.value[value]))) return '所选异常类型已不在当前场景的可用元数据中，请重新映射。'
-  if (!form.mapServiceIds.length) return '请至少选择一个参考影像地图服务。'
+  if (referenceError()) return referenceError()
+  if (!referenceIds.value.length) return '请至少选择一个参考影像地图服务。'
   return ''
 }
 async function previewUpload() {
@@ -170,7 +199,7 @@ async function confirmUpload() {
       batchNo: previewResult.value.batchNo,
       typeField: typeField.value,
       typeMappings: distinctValues.value.map((value) => ({ value, abnormalType: typeMappings.value[value]! })),
-      mapServiceIds: form.mapServiceIds,
+      mapServiceIds: referenceIds.value,
       title: form.title.trim() || undefined,
       description: form.description.trim() || undefined,
       foundTime: form.foundTime || undefined,
@@ -197,7 +226,7 @@ function close() { if (!busy.value) emit('close') }
 <template>
   <div class="upload-mask" @click.self="close">
     <section ref="uploadDialog" class="upload-dialog" role="dialog" aria-modal="true" aria-labelledby="spot-upload-title">
-      <header><div><h2 id="spot-upload-title">线下AI识别结果上传</h2><small>先解析预览并核对类型映射，确认后才正式保存图斑</small></div><button type="button" aria-label="关闭" :disabled="busy" @click="close">×</button></header>
+      <header><div><h2 id="spot-upload-title">{{ uploadTitle }}</h2><small>先解析预览并核对类型映射，确认后才正式保存图斑</small></div><button type="button" aria-label="关闭" :disabled="busy" @click="close">×</button></header>
       <div class="upload-form">
         <div class="wide upload-file-field">
           <span>图斑文件组 <WorkbenchRequiredMark /></span>
@@ -211,7 +240,9 @@ function close() { if (!busy.value) emit('close') }
         <label><span>所属场景 <WorkbenchRequiredMark /></span><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options spot-upload-select-options" :append-to="uploadDialog" :popper-options="{ strategy: 'fixed' }" v-model="form.sceneCode" :disabled="loading || busy || Boolean(fixedSceneCode)"><ElOption value="" disabled label="请选择场景" /><ElOption v-for="scene in scenes" :key="scene.id" :value="scene.code" :label="String(scene.name)" /></ElSelect></label>
         <label><span>图斑标题</span><input v-model="form.title" class="clear-hint-on-focus" placeholder="不填则使用默认标题" /></label>
         <label><span>发现时间</span><SpotDateTimePicker v-model="form.foundTime" /></label>
-        <fieldset class="wide"><legend>参考影像地图服务 <WorkbenchRequiredMark /></legend><label v-for="service in imageryMapServices" :key="service.id"><input v-model="form.mapServiceIds" type="checkbox" :value="service.id" />{{ service.name }}</label><small v-if="!imageryMapServices.length">{{ loading ? '正在读取影像服务…' : '暂无影像地图服务' }}</small></fieldset>
+        <TopicImageFields v-if="scopedUpload" v-model:before="before" v-model:after="after"
+          :options="periods" :single="single" :disabled="busy || loading" />
+        <fieldset v-else class="wide"><legend>参考影像地图服务 <WorkbenchRequiredMark /></legend><label v-for="service in imageryMapServices" :key="service.id"><input v-model="form.mapServiceIds" type="checkbox" :value="service.id" />{{ service.name }}</label><small v-if="!imageryMapServices.length">{{ loading ? '正在读取影像服务…' : '暂无影像地图服务' }}</small></fieldset>
         <label class="wide"><span>图斑描述</span><textarea v-model="form.description" class="clear-hint-on-focus" placeholder="请输入图斑情况或判定依据"></textarea></label>
         <section v-if="previewResult" class="preview-panel wide" aria-label="图斑解析预览">
           <div class="preview-heading"><div><b>解析预览</b><small>共 {{ previewResult.featureCount }} 条要素，以下最多展示前 50 条；批次有效期为 30 分钟。</small></div><span>尚未入库</span></div>
@@ -222,7 +253,7 @@ function close() { if (!busy.value) emit('close') }
             <p v-if="!distinctValues.length" class="mapping-empty">此字段没有可映射的取值，请选择其他字段。</p>
             <div v-for="value in distinctValues" :key="value" class="mapping-row"><span :title="value">{{ value || '（空值）' }}</span><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options spot-upload-select-options" :append-to="uploadDialog" :popper-options="{ strategy: 'fixed' }" v-model="typeMappings[value]" :aria-label="`${value || '空值'}的异常类型`" :disabled="abnormalTypesLoading || !abnormalTypes.length"><ElOption value="" disabled label="请选择异常类型" /><ElOption v-for="item in abnormalTypes" :key="item.value" :value="item.value" :label="String(item.label)" /></ElSelect></div>
           </div>
-          <div class="preview-table-scroll"><table><thead><tr><th>序号</th><th>几何类型</th><th>面积（㎡）</th><th v-for="field in previewResult.fields" :key="field.name">{{ field.name }}</th></tr></thead><tbody><tr v-for="item in previewResult.preview" :key="item.seq"><td>{{ item.seq }}</td><td>{{ item.geometryType || '—' }}</td><td>{{ item.areaSqm ?? '—' }}</td><td v-for="field in previewResult.fields" :key="field.name" :title="formatProperty(item.properties?.[field.name])">{{ formatProperty(item.properties?.[field.name]) }}</td></tr></tbody></table><p v-if="!previewResult.preview.length">没有可展示的要素样例。</p></div>
+          <div class="preview-table-scroll"><table data-record-table="preview"><thead><tr><th>序号</th><th>几何类型</th><th>面积（㎡）</th><th v-for="field in previewResult.fields" :key="field.name">{{ field.name }}</th></tr></thead><tbody><tr v-for="item in previewResult.preview" :key="item.seq"><td>{{ item.seq }}</td><td>{{ item.geometryType || '—' }}</td><td>{{ item.areaSqm ?? '—' }}</td><td v-for="field in previewResult.fields" :key="field.name" :title="formatProperty(item.properties?.[field.name])">{{ formatProperty(item.properties?.[field.name]) }}</td></tr></tbody></table><p v-if="!previewResult.preview.length">没有可展示的要素样例。</p></div>
         </section>
         <p v-if="error" class="upload-error wide" role="alert">{{ error }}</p>
       </div>

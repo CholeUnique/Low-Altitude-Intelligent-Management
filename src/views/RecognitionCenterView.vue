@@ -15,7 +15,6 @@ import DataResultsView from '@/views/DataResultsView.vue'
 import GeographicTopicsView from '@/views/GeographicTopicsView.vue'
 import LandSupervisionTopicView from '@/views/LandSupervisionTopicView.vue'
 import LandRecognitionView from '@/views/LandRecognitionView.vue'
-import SupplyMonitorTopic from '@/views/SupplyMonitorTopic.vue'
 import SceneTaskMapView from '@/views/SceneTaskMapView.vue'
 import ForestryScopeView from '@/views/ForestryScopeView.vue'
 import EngineeringFacilitiesOverview from '@/views/EngineeringFacilitiesOverview.vue'
@@ -30,7 +29,6 @@ import { useUserStore } from '@/stores/user'
 import { FACILITIES_TOPIC_ID, useGeographicTopicsStore } from '@/stores/geographic-topics'
 
 type RecognitionMode = 'spots' | 'algorithms' | 'data' | 'topics'
-type DataTab = 'collection' | 'recognition'
 type RecognitionAnalysisMode = 'flight' | 'scene' | 'task-review'
 
 const route = useRoute()
@@ -59,10 +57,6 @@ const recognitionNavItems = computed(() => [
   ...(canUseTopics.value?[{key:'topics' as const,icon:MapLocation,label:'专题分析',permission:'special-analysis' as const}]:[]),
   { key: 'data' as const, icon: Files, label: '数据管理', permission: 'data-management' as const },
 ].filter((item) => user.hasPermission(item.permission)))
-const dataNavItems: Array<{ key: DataTab; label: string; disabled?: boolean }> = [
-  { key: 'collection', label: '采集数据' },
-  { key: 'recognition', label: '识别成果', disabled: true },
-]
 const mode = computed<RecognitionMode>(() => recognitionModes.includes(route.params.tab as RecognitionMode) ? route.params.tab as RecognitionMode : 'spots')
 watch([mode,()=>user.activeDeptId,()=>user.currentUser?.id,()=>user.organizationId,canUseTopics],async([current,deptId,, ,allowed])=>{
   const request=++sceneStatusVersion
@@ -86,8 +80,6 @@ function recognitionModeFromRoute(): RecognitionAnalysisMode {
   const queryMode = rawQueryMode === 'general' ? 'task-review' : rawQueryMode
   return recognitionAnalysisItems.find((item) => item.key === queryMode && !item.disabled)?.key || firstRecognitionMode
 }
-// 兼容主分支已有的 analysis 链接；新版专题导航使用独立的 dataTab 参数。
-const activeDataTab = computed<DataTab>(() => dataNavItems.find(item => item.key === (route.query.dataTab ?? route.query.analysis) && !item.disabled)?.key || 'collection')
 const activeRecognitionMode = ref<RecognitionAnalysisMode>(recognitionModeFromRoute())
 const governanceTasks = ref<GovernanceTask[]>([])
 const tasks = ref<PortalTask[]>([])
@@ -133,10 +125,6 @@ function setMode(nextMode: RecognitionMode) {
   }
   if(mode.value!==nextMode)void router.push({name:'recognition',params:{tab:nextMode}})
 }
-function setDataTab(tab: DataTab) {
-  if(!dataNavItems.some(item=>item.key===tab&&!item.disabled))return
-  void router.push({name:'recognition',params:{tab:'data'},query:{dataTab:tab}})
-}
 function selectTopic(id: string, view:'overview'|'map'|'ledger'='overview') {
   if(!canUseTopics.value)return
   topicsExpanded.value=true
@@ -153,11 +141,11 @@ function setRecognitionMode(nextMode: RecognitionAnalysisMode) {
   const target = recognitionAnalysisItems.find((item) => item.key === nextMode)
   if (!target || target.disabled) return
   activeRecognitionMode.value = nextMode
-  if (mode.value === 'spots' && route.query.analysis !== nextMode) {
+  if (mode.value !== 'spots' || route.query.analysis !== nextMode) {
     void router.push({
       name: 'recognition',
       params: { tab: 'spots' },
-      query: { ...route.query, analysis: nextMode },
+      query: { ...(mode.value === 'spots' ? route.query : {}), analysis: nextMode },
     })
   }
 }
@@ -179,14 +167,14 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
         <nav>
           <template v-for="item in recognitionNavItems" :key="item.key">
             <div v-if="item.key==='topics'" class="topic-menu-row topic-primary-row">
-              <button title="专题分析" aria-label="专题分析" class="topic-primary-button sidebar-nav-button" :class="{active:mode==='topics'}" :aria-expanded="mode==='topics'&&topicsExpanded" @click="setMode('topics')"><i aria-hidden="true"><MapLocation /></i><span><b>专题分析</b></span><em>›</em></button>
+              <button title="专题分析" aria-label="专题分析" class="topic-primary-button sidebar-nav-button" :class="{active:mode==='topics'}" :aria-expanded="sidebarCollapsed ? undefined : mode==='topics'&&topicsExpanded" :popovertarget="sidebarCollapsed ? 'topic-menu' : undefined" @click="!sidebarCollapsed && setMode('topics')"><i aria-hidden="true"><MapLocation /></i><span><b>专题分析</b></span><em>›</em></button>
             </div>
-            <button v-else :title="item.label" :aria-label="item.label" class="primary-nav-button sidebar-nav-button" :class="{ active: mode === item.key }" @click="setMode(item.key)"><i aria-hidden="true">
+            <button v-else :title="item.label" :aria-label="item.label" class="primary-nav-button sidebar-nav-button" :class="{ active: mode === item.key }" :popovertarget="sidebarCollapsed && item.key === 'spots' ? 'spots-menu' : undefined" @click="(!sidebarCollapsed || item.key !== 'spots') && setMode(item.key)"><i aria-hidden="true">
                 <component :is="item.icon" />
               </i><span><b>{{ item.label }}</b></span><em>›</em></button>
-            <SidebarSubmenu v-if="item.key==='topics'&&mode==='topics'&&topicsExpanded" :collapsed="sidebarCollapsed"><div class="recognition-task-submenu topic-root-menu" aria-label="专题分析目录">
+            <SidebarSubmenu v-if="item.key==='topics' && (sidebarCollapsed || (mode==='topics' && topicsExpanded))" menu-id="topic-menu" :collapsed="sidebarCollapsed"><div class="recognition-task-submenu topic-root-menu" aria-label="专题分析目录">
               <template v-for="topic in visibleTopics" :key="topic.id">
-                <button class="task-button" :class="{selected:selectedTopic?.id===topic.id,'land-topic-button':isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id)}" :title="topic.name" :aria-label="topic.name" :aria-current="selectedTopic?.id===topic.id&&topic.id!==FACILITIES_TOPIC_ID?'page':undefined" @click="selectTopic(topic.id)"><b>{{ topic.name }}</b></button>
+                <button class="task-button" :class="{selected:selectedTopic?.id===topic.id,'land-topic-button':isLandSupervisionTopic(topic.id)||isSceneMapTopic(topic.id)}" :data-has-children="topic.id===FACILITIES_TOPIC_ID || isLandSupervisionTopic(topic.id) || isSceneMapTopic(topic.id) ? '' : undefined" :title="topic.name" :aria-label="topic.name" :aria-current="selectedTopic?.id===topic.id&&topic.id!==FACILITIES_TOPIC_ID?'page':undefined" @click="selectTopic(topic.id)"><b>{{ topic.name }}</b></button>
                 <div v-if="topic.id===FACILITIES_TOPIC_ID&&selectedTopic?.id===topic.id" class="topic-scene-menu facility-submenu" aria-label="工程设施管理">
                   <button :class="{selected:facilityPage==='overview'}" :aria-current="facilityPage==='overview'?'page':undefined" @click="selectTopic(topic.id,'overview')">工程设施总览</button>
                   <button :class="{selected:facilityPage==='map'}" :aria-current="facilityPage==='map'?'page':undefined" @click="selectTopic(topic.id,'map')">工程设施地图</button>
@@ -199,16 +187,16 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
                 </div>
               </template>
             </div></SidebarSubmenu>
-            <SidebarSubmenu v-if="item.key === 'spots' && mode === 'spots'" :collapsed="sidebarCollapsed"><div
+            <SidebarSubmenu v-if="item.key === 'spots' && (sidebarCollapsed || mode === 'spots')" menu-id="spots-menu" :collapsed="sidebarCollapsed"><div
               class="recognition-task-submenu recognition-analysis-submenu">
               <button v-for="analysis in recognitionAnalysisItems" :key="analysis.key" class="task-button"
-                :class="{ selected: activeRecognitionMode === analysis.key, unavailable: analysis.disabled }"
+                :class="{ selected: mode === 'spots' && activeRecognitionMode === analysis.key, unavailable: analysis.disabled }"
                 :disabled="analysis.disabled" @click="setRecognitionMode(analysis.key)"><b>{{ analysis.label
                   }}</b></button>
             </div></SidebarSubmenu>
             <SidebarSubmenu v-if="item.key === 'data' && mode === 'data'" :collapsed="sidebarCollapsed"><div
               class="recognition-task-submenu recognition-data-submenu">
-              <button v-for="tab in dataNavItems" :key="tab.key" class="task-button" :class="{selected:activeDataTab===tab.key,unavailable:tab.disabled}" :disabled="tab.disabled" @click="setDataTab(tab.key)"><b>{{ tab.label }}</b></button>
+              <button class="task-button selected" aria-current="page" @click="setMode('data')"><b>采集数据</b></button>
             </div></SidebarSubmenu>
           </template>
         </nav>
@@ -223,15 +211,14 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
         <EngineeringFacilitiesDashboard v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='overview'" />
         <EngineeringFacilitiesOverview v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='map'" />
         <EngineeringFacilityLedger v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&selectedTopic.id===FACILITIES_TOPIC_ID&&facilityPage==='ledger'" />
-        <SupplyMonitorTopic v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isMonitorTopic(selectedTopic.id)&&route.query.view==='monitor'" :key="`monitor:${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as 'LAND_RECLAMATION_SUPERVISE' | 'LAND_SUPPLY_POST_SUPERVISE'" @back="selectLandPage(selectedTopic.id)" />
         <SpotIdentificationPanel v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isSceneMapTopic(selectedTopic.id)&&route.query.view==='recognition'" :key="`scene-spots:${user.activeDeptId}:${selectedTopic.id}`" :scoped-scene-code="selectedTopic.id" :tasks="governanceTasks.filter(task => task.sceneCode === selectedTopic?.id)" :task-loading="loading" :task-error="error" />
         <ForestryScopeView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic?.id==='FOREST_LAW_ENFORCE'&&route.query.view==='objects'" :key="`forest-scopes:${user.activeDeptId}`" />
-        <SceneTaskMapView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isSceneMapTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id" @monitor="router.push({name:'recognition',params:{tab:'topics'},query:{topic:selectedTopic.id,view:'monitor'}})" />
+        <SceneTaskMapView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isSceneMapTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id" />
         <LandRecognitionView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isLandSupervisionTopic(selectedTopic.id)&&route.query.view==='recognition'" :key="`recognition:${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as LandSceneCode" />
         <LandSupervisionTopicView v-else-if="mode==='topics'&&canUseTopics&&selectedTopic&&isLandSupervisionTopic(selectedTopic.id)" :key="`${user.activeDeptId}:${selectedTopic.id}`" :scene-code="selectedTopic.id as LandSceneCode" />
         <GeographicTopicsView v-else-if="mode==='topics'&&canUseTopics&&mapTopic" :topic="mapTopic" />
         <div v-else-if="mode==='topics'&&canUseTopics" class="topic-status" role="status">{{ sceneStatusLoading ? '正在读取场景状态…' : sceneStatusError ? `场景状态读取失败：${sceneStatusError}，请稍后重新进入专题分析。` : '当前专题未启用或不可用。' }}</div>
-        <DataResultsView v-else embedded :active-tab="activeDataTab" />
+        <DataResultsView v-else embedded />
       </section>
     </main>
   </div>
@@ -566,17 +553,6 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
 
 .recognition-data-submenu .task-button b::before {
   content: '•'
-}
-
-.recognition-page aside .recognition-data-submenu .task-button.unavailable {
-  color: #577889;
-  cursor: not-allowed;
-  opacity: .58
-}
-
-.recognition-page aside .recognition-data-submenu .task-button.unavailable:hover {
-  color: #577889;
-  background: transparent
 }
 
 .recognition-analysis-submenu {

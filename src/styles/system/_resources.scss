@@ -16,8 +16,8 @@
 }
 #app .collection-toolbar :is(.search-control, .select-control) { height: 36px; }
 #app .collection-toolbar :is(input, select) { font-size: 14px; color: var(--ui-body); background: transparent; }
-#app :is(.collection-heading h1, .collection-heading h2, .repository-heading h1, .ledger h1) { color: var(--ui-text); font-size: 22px; line-height: 28px; }
-#app :is(.collection-heading p, .repository-heading p, .ledger p) { color: var(--ui-muted); font-size: 12px; line-height: 18px; }
+#app :is(.collection-heading h1, .collection-heading h2, .ledger h1) { color: var(--ui-text); font-size: 22px; line-height: 28px; }
+#app :is(.collection-heading p, .ledger p) { color: var(--ui-muted); font-size: 12px; line-height: 18px; }
 #app .summary-card :is(strong, b), #app .ledger .stats strong { color: var(--ui-text); font-size: 28px; line-height: 34px; }
 #app .summary-card :is(span, small), #app .ledger .stats span { color: var(--ui-muted); font-size: 12px; }
 #app .summary-card :is(p, em) { color: var(--ui-muted); font-size: 12px; }
@@ -34,7 +34,6 @@
 #app .collection-toolbar { background: var(--ui-panel-background); border-color: var(--ui-border); }
 #app .collection-toolbar .select-control { background: transparent; border: 0; box-shadow: none; overflow: visible; }
 #app .collection-toolbar .select-control:hover { background: transparent; border-color: transparent; }
-#app .collection-toolbar .status-select { opacity: 1; }
 #app .collection-media-grid, #app .task-group__body { background: transparent; border-color: var(--ui-divider); }
 #app .media-card-open { background: transparent; color: var(--ui-body); }
 #app .media-card__info { background: rgb(7 41 65 / 66%); }
@@ -49,9 +48,9 @@
 #app .capability-group button { color: var(--ui-body); background: var(--ui-input); border-color: var(--ui-border); font-size: 13px; border-radius: var(--ui-control-radius); }
 #app .capability-group button:hover, #app .capability-group button.active { color: var(--ui-accent); background: var(--ui-selected); border-color: #3b829c; }
 #app .repository-main { padding: 20px; }
-#app .algorithm-results.view-grid { grid-auto-rows: max-content; align-content: start; align-items: start; }
-#app .algorithm-results.view-grid .algorithm-card { grid-template-rows: 140px auto 44px; }
-#app .algorithm-results.view-grid .card-visual { height: 140px; min-height: 0; aspect-ratio: auto; }
+#app .algorithm-results.view-grid { grid-auto-rows: minmax(min-content, calc((100% - var(--ui-panel-gap)) / 2)); align-content: start; align-items: stretch; }
+#app .algorithm-results.view-grid .algorithm-card { min-height: min-content; grid-template-rows: minmax(150px, 1fr) auto 44px; }
+#app .algorithm-results.view-grid .card-visual { height: auto; min-height: 0; aspect-ratio: auto; }
 #app .algorithm-results.view-list { align-content: start; grid-auto-rows: max-content; }
 #app .algorithm-results.view-list .algorithm-card { grid-template-rows: minmax(160px, auto); }
 #app .algorithm-results.view-list .card-visual { height: 100%; min-height: 160px; aspect-ratio: auto; }
@@ -156,15 +155,23 @@
 #app .ledger .stats button:hover { border-color: #558ba9; }
 #app .ledger :is(th, td) { border-color: var(--ui-divider); }
 
-#app .management-content { padding: 20px; }
+#app .management-content { padding: var(--ui-panel-gap); }
 #app .management-content :is(.panel, .profile-card, .form-panel) { background: var(--ui-panel-background); border-color: var(--ui-border); box-shadow: var(--ui-shadow); border-radius: var(--ui-radius); }
-#app .management-content :is(.page-heading h2, .panel h3) { color: var(--ui-text); }
-#app .management-content .page-heading h2 { font-size: 22px; line-height: 28px; }
-#app .management-content .page-heading p { color: var(--ui-muted); font-size: 12px; }
-#app .management-content .panel h3 { font-size: 18px; line-height: 24px; }
+#app .management-content .panel h3 { color: var(--ui-text); font-size: 18px; line-height: 24px; }
 #app .management-content .form-grid { gap: 16px; }
 #app .management-content .form-grid label > span { color: var(--ui-body); font-size: 13px; }
 #app .management-content :is(.profile-card dt, .profile-card dd, .panel-hint, .department-picker__heading p) { color: var(--ui-muted); font-size: 12px; }
+#app .management-content .profile-page .profile-card > h3 { font-size: 26px; line-height: 34px; }
+#app .management-content .profile-page .profile-card > p { font-size: 15px; }
+#app .management-content .profile-page .profile-card dt,
+#app .management-content .profile-page .profile-card dd { font-size: 14px; line-height: 22px; }
+#app .management-content .profile-page .form-grid label > span { font-size: 14px; line-height: 20px; margin-bottom: 8px; }
+#app .management-content .profile-page .form-grid :is(input, select) { min-height: 44px; font-size: 15px; padding: 0 12px; }
+#app .management-content .profile-page .form-grid .el-select.system-select { height: 44px; font-size: 15px; }
+#app .management-content .profile-page .form-grid .el-select.system-select .el-select__wrapper { min-height: 44px; height: 44px; }
+#app .management-content .profile-page .form-grid .el-select.system-select .el-select__selected-item { font-size: 15px; }
+#app .management-content .profile-page .form-grid textarea { font-size: 15px; }
+#app .management-content .profile-page .form-actions .button { min-height: 42px; padding: 0 20px; font-size: 15px; }
 #app .management-content .form-grid :is(input, select) { min-height: 36px; }
 #app .management-content :is(th, td) { border-color: var(--ui-divider); }
 #app .management-content th { background: var(--ui-surface-raised); color: var(--ui-muted); font-size: 14px; }
@@ -174,8 +181,6 @@
 #app .management-content :is(.scene-panel, .user-card, .permission-card, .metadata-card, .service-card, .logs-panel) {
   background: var(--ui-panel-background); border-color: var(--ui-border); border-radius: var(--ui-radius); box-shadow: var(--ui-shadow);
 }
-#app .management-content :is(.scene-heading, .permission-heading, .metadata-heading, .service-heading, .logs-heading) h2 { color: var(--ui-text); font-size: 22px; line-height: 28px; }
-#app .management-content :is(.scene-heading, .permission-heading, .metadata-heading, .service-heading, .logs-heading) p { color: var(--ui-muted); font-size: 14px; }
 #app .management-content :is(.scene-filters, .service-filter, .metadata-filter, .logs-filters) {
   gap: 12px; padding: 16px; border-color: var(--ui-divider); background: var(--ui-surface);
   label { font-size: 13px; color: var(--ui-muted); }
@@ -205,7 +210,7 @@
 
 @media (max-width: 1150px) {
   #app .algorithm-page { grid-template-columns: 200px minmax(0, 1fr); }
-  #app :is(.repository-main, .collection-page, .management-content) { padding: 16px; }
+  #app :is(.repository-main, .collection-page) { padding: 16px; }
   #app .collection-toolbar { grid-template-columns: minmax(180px, 2fr) repeat(2, minmax(100px, 1fr)); }
 }
 @media (max-width: 760px) {
@@ -218,5 +223,5 @@
   #app .login-panel footer { bottom: 16px; }
 }
 
-#app .collection-toolbar { grid-template-columns: minmax(100px, 1.5fr) repeat(5, minmax(105px, 1fr)) auto; overflow-x: auto; }
+#app .collection-toolbar { grid-template-columns: minmax(100px, 1.5fr) repeat(4, minmax(105px, 1fr)) auto; overflow-x: auto; }
 #app .collection-toolbar .filter-actions { grid-column: auto; }

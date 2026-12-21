@@ -17,7 +17,10 @@ load(readFileSync('src/router/index.ts', 'utf8'), {
   'vue-router': { createRouter: () => ({ beforeEach: fn => { guard = fn } }), createWebHistory: () => ({}) },
   '@/stores/user': { useUserStore: () => user },
   '@/utils/topic-access': access,
-  '@/workspace/config/registry': { resolveWorkspaceSceneId: id => ({ LAND_SUPPLY_POST_SUPERVISE: 'land-supply-inspection', LAND_RECLAMATION_SUPERVISE: 'land-supply-inspection', FOREST_LAW_ENFORCE: 'forestry-enforcement', ILLEGAL_LAND_EARLY_WARN: 'new-illegal-land-warning', STOCK_ILLEGAL_LAND_RECTIFY: 'existing-illegal-land-rectification' })[id] || '' },
+  '@/utils/monitor-scene': load(readFileSync('src/utils/monitor-scene.ts','utf8')),
+  '@/composables/useTaskWorkbenchAccess': { canManageMonitorTask: async (id,account,role,dept,scene,admin) =>
+    id==='12' && account==='owner' && dept==='2' && scene==='LAND_SUPPLY_POST_SUPERVISE' && admin },
+  '@/workspace/config/registry': { resolveWorkspaceSceneId: id => ({ LAND_SUPPLY_POST_SUPERVISE: 'land-supply-inspection', LAND_RECLAMATION_SUPERVISE: 'land-reclamation', LAND_SUPPLY_INSPECTION: 'land-supply-inspection', FOREST_LAW_ENFORCE: 'forestry-enforcement', ILLEGAL_LAND_EARLY_WARN: 'new-illegal-land-warning', STOCK_ILLEGAL_LAND_RECTIFY: 'existing-illegal-land-rectification' })[id] || '' },
   '@/utils/access-control': permissions,
   '@/utils/workspace-navigation': load(readFileSync('src/utils/workspace-navigation.ts', 'utf8')),
 })
@@ -26,6 +29,13 @@ assert.equal(await guard(topic), undefined, '自规局拥有专题分析权限�
 assert.equal(await guard({ ...topic, query: { topic: 'FOREST_LAW_ENFORCE' } }), undefined, '林业执法专题可在自规局访问')
 user.hasPermission = () => false
 assert.equal((await guard(topic)).name, 'forbidden', '专题权限仍然生效')
+user.currentUser.id='owner'
+user.isActiveDepartmentAdmin=true
+const monitor = {name:'workspace',params:{sceneId:'LAND_SUPPLY_POST_SUPERVISE',taskId:'12'},query:{},meta:{},fullPath:'/workspace/LAND_SUPPLY_POST_SUPERVISE/12'}
+assert.equal(await guard(monitor,{name:'login',query:{}}),undefined)
+assert.equal((await guard({...monitor,params:{...monitor.params,taskId:'99'}})).name,'forbidden')
+user.isActiveDepartmentAdmin=false
+assert.equal((await guard(monitor)).name,'forbidden')
 user.hasPermission = () => true
 const workspace = { name: 'workspace', params: { sceneId: 'ILLEGAL_LAND_EARLY_WARN', taskId: '1' }, query: {}, meta: {}, fullPath: '/workspace/ILLEGAL_LAND_EARLY_WARN/1' }
 const todoOrigin = { name: 'task-todo', fullPath: '/tasks/todo?status=pending', query: {} }
@@ -43,7 +53,16 @@ for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'LAND_RECLAMATION_SUPERVISE',
   assert.equal(node.query.returnTo, origin.fullPath, '切换节点仍保留专题入口')
 }
 user.currentUser.role = 'ADMIN'
-for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'LAND_RECLAMATION_SUPERVISE', 'FOREST_LAW_ENFORCE', 'ILLEGAL_LAND_EARLY_WARN', 'STOCK_ILLEGAL_LAND_RECTIFY']) {
+for (const scene of ['LAND_SUPPLY_POST_SUPERVISE', 'LAND_RECLAMATION_SUPERVISE']) {
+  const target = { ...workspace, params: { sceneId: scene, taskId: '2727' }, fullPath: '/workspace/' + scene + '/2727' }
+  const origin = { name: 'recognition', fullPath: '/recognition/topics?topic=' + scene + '&view=recognition', query: { topic: scene, view: 'recognition' } }
+  const result = await guard(target, origin)
+  assert.equal(result.name,'workspace')
+  assert.equal(result.query.returnTo,origin.fullPath)
+  assert.equal(await guard({...target,query:result.query},origin),undefined,'携带返回地址再次进入时允许通过')
+  assert.equal((await guard({...target,params:{sceneId:scene}},origin)).name,'forbidden')
+}
+for (const scene of ['LAND_SUPPLY_INSPECTION', 'FOREST_LAW_ENFORCE', 'ILLEGAL_LAND_EARLY_WARN', 'STOCK_ILLEGAL_LAND_RECTIFY']) {
   const result = await guard({ ...workspace, params: { sceneId: scene, taskId: '1' } }, todoOrigin)
   assert.equal(result.name, 'forbidden', '系统管理员不能通过直接链接进入四个场景工作台')
 }

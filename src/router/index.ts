@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vu
 import { useUserStore } from '@/stores/user'
 import { isAgricultureTopicDepartment, isNaturalResourcesTopicDepartment, isNaturalResourcesTopic, resolveLandSceneCode } from '@/utils/topic-access'
 import { resolveWorkspaceSceneId } from '@/workspace/config/registry'
+import { isMonitorScene } from '@/utils/monitor-scene'
 import { workspaceEntryOrigin } from '@/utils/workspace-navigation'
 import {
   recognitionPermissionOrder,
@@ -32,7 +33,7 @@ const router = createRouter({
     { path: '/tasks', name: 'tasks', redirect: '/tasks/overview' },
     { path: '/tasks/overview', name: 'task-overview', component: () => import('@/views/TaskOverviewView.vue'), meta: { title: '任务总览' } },
     { path: '/tasks/list', name: 'task-list', component: () => import('@/views/TaskListsView.vue'), meta: { title: '任务列表' } },
-    { path: '/tasks/todo', name: 'task-todo', component: () => import('@/views/TaskTodoView.vue'), meta: { title: '我的待办' } },
+    { path: '/tasks/todo', name: 'task-todo', component: () => import('@/views/TaskTodoView.vue'), meta: { title: '我的任务' } },
     { path: '/taskLists', redirect: '/tasks/list' },
     { path: '/tasks/:taskId', name: 'task-detail', component: () => import('@/views/TaskDetailView.vue'), meta: { title: '任务详情页' } },
     { path: '/patrol/route-plan', name: 'patrol-route-plan', component: () => import('@/views/PatrolRoutePlanView.vue'), meta: { title: '低空巡查发现模块 · 航线规划' } },
@@ -87,7 +88,14 @@ router.beforeEach(async (to, from) => {
     if(topicRequest&&to.params.tab==='data')return {name:'recognition',params:{tab:'topics'},query:{topic:to.query.topic}}
   }
   if(to.name==='workspace'&&['new-illegal-land-warning','existing-illegal-land-rectification'].includes(resolveWorkspaceSceneId(String(to.params.sceneId||'')))&&!isNaturalResourcesTopicDepartment(user))return {name:'forbidden',query:{from:to.fullPath}}
-  if(to.name==='workspace'&&user.currentUser?.role==='ADMIN'&&['new-illegal-land-warning','existing-illegal-land-rectification','forestry-enforcement','land-supply-inspection'].includes(resolveWorkspaceSceneId(String(to.params.sceneId||''))))return {name:'forbidden',query:{from:to.fullPath}}
+  if (to.name === 'workspace' && user.currentUser?.role === 'ADMIN') {
+    const code = String(to.params.sceneId || '')
+    // 供后监测与普通供后巡查共用工作台配置，按原始场景码区分，任务归属由工作台核验。
+    const restricted = ['new-illegal-land-warning', 'existing-illegal-land-rectification', 'forestry-enforcement', 'land-supply-inspection']
+    if (isMonitorScene(code) ? !to.params.taskId : restricted.includes(resolveWorkspaceSceneId(code))) {
+      return { name: 'forbidden', query: { from: to.fullPath } }
+    }
+  }
   if (to.name === 'login') return firstAccessiblePath(user.hasPermission)
   const redirectedSection = to.redirectedFrom?.path
   if (redirectedSection === '/uav-tasks') {
@@ -112,7 +120,19 @@ router.beforeEach(async (to, from) => {
   }
   const permission = requiredPermission(to)
   if (permission && !user.hasPermission(permission)) {
-    return { name: 'forbidden', query: { from: to.fullPath } }
+    // 无任务列表权限时，仅核验当前部门管理员访问具体监测任务的例外。
+    let allowed = false
+    if (to.name === 'workspace' && user.isActiveDepartmentAdmin && user.currentUser?.id
+      && to.params.taskId && isMonitorScene(String(to.params.sceneId))) {
+      const dept = user.activeDeptId
+      const account = user.currentUser.id
+      try {
+        const { canManageMonitorTask } = await import('@/composables/useTaskWorkbenchAccess')
+        allowed = await canManageMonitorTask(String(to.params.taskId), String(account), user.currentUser?.role, dept, String(to.params.sceneId), true)
+          && dept === user.activeDeptId && account === user.currentUser?.id && user.isActiveDepartmentAdmin
+      } catch { /* 无法确认任务归属时拒绝进入 */ }
+    }
+    if (!allowed) return { name: 'forbidden', query: { from: to.fullPath } }
   }
   if (to.name === 'workspace') {
     const origin = workspaceEntryOrigin(from)

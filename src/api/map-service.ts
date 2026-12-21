@@ -8,6 +8,7 @@ export interface MapServiceItem {
   topicCode?: string | null
   dataType?: string | null
   regionCode?: string | null
+  mapPeriod?: string | null
   sort?: number
   /** 服务对应影像/数据的时间，ISO-8601 格式；列表排序优先按此时间。 */
   serviceTime?: string | null
@@ -36,6 +37,7 @@ export interface MapServiceListQuery {
   topicCode?: string
   dataType?: string
   regionCode?: string
+  mapPeriod?: string
 }
 
 export interface MapServiceTypeOption {
@@ -56,6 +58,12 @@ export interface MapServiceRegionNode {
   level: number
   serviceCount: number
   children?: MapServiceRegionNode[]
+  periods?: Array<{
+    mapPeriod: string | null
+    mapPeriodName: string
+    serviceCount: number
+    services: MapServiceItem[]
+  }>
 }
 export interface MapServiceRegionGroup {
   dataType: string
@@ -78,6 +86,7 @@ export interface MapServiceCreateInput {
   topicCode?: string
   dataType?: string
   regionCode?: string
+  mapPeriod?: string
   serviceTime?: string
   sort?: number
   remark?: string

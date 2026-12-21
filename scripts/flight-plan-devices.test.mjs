@@ -3,8 +3,12 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 
 const calls = []
-const client = { post: async (path, payload) => {
-  calls.push({ path, payload })
+const client = { post: async (path, payload, options) => {
+  calls.push({ path, payload, options })
+  if (payload.mediaType === 'PHOTO') return {
+    records: [{ id: '212039846837891901', flightTaskId: '212039846837891902', type: '1', fileName: 'a.jpg' }],
+    total: 26369, pageSize: payload.pageSize,
+  }
   if (path.endsWith('/devices')) return payload.planIds.map(planId => ({ planId, devices: [{ droneSn: 'drone-1', droneName: 'M4D', gatewaySn: 'dock-1' }] }))
   if (path.endsWith('/flight-plan/page')) return { records: [{ id: '212039846837891900' }], total: 1, pageSize: 200 }
   return { records: [], total: 42, pageSize: 1 }
@@ -22,5 +26,11 @@ assert.equal(await module.exports.getFlightReviewPlanMediaTotal(ids[0], 'dept'),
 assert.deepEqual(calls[2].payload, { planId: ids[0], pageNum: 1, pageSize: 1, deptId: 'dept' })
 const planPage = await module.exports.getFlightReviewPlans('dept', 1)
 assert.equal(calls[3].path, '/v1/uav/flight-plan/page')
+const signal = new AbortController().signal
+const query = { planId: ids[0], deptId: 'dept', mediaType: 'PHOTO', pageNum: 1500, pageSize: 10 }
+const detail = await module.exports.getFlightReviewPlanMedia(query, signal)
+assert.deepEqual(calls.at(-1), { path: '/v1/uav/flight-task/media/page', payload: query, options: { signal } })
+assert.equal(detail.total, 26369)
+assert.equal(detail.records[0].taskId, '212039846837891902')
 assert.equal(planPage.records[0].id, '212039846837891900')
 console.log('Plan device batching and plan media totals passed')

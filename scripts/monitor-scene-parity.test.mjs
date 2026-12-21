@@ -6,9 +6,14 @@ import ts from 'typescript'
  * 供后专题与复垦专题必须“一套流程、两个数据对象”。
  * 本测试锁住：所有监测相关的分支都走统一判定，不允许再出现只认复垦的硬编码。
  */
+const center = readFileSync('src/views/RecognitionCenterView.vue', 'utf8')
+const map = readFileSync('src/views/SceneTaskMapView.vue', 'utf8')
+assert.doesNotMatch(center, /SupplyMonitorTopic|@monitor=|view\s*===\s*['"]monitor['"]/)
+assert.doesNotMatch(map, /emit\(['"]monitor['"]\)|>监测任务<\/button>/)
+assert.match(map, /land-task-panel[\s\S]*监测任务/)
+
 const files = [
   'src/views/WorkspaceView.vue',
-  'src/views/SupplyMonitorTopic.vue',
   'src/views/TaskDetailView.vue',
   'src/views/TaskListsView.vue',
   'src/views/SceneTaskMapView.vue',
@@ -71,7 +76,7 @@ assert.doesNotMatch(api, /=== 'LAND_RECLAMATION_SUPERVISE'/, '监测 API 层不�
 
 // 权限：两种监测场景共用同一个负责人校验函数。
 const access = readFileSync('src/composables/useTaskWorkbenchAccess.ts', 'utf8')
-assert.match(access, /export async function canManageMonitorTask\([^)]*sceneCode: string\)/, '需提供通用的监测负责人校验')
+assert.match(access, /export async function canManageMonitorTask\([^)]*sceneCode: string[^)]*\)/, '需提供通用的监测负责人校验')
 assert.match(access, /isMonitorScene\(scene\)/, '监测权限判定需走统一入口')
 
 console.log('PASS: land supply reuses the exact reclamation monitoring flow, differing only in the supervised object')

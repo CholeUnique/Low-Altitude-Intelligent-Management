@@ -55,7 +55,7 @@ const contractGaps = [
     <p v-if="errors.length" class="page-error" role="alert">{{ errors.join('；') }}</p>
     <section class="milestone-card">
       <header><b>节点履约比对</b><small>按任务计划时间与实际时间计算偏差；合同约定节点需后端接口补充</small></header>
-      <table>
+      <table data-record-table="milestones">
         <thead><tr><th>节点</th><th>计划时间</th><th>实际时间</th><th>偏差</th><th>结论</th></tr></thead>
         <tbody>
           <tr v-for="item in milestones" :key="item.key">
@@ -84,6 +84,12 @@ const contractGaps = [
 <style scoped>
 .performance-page { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow: auto; background: #eef3f8; color: #29475a; font-size: 12px; }
 .milestone-card, .gap-card { flex: 0 0 auto; padding: 12px; border: 1px solid #dde7ef; border-radius: 7px; background: #fff; }
+@media (min-width: 901px) {
+  .performance-page { box-sizing: border-box; }
+  .milestone-card { flex: 1 1 auto; min-height: 0; overflow: auto; }
+  .gap-card { max-height: 30%; overflow: auto; }
+  th { position: sticky; top: 0; }
+}
 .milestone-card header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
 .milestone-card header b { color: #1f3d52; font-size: 14px; }
 .milestone-card header small { color: #8195a6; }

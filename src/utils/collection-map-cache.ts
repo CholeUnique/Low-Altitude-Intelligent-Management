@@ -1,22 +1,14 @@
-import type { UavFlightTaskOption } from '@/api/patrol'
-import type { CollectionMediaEntry, MediaPagerState } from './collection-media-pager'
-
-export interface CollectionMapView { center: [number, number]; zoom: number; site?: string; index?: number }
-export interface CollectionMapSnapshot {
-  time: number
-  tasks: UavFlightTaskOption[]
-  total: number
-  summary?: number
-  photoCount?: number
-  videoCount?: number
-  entries: CollectionMediaEntry[]
-  more: boolean
-  pager: MediaPagerState[]
-  filters: Record<string, string>
-  view?: CollectionMapView
+export interface CollectionMapView { center: [number,number]; zoom: number }
+export interface CollectionFilters {
+  keyword: string
+  mediaTypeFilter: string
+  taskFilter: string
+  timeFilter: string
+  deviceFilter: string
 }
-const memory = new Map<string, CollectionMapSnapshot>()
-const prefix = 'collection-map-v2:'
+interface MapState { filters: CollectionFilters; view?: CollectionMapView }
+// 只恢复筛选条件和地图视野，不再缓存素材、聚合结果或带签名的文件地址。
+const prefix = 'collection-map-view-v3:'
 const maxAge = 24 * 60 * 60 * 1000
 /** Session-scoped metadata only. Identity, active department, API environment and login token partition the cache. */
 export function collectionMapScope(base: string): string {
@@ -28,26 +20,19 @@ export function collectionMapScope(base: string): string {
     return JSON.stringify([base, user.id || '', localStorage.getItem('active_dept_id') || '', hash.toString(16)])
   } catch { return '' }
 }
-export function readCollectionMapCache(scope: string): CollectionMapSnapshot | undefined {
+export function readCollectionMapCache(scope: string): MapState | undefined {
   if (!scope) return
   try {
-    const value = memory.get(scope) || JSON.parse(sessionStorage.getItem(prefix + scope) || 'null') as CollectionMapSnapshot | null
-    if (!value || Date.now() - value.time > maxAge || !Array.isArray(value.entries) || !Array.isArray(value.tasks) || !Array.isArray(value.pager)) return
-    memory.set(scope, value)
-    return value
-  } catch { return memory.get(scope) }
+    const state = JSON.parse(sessionStorage.getItem(prefix + scope) || 'null')
+    if (!state || !(Date.now() - state.time <= maxAge)) return
+    if (!['keyword','mediaTypeFilter','taskFilter','timeFilter','deviceFilter'].every(key => typeof state.filters?.[key] === 'string')) return
+    if (state.view && (!Number.isFinite(state.view.zoom) || !Number.isFinite(state.view.center?.[0]) || !Number.isFinite(state.view.center?.[1]))) return
+    return state
+  } catch { return }
 }
-export function writeCollectionMapCache(scope: string, value: CollectionMapSnapshot) {
-  if (!scope || value.entries.length > 2000 || value.pager.reduce((n,c)=>n+c.items.length,0)>2000) return
-  memory.delete(scope); memory.set(scope,value)
-  while(memory.size>4)memory.delete(memory.keys().next().value!)
+export function writeCollectionMapCache(scope: string, value: MapState) {
+  if (!scope) return
   try {
-    sessionStorage.setItem(prefix + scope, JSON.stringify(value))
-    const keys=Array.from({length:sessionStorage.length},(_,i)=>sessionStorage.key(i)).filter((key):key is string=>!!key&&key.startsWith(prefix))
-    for(const key of keys.slice(0,Math.max(0,keys.length-4)))if(key!==prefix+scope)sessionStorage.removeItem(key)
-  } catch { /* Storage blocked/full: in-memory restoration remains available. */ }
-}
-export function clearCollectionMapCache(scope: string) {
-  memory.delete(scope)
-  try { sessionStorage.removeItem(prefix+scope) } catch { /* Optional cache. */ }
+    sessionStorage.setItem(prefix + scope, JSON.stringify({ time: Date.now(), filters: value.filters, view: value.view }))
+  } catch { /* 每次进入仍可以从接口加载。 */ }
 }

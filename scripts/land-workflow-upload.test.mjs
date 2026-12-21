@@ -55,11 +55,16 @@ assert.throws(()=>api.landShpFiles([files[0],new File(['dbf'],'其他.dbf')]),/�
 assert.throws(()=>api.landShpFiles([...files,files[0]]),/重复/)
 assert.throws(()=>api.landShpFiles([new File(['zip'],'问题.zip')]),/不支持压缩包/)
 for(const [scene,objectType] of [[types.LAND_WARNING_SCENE,'SUSPECT'],[types.LAND_RECTIFICATION_SCENE,'CONFIRMED']]){
-  const dataset=await api.uploadLandShp('2',scene,files,'问题范围')
+  const images={beforeImageId:'9223372036854775802',afterImageId:'9223372036854775803'}
+  const dataset=await api.uploadLandShp('2',scene,files,'问题范围',images)
+  assert.deepEqual(api.datasetImages({remark:calls.at(-1).body.get('remark')}),images)
+  assert.equal(api.datasetImages({remark:'旧数据集'}),undefined)
   const upload=calls.at(-1)
   assert.equal(upload.body.get('shareScope'),'TOPIC');assert.equal(upload.body.get('topicCode'),scene);assert.equal(upload.body.get('deptId'),'2');assert.equal(upload.body.getAll('files').length,3)
   failImport=true;await assert.rejects(api.importLandDataset('2',scene,dataset.id,'名称'),/Import unavailable/)
-  failImport=false;await api.importLandDataset('2',scene,dataset.id,'名称')
+  failImport=false;await api.importLandDataset('2',scene,dataset.id,'名称',undefined,{beforeImageId:'26',afterImageId:'10'})
+  assert.equal(calls.at(-1).body.beforeImageId,'26')
+  assert.equal(calls.at(-1).body.afterImageId,'10')
   const imports=calls.filter(call=>call.path.endsWith('/import-from-dataset')).slice(-2)
   assert(imports.every(call=>call.body.datasetId===dataset.id&&call.body.topicCode===scene&&call.body.objectType===objectType&&call.body.nameField==='名称'))
 }

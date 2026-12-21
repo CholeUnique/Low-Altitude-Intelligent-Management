@@ -26,7 +26,7 @@ export const permissionAliases: Record<AppPermissionKey, string[]> = {
   'special-analysis': ['专题分析', 'SPECIAL_ANALYSIS'],
   'task-overview': ['任务总览', 'TASK_OVERVIEW', 'MENU_TASK_OVERVIEW'],
   'task-list': ['任务列表', 'TASK_LIST', 'MENU_TASK_LIST'],
-  'task-todo': ['我的待办', 'TASK_TODO', 'MY_TODO', 'MENU_TASK_TODO'],
+  'task-todo': ['我的任务', '我的待办', 'TASK_TODO', 'MY_TODO', 'MENU_TASK_TODO'],
 }
 
 export const uavTabPermission: Record<string, AppPermissionKey> = {

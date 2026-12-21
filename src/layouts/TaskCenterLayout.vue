@@ -20,7 +20,7 @@ const user = useUserStore()
 const entries = computed(() => [
   { label: '任务总览', icon: DataAnalysis, name: 'task-overview', permission: 'task-overview' as const },
   { label: '任务列表', icon: List, name: 'task-list', permission: 'task-list' as const },
-  { label: '我的待办', icon: CircleCheck, name: 'task-todo', permission: 'task-todo' as const },
+  { label: '我的任务', icon: CircleCheck, name: 'task-todo', permission: 'task-todo' as const },
 ].filter((entry) => user.hasPermission(entry.permission)))
 const activeEntry = computed(() => entries.value.find((entry) => entry.name === route.name)?.name)
 </script>

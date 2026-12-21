@@ -166,5 +166,10 @@ async function submit() {
 .handoff-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.handoff-row :deep(.assignee-picker){min-width:0;margin:12px 0;padding:0;border:0;border-radius:0;gap:6px;font:inherit;color:inherit}.handoff-row :deep(.assignee-label){display:block;margin:0;font-weight:inherit;line-height:20px}.handoff-row :deep(.assignee-picker select){height:38px}.handoff-row>label{min-width:0}.handoff-row>label>span{line-height:20px}.handoff-row :deep(.deadline-trigger){height:38px}
 .forest-material-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.forest-material-actions input{flex:1 1 220px;min-width:0}.forest-material-actions button{padding:8px 12px;border:1px solid #bdd9e9;background:#f3f9fd;color:#2875a4;font-size:13px;cursor:pointer}
 .field-evidence{padding-bottom:18px;margin-bottom:18px;border-bottom:1px solid #e5edf2}.field-evidence p{color:#587486;font-size:13px}
+@media(min-width:1101px){
+  .forest-page{display:flex;flex-direction:column;box-sizing:border-box}
+  .columns{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
+  .columns > .card{min-height:0;overflow:auto;overscroll-behavior:contain}
+}
 @media(max-width:1100px){.handoff-row{grid-template-columns:1fr;gap:0}}
 </style>
