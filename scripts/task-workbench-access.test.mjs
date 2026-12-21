@@ -46,11 +46,21 @@ owner='u2';task.value='monitor-other';await flush();assert.equal(allowed.value,f
 owner='u1';taskDept='3';task.value='monitor-cross-dept';await flush();assert.equal(allowed.value,false,'其他部门的任务不能进入')
 taskDept='2';taskScene='FOREST_LAW_ENFORCE';task.value='monitor-wrong-scene';await flush();assert.equal(allowed.value,false,'场景不匹配时不能进入')
 taskScene='LAND_RECLAMATION_SUPERVISE';failAssignees=true;task.value='monitor-error';await flush();assert.equal(allowed.value,false,'负责人核验失败不得放行')
+user.currentUser.role='ADMIN';await flush();assert.equal(allowed.value,true,'系统管理员可进入复垦工作台')
+taskScene='FOREST_LAW_ENFORCE';task.value='wrong-admin';await flush();assert.equal(allowed.value,false,'管理员也要匹配任务场景')
+taskScene='LAND_RECLAMATION_SUPERVISE';user.currentUser.role='USER';user.isActiveDepartmentAdmin=true;await flush()
+assert.equal(allowed.value,true,'本部门管理员即使未配置负责人也可进入复垦工作台')
+user.activeDeptId='3';await flush();assert.equal(allowed.value,false,'部门管理员不可跨部门')
+user.activeDeptId='2';await flush();assert.equal(allowed.value,true)
+user.isActiveDepartmentAdmin=false;await flush();assert.equal(allowed.value,false,'权限被撤销后立即失效')
 failAssignees=false
 // 供后与复垦使用同一套监测权限规则，只有场景编码不同。
 scene.value='LAND_SUPPLY_POST_SUPERVISE'
 taskScene='LAND_SUPPLY_POST_SUPERVISE';owner='u1';task.value='supply-monitor';await flush();assert.equal(allowed.value,true,'当前部门供后负责人允许进入无工作流监测任务')
 taskScene='LAND_SUPPLY_POST_SUPERVISE';owner='u2';task.value='supply-monitor-other';await flush();assert.equal(allowed.value,false,'供后非负责人不能进入')
 taskScene='LAND_SUPPLY_POST_SUPERVISE';owner='u1';taskDept='3';task.value='supply-cross-dept';await flush();assert.equal(allowed.value,false,'供后其他部门任务不能进入')
+user.isActiveDepartmentAdmin=true;await flush();assert.equal(allowed.value,false,'供后部门管理员不能跨部门')
+taskDept='2';owner='u2';task.value='supply-admin';await flush();assert.equal(allowed.value,true,'供后所属部门管理员可进入')
+user.isActiveDepartmentAdmin=false;user.currentUser.role='ADMIN';await flush();assert.equal(allowed.value,true,'供后系统管理员可进入')
 scope.stop()
-console.log('PASS: workbench access requires matching workflow participant and excludes system administrators')
+console.log('PASS: workflow participation and scoped reclamation administrator access')

@@ -62,7 +62,8 @@ const loading = ref(false), busy = ref(false), error = ref(''), noticeError = re
 const draft = ref<Record<string, string>>({}), repairGeometry = ref<TaskGeometryFeatureCollection>(), previewUrls = ref<Record<string, string>>({})
 const recipient=ref<WorkbenchUser>(), deadline=ref(''), submitError=ref('')
 const {facility,facts,contextErrors,displayGeometry,reference}=useFacilityContext(detail,geometry)
-let loadVersion = 0, toastTimer: ReturnType<typeof setTimeout> | undefined
+let loadVersion = 0
+const messageType = ref<'success' | 'error' | 'warning'>('error')
 const steps = computed(() => facilityWorkflow(flow.value))
 const currentStep = computed(() => flow.value?.currentNode ? steps.value.find(step => step.instance?.id === flow.value?.currentNode?.id) : undefined)
 const selectedKey = computed(() => {
@@ -122,7 +123,10 @@ function fieldText(field: Field, value: unknown) {
 function requiredField(key:string) {
   return facilityRequiredFields(node.value, draft.value, flow.value).includes(key)
 }
-function toast(value: string) { message.value = value; if (toastTimer) clearTimeout(toastTimer); toastTimer = setTimeout(() => { message.value = '' }, 4200) }
+function toast(value: string, type: 'success' | 'error' | 'warning' = 'error') {
+  messageType.value = type
+  message.value = value
+}
 function clearPreviews() { Object.values(previewUrls.value).forEach(URL.revokeObjectURL); previewUrls.value = {} }
 function selectStep(key: string) {
   const step = steps.value.find(item => item.key === key)
@@ -189,7 +193,7 @@ async function upload(event: Event, photos: boolean) {
       const original = files.find(item => item.name === file.fileName)
       if (original && isInspectionImage(file.fileName)) previewUrls.value[file.id] = URL.createObjectURL(original)
     })
-    toast('附件已上传，请核对节点材料列表。')
+    toast('附件已上传，请核对节点材料列表。', 'success')
   } catch (reason) { toast(reason instanceof Error ? reason.message : '附件上传失败') }
   finally { busy.value = false }
 }
@@ -201,7 +205,7 @@ async function removeFile(id: string) {
     await deleteWorkflowFile(id)
     if (previewUrls.value[id]) { URL.revokeObjectURL(previewUrls.value[id]); delete previewUrls.value[id] }
     flow.value = await getTaskWorkflow(props.taskId)
-    toast('附件已删除')
+    toast('附件已删除', 'success')
   } catch (reason) { toast(reason instanceof Error ? reason.message : '附件删除失败') }
   finally { busy.value = false }
 }
@@ -223,17 +227,17 @@ async function submit() {
     await load()
     const next=flow.value?.currentNode ? facilityNodeKey(flow.value.currentNode) : flow.value?.status === 'FINISHED' ? 'case-archive' : undefined
     if(next)await router.replace({query:{...route.query,node:next}})
-    toast(error.value ? '节点已提交，部分最新资料读取失败，请点击重试刷新。' : '节点已提交，流程已更新。')
+    toast(error.value ? '节点已提交，部分最新资料读取失败，请点击重试刷新。' : '节点已提交，流程已更新。', error.value ? 'warning' : 'success')
   }catch(error){submitError.value=error instanceof Error?error.message:'节点提交失败'}finally{busy.value=false}
 }
-onBeforeUnmount(() => { loadVersion++; clearPreviews(); if (toastTimer) clearTimeout(toastTimer) })
+onBeforeUnmount(() => { loadVersion++; clearPreviews() })
 </script>
 
 <template>
   <div class="facility-workspace">
     <WorkbenchHeader title="高标田工程设施管理工作台" :task-name="taskName||detail?.task.name" :steps="steps.map(step=>({...step,viewable:step.key==='task-acceptance'||step.viewable}))" :selected-key="selectedKey" :user-id="String(user.currentUser?.id||'')" :busy="busy" :show-back="user.hasPermission('task-todo')" :show-notice="user.hasPermission('task-todo')" :tasks="otherTodos" :notice-error="noticeError" @back="router.push('/tasks/todo')" @select="selectStep" @open-all="router.push('/tasks/todo')" @open-task="router.push({name:'workspace',params:{sceneId:$event.sceneCode,taskId:$event.id}})" />
     <main class="facility-content">
-      <div v-if="message" class="facility-toast" role="status">{{ message }}</div>
+      <OperationToast v-model="message" :type="messageType" />
       <div v-if="error" class="facility-alert" role="alert">{{ error }} <button type="button" @click="load">重试</button></div>
       <div v-if="loading" class="facility-loading" role="status">正在读取真实任务与流程…</div>
       <template v-else-if="detail">

@@ -34,8 +34,7 @@ function start(next: Tool) {
   stopDrawing(); tool.value = next; menu.value = undefined; points = []
   if (next !== 'marker' && !isDrawingTool(next)) measurements.clearLayers()
   doubleClickEnabled = props.map.doubleClickZoom.enabled(); props.map.doubleClickZoom.disable()
-  message.value = next === 'marker' ? '点击地图添加标注，可拖动调整位置；Esc 退出' : next === 'area' ? '点击绘制范围，右键完成；Esc 退出' : '点击选取测距点，右键完成；Esc 退出'
-  if(isDrawingTool(next)) message.value = next==='draw-point'?'点击地图绘制点；Esc 退出':next==='draw-line'?'点击绘制线，右键完成当前线；Esc 退出':'点击绘制面，右键完成当前面；Esc 退出'
+  message.value = next === 'marker' ? '点击地图添加标注，可拖动调整位置；Esc 退出' : next === 'distance' ? '点击选取测距点，右键完成；Esc 退出' : ''
   emit('drawing',true)
 }
 function redraw(cursor?:L.LatLng) {
@@ -46,10 +45,10 @@ function redraw(cursor?:L.LatLng) {
   points.forEach((point,index) => L.circleMarker(point,{...style,radius:4,fillOpacity:1}).bindTooltip(String(index+1),{permanent:true,direction:'top',className:'topic-measure-index'}).addTo(target))
   if (path.length<2) return
   if ((tool.value === 'area' || tool.value === 'draw-polygon') && path.length>2) {
-    L.polygon(path,style).addTo(target); message.value = `${tool.value==='draw-polygon'?'绘制面积':'测量面积'}：${formatSquareMetresAsMu(geodesicArea(path))} 亩${tool.value==='draw-polygon'?'；右键完成':''}`
+    L.polygon(path,style).addTo(target)
+    if (tool.value === 'area') message.value = '测量面积：' + formatSquareMetresAsMu(geodesicArea(path)) + ' 亩'
   } else {
     L.polyline(path,style).addTo(target)
-    if (tool.value === 'draw-line') message.value = `已绘制 ${points.length} 个顶点，右键完成当前线`
     if (tool.value === 'distance') message.value = `测量距离：${formatDistance(path.slice(1).reduce((sum,point,index)=>sum+props.map.distance(path[index]!,point),0))}`
   }
 }
@@ -58,7 +57,7 @@ function click(event:L.LeafletMouseEvent) {
   if (!tool.value) return
   if(isDrawingTool(tool.value)) {
     if(tool.value==='draw-point') { commitDrawing('point',[event.latlng]); message.value=`已绘制 ${drawnFeatures.value.length} 个要素，可继续绘制点；Esc 退出` }
-    else { const last=points[points.length - 1]; if(!last || !last.equals(event.latlng))points.push(event.latlng); redraw(); message.value=`已绘制 ${points.length} 个顶点，右键完成当前要素` }
+    else { const last=points[points.length - 1]; if(!last || !last.equals(event.latlng))points.push(event.latlng); message.value=''; redraw() }
     return
   }
   if (tool.value === 'marker') {
@@ -88,7 +87,7 @@ function commitDrawing(kind:DrawingKind,vertices:L.LatLng[]) {
   drawingSequence++;drawnFeatures.value.push(feature);drawingFeedbackClosed.value=false
 }
 function changeDrawingColor(color:string){drawingColor.value=color;drawings.eachLayer(layer=>(layer as L.GeoJSON).setStyle({color,fillColor:color}))}
-function undoVertex(){if(isDrawingTool(tool.value)&&points.length){points.pop();redraw();message.value=`剩余 ${points.length} 个顶点；右键完成当前要素`}}
+function undoVertex(){if(isDrawingTool(tool.value)&&points.length){points.pop();message.value=''; redraw()}}
 function clearDrawings(){if(loadingDrawing.value)return;if(isDrawingTool(tool.value))stopDrawing();drawings.clearLayers();drawnFeatures.value=[];drawingSequence=0;drawingLoaded.value=false;drawingPreview.clearLayers();message.value='绘制草稿已清除';menu.value=undefined}
 function unfinishedDrawing(){return isDrawingTool(tool.value)&&points.length>0}
 async function loadDrawings(){
@@ -144,7 +143,7 @@ onBeforeUnmount(()=>{unbind();window.removeEventListener('keydown',key)})
       </div>
       <div class="tool-dropdown">
         <button :class="{active:menu==='draw'||isDrawingTool(tool)}" :aria-expanded="menu==='draw'" @click="toggleMenu('draw')"><Edit /><span>绘制</span><ArrowDown class="down" /></button>
-        <div v-if="menu==='draw'" class="tool-menu drawing-menu" aria-label="绘制选项"><button @click="start('draw-point')">点状绘制</button><button @click="start('draw-line')">线状绘制</button><button @click="start('draw-polygon')">面状绘制</button><button v-if="isDrawingTool(tool)" @click="stopDrawing();menu=undefined">结束绘制</button><button :disabled="!drawnFeatures.length || loadingDrawing" @click="clearDrawings">清除绘制</button><hr /><small>已完成 {{ drawnFeatures.length }} 个要素</small><label>图层名称<input v-model="drawingName" maxlength="60" aria-label="绘制图层名称" :disabled="loadingDrawing" /></label><div class="drawing-color"><span>图层颜色</span><TopicLayerColorPicker :color="drawingColor" :label="drawingName" @change="changeDrawingColor" /></div><button :disabled="!drawnFeatures.length || exporting || unfinishedDrawing()" @click="exportDrawings">{{ exporting?'正在导出…':'导出图层（ZIP）' }}</button><button v-if="loadDrawing" :disabled="!drawnFeatures.length || drawingLoaded || loadingDrawing || unfinishedDrawing()" @click="loadDrawings">{{ drawingLoaded?'已加载到地图':loadingDrawing?'正在加载…':'加载到地图' }}</button></div>
+        <div v-if="menu==='draw'" class="tool-menu drawing-menu" aria-label="绘制选项"><button @click="start('draw-point')">点状绘制</button><button @click="start('draw-line')">线状绘制</button><button @click="start('draw-polygon')">面状绘制</button><template v-if="isDrawingTool(tool) && tool!=='draw-point'"><button @click="finish()">完成当前要素</button><button @click="undoVertex">撤销顶点</button></template><button v-if="isDrawingTool(tool)" @click="stopDrawing();menu=undefined">结束绘制</button><button :disabled="!drawnFeatures.length || loadingDrawing" @click="clearDrawings">清除绘制</button><hr /><small>已完成 {{ drawnFeatures.length }} 个要素</small><label>图层名称<input v-model="drawingName" maxlength="60" aria-label="绘制图层名称" :disabled="loadingDrawing" /></label><div class="drawing-color"><span>图层颜色</span><TopicLayerColorPicker :color="drawingColor" :label="drawingName" @change="changeDrawingColor" /></div><button :disabled="!drawnFeatures.length || exporting || unfinishedDrawing()" @click="exportDrawings">{{ exporting?'正在导出…':'导出图层（ZIP）' }}</button><button v-if="loadDrawing" :disabled="!drawnFeatures.length || drawingLoaded || loadingDrawing || unfinishedDrawing()" @click="loadDrawings">{{ drawingLoaded?'已加载到地图':loadingDrawing?'正在加载…':'加载到地图' }}</button></div>
       </div>
       <span class="tool-divider"></span><slot />
     </div>
@@ -152,7 +151,7 @@ onBeforeUnmount(()=>{unbind();window.removeEventListener('keydown',key)})
         <button :class="{active:menu==='analysis'}" :aria-expanded="menu==='analysis'" @click="toggleMenu('analysis')"><Connection /><span>空间分析</span><ArrowDown class="down" /></button>
         <div v-if="menu==='analysis'" class="tool-menu" aria-label="空间分析选项"><button @click="stopDrawing(); menu=undefined; emit('overlay')">{{ analysisLabel || '对称差分' }}</button><button v-if="coverageEnabled" @click="stopDrawing(); menu=undefined; emit('coverage')">范围覆盖分析</button></div>
       </div>
-    <div v-if="message || (drawnFeatures.length && !drawingFeedbackClosed)" class="tool-feedback" role="status"><div class="tool-feedback-content"><span>{{ message || `已完成 ${drawnFeatures.length} 个绘制要素` }}<template v-if="isDrawingTool(tool) && tool!=='draw-point'"><button class="finish-drawing" @click="finish()">完成当前要素</button><button class="finish-drawing" @click="undoVertex">撤销顶点</button></template></span><div v-if="drawnFeatures.length" class="drawing-result-actions" role="group" aria-label="绘制成果操作"><button :disabled="exporting || unfinishedDrawing()" @click="exportDrawings">{{ exporting?'正在导出…':'导出' }}</button><button v-if="loadDrawing" :disabled="drawingLoaded || loadingDrawing || unfinishedDrawing()" @click="loadDrawings">{{ drawingLoaded?'已加载':loadingDrawing?'正在加载…':'加载到地图' }}</button></div></div><button aria-label="关闭工具提示" @click="message='';drawingFeedbackClosed=true">×</button></div>
+    <div v-if="message || (drawnFeatures.length && !drawingFeedbackClosed)" class="tool-feedback" role="status"><div class="tool-feedback-content"><span>{{ message || `已完成 ${drawnFeatures.length} 个绘制要素` }}</span><div v-if="drawnFeatures.length" class="drawing-result-actions" role="group" aria-label="绘制成果操作"><button :disabled="exporting || unfinishedDrawing()" @click="exportDrawings">{{ exporting?'正在导出…':'导出' }}</button><button v-if="loadDrawing" :disabled="drawingLoaded || loadingDrawing || unfinishedDrawing()" @click="loadDrawings">{{ drawingLoaded?'已加载':loadingDrawing?'正在加载…':'加载到地图' }}</button></div></div><button aria-label="关闭工具提示" @click="message='';drawingFeedbackClosed=true">×</button></div>
   </nav>
 </template>
 <style scoped>
@@ -162,5 +161,5 @@ onBeforeUnmount(()=>{unbind();window.removeEventListener('keydown',key)})
 </style>
 
 <style scoped>
-.drawing-color{display:flex;align-items:center;justify-content:space-between;padding:7px 9px;font-size:12px;color:#a9cad4}.drawing-menu{min-width:172px}.drawing-menu small{display:block;padding:5px 9px;color:#97b9c7;font-size:12px}.drawing-menu hr{border:0;border-top:1px solid #77aab633;margin:5px}.drawing-menu>label{display:grid;gap:5px;padding:5px 9px;font-size:12px;color:#a9cad4}.drawing-menu>label input{box-sizing:border-box;width:100%;min-width:0;padding:6px 7px;border:1px solid #537f9455;border-radius:4px;background:#061f2c;color:#e3f5f8;font:inherit}.tool-menu button:disabled{opacity:.4;cursor:default}.tool-feedback .finish-drawing{display:inline-block;margin:6px 8px 0 0;padding:3px 5px;color:#80e5ef;border:1px solid #78bdca55;border-radius:4px;font-size:12px}
+.drawing-color{display:flex;align-items:center;justify-content:space-between;padding:7px 9px;font-size:12px;color:#a9cad4}.drawing-menu{min-width:172px}.drawing-menu small{display:block;padding:5px 9px;color:#97b9c7;font-size:12px}.drawing-menu hr{border:0;border-top:1px solid #77aab633;margin:5px}.drawing-menu>label{display:grid;gap:5px;padding:5px 9px;font-size:12px;color:#a9cad4}.drawing-menu>label input{box-sizing:border-box;width:100%;min-width:0;padding:6px 7px;border:1px solid #537f9455;border-radius:4px;background:#061f2c;color:#e3f5f8;font:inherit}.tool-menu button:disabled{opacity:.4;cursor:default}
 </style>

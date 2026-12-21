@@ -88,7 +88,7 @@ onBeforeUnmount(() => { observer?.disconnect(); map?.remove(); map = undefined }
 
 <template>
   <div class="facility-map">
-    <div ref="container" class="facility-map-canvas" role="img" aria-label="任务关联几何地图" />
+    <div ref="container" class="facility-map-canvas" :data-map-drawing="editable && !!mode" role="img" aria-label="任务关联几何地图" />
     <div v-if="!geometry?.features.length && !repairGeometry?.features.length" class="facility-map-empty">暂无真实关联位置</div>
     <div v-if="editable" class="facility-map-draw">
       <button type="button" :class="{ active: mode === 'point' }" @click="start('point')">标故障点</button>

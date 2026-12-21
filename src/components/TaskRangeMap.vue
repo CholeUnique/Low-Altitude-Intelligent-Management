@@ -562,12 +562,11 @@ watch(() => props.view, applyExternalView, { deep: true })
 </script>
 
 <template>
-  <div class="task-range-map" :class="{ 'task-range-map--drawing': isDrawing }">
-    <div ref="container" class="task-range-map__canvas"></div>
+  <div class="task-range-map">
+    <div ref="container" class="task-range-map__canvas" :data-map-drawing="isDrawing"></div>
     <OverviewMapScale v-if="showScale" :map="scaleMap" />
     <div v-if="error" class="map-error">{{ error }}</div>
     <div v-else-if="imageryError" class="map-error">{{ imageryError }}</div>
-    <div v-if="editable" class="draw-tip">ⓘ {{ isDrawing ? '点击地图依次绘制作业范围，至少选择3个点，单击鼠标右键完成绘制' : '拖动顶点调整范围，右键顶点可删除；清空后可重新绘制' }}</div>
     <div class="range-tools">
       <button v-if="editable" @click="clearRange">♲ 清空</button>
       <button @click="map?.zoomIn()">＋</button><button @click="map?.zoomOut()">－</button>
@@ -579,8 +578,7 @@ watch(() => props.view, applyExternalView, { deep: true })
 </template>
 
 <style scoped lang="scss">
-.task-range-map { position: relative; width: 100%; height: 100%; min-height: 220px; overflow: hidden; background: #031a31; }.task-range-map__canvas { position: absolute; inset: 0; }.task-range-map--drawing :deep(.leaflet-container) { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30' viewBox='0 0 30 30'%3E%3Cpath fill='%2337dff3' stroke='%23042b44' stroke-width='2' d='m5 22 3-7L20 3l7 7L15 22l-7 3z'/%3E%3Cpath fill='%23fff' d='m18 5 7 7-2 2-7-7z'/%3E%3C/svg%3E") 4 26, crosshair; }
-.draw-tip { position: absolute; z-index: 500; top: 10px; left: 50%; transform: translateX(-50%); padding: 7px 12px; color: #bceeff; background: #05253ee8; border: 1px solid #186e94; font-size: 15px; white-space: nowrap; }
+.task-range-map { position: relative; width: 100%; height: 100%; min-height: 220px; overflow: hidden; background: #031a31; }.task-range-map__canvas { position: absolute; inset: 0; }
 .range-tools { position: absolute; z-index: 500; right: 10px; top: 45px; display: grid; gap: 5px; }.range-tools button { padding: 7px 10px; color: #b7eafa; background: #05213be8; border: 1px solid #17729b; font-size: 14px; cursor: pointer; }.range-tools button:hover { background: #0877a5; }
 .range-area { position: absolute; z-index: 500; left: 10px; bottom: 10px; padding: 8px 11px; color: #85b1c2; background: #031b31e8; border: 1px solid #155c7d; font-size: 14px; }.range-area b { color: #8cecff; font-size: 16px; }
 .map-empty { position: absolute; z-index: 500; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 14px; color: #8bb8c8; background: #031b31e8; border: 1px solid #155c7d; font-size: 14px; }.map-empty--notice { top: 14px; transform: translateX(-50%); color: #b8eaf7; border-color: #2784a8; }

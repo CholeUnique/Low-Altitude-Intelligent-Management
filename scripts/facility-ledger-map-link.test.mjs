@@ -17,7 +17,7 @@ const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.na
 assert(fn)
 const js = ts.transpileModule(fn.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 const items = Array.from({ length: 16 }, (_, i) => ({ key: String(i + 1), geometry: i === 14 ? null : { type: 'Point' } }))
-const ctx = { route: { query: { facilityId: '14' } }, map: {}, pending: { value: false }, facilities: { value: items }, selectionNotice: { value: '' }, keyword: { value: 'old' }, typeFilter: { value: 'old' }, statusFilter: { value: 'old' }, page: { value: 1 }, pageSize: 12, nextTick: fn => fn(), selectFacility: item => { ctx.selected = item } }
+const ctx = { route: { query: { facilityId: '14' } }, map: {}, pending: { value: false }, facilities: { value: items }, selectionNotice: { value: '' }, keyword: { value: 'old' }, typeFilter: { value: 'old' }, statusFilter: { value: 'old' }, page: { value: 1 }, pageSize: { value: 12 }, nextTick: fn => fn(), selectFacility: item => { ctx.selected = item } }
 const select = new Function('ctx', `const {${Object.keys(ctx).join(',')}} = ctx; ${js}; return selectFromRoute`)(ctx)
 select()
 assert.equal(ctx.selected.key, '14')

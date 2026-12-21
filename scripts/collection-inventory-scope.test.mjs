@@ -1,60 +1,67 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import ts from 'typescript'
 
-/**
- * 复现并锁定“完整成果位置索引核对失败”的成因：
- *
- * 页面上两个数字来自两个不同统计口径的接口：
- *   - 统计：POST /uav/statistics/media-summary  → photoCount + videoCount
- *   - 索引：按 /uav/flight-task/page 返回的任务逐个调 /uav/flight-task/media/page 累加
- *
- * 任务分页接口明确“应用部门排除（级联）”，而素材统计接口只按 deptId 汇总，
- * 两个口径一旦不同（排除项、已清理素材、otherCount 等），索引总量就不会等于统计总量。
- * 因此“两者必须完全相等”这个断言本身就不成立，不能当作数据错误上报。
- */
-const view = readFileSync('src/views/DataResultsView.vue', 'utf8')
-
-// 确认实现不再把“相等”当作硬性前提，而是降级为提示。
-const hardGuard = /aerial\.length!==mediaSummaryTotal\.value\)\s*throw new Error\(`完整成果位置索引核对失败/.test(view)
-assert.ok(!hardGuard, '不应再用“索引数量 === 统计数量”阻断整页')
-assert.match(view, /inventoryCountNotice/, '数量不一致时应给出可继续使用的提示')
-assert.match(view, /口径/, '提示需说明这是统计口径差异，而不是数据错误')
-
-// 统计口径：photoCount + videoCount 不含 other；索引口径：任务下全部可预览素材。
-const mediaSummaryTotal = (summary) => summary.photoCount + summary.videoCount
-assert.equal(mediaSummaryTotal({ photoCount: 100, videoCount: 5, otherCount: 3 }), 105,
-  '统计只把照片+视频算作“素材总数”，other 不参与')
-assert.equal(mediaSummaryTotal({ photoCount: 115803, videoCount: 0 }), 115803)
-
-// 索引可能多于统计的三种真实来源（均为合规数据，不是错误）：
-const cases = [
-  {
-    name: '任务分页做了部门级联排除，统计未排除',
-    summary: 115803,
-    indexed: 133384,
-    why: '被排除的计划/任务仍计入素材统计，但不会出现在任务列表，索引自然更少；反过来 handout 场景也可能更多',
-  },
-  {
-    name: '统计不含 other 类型素材，索引包含',
-    summary: 100,
-    indexed: 130,
-    why: 'media-summary 的 photo/video 之外还有 otherCount，索引按任务读取时会把它们算进来',
-  },
-  {
-    name: '统计按部门，索引按任务集合',
-    summary: 500,
-    indexed: 480,
-    why: '已清理/未下载素材在统计与任务素材接口中口径不同',
-  },
-]
-for (const item of cases) {
-  assert.notEqual(item.summary, item.indexed, `${item.name}：两个口径本就不保证相等`)
-  assert.ok(item.why.length > 0)
+function load(file,deps) {
+  const exports={}
+  const {outputText}=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}})
+  new Function('exports','require',outputText)(exports,id=>deps[id])
+  return exports
 }
+const view=readFileSync('src/views/DataResultsView.vue','utf8')
+assert.doesNotMatch(view,/prepareInventory|getFlightTaskMedia|scanCollectionMap|readUntil\(/)
+const adapter=load('src/adapters/dasFly.ts',{'@/utils/uav-component-capabilities':{}})
+const mediaId='2133011164192911360',taskId='2133011164192911361'
+const signal=new AbortController().signal
+const api=load('src/api/collection-media.ts',{
+  '@/adapters/dasFly':adapter,
+  './client':{apiClient:{post:async(path,query,config)=>{
+    assert.equal(config.signal,signal)
+    if(path==='/v1/uav/media/map/clusters'){
+      assert.equal(query.zoom,14)
+      return {totalCount:170000,visibleCount:20,unlocatedCount:15,clusters:[{clusterId:'500_1_2',count:20}]}
+    }
+    assert.equal(path,'/v1/uav/media/page')
+    assert.equal(query.clusterId,'500_1_2')
+    if(query.mediaType==='PHOTO')return {records:[],total:0}
+    assert.equal(query.mediaType,'VIDEO')
+    return {records:[{taskId,mediaId,taskName:'航测',fileName:'video.mov',video:true,localFileUrl:'/api/v1/uav/media/file/'+mediaId,transcodeFileUrl:'/converted',localThumbnailUrl:'/thumb'}],total:20}
+  }}}
+})
+const result=await api.getMediaClusters({zoom:14,minLongitude:119,maxLongitude:120,minLatitude:32,maxLatitude:33},signal)
+assert.equal(result.totalCount,170000)
+assert.equal(result.visibleCount,20)
+const {entries,total}=await api.getCollectionMediaPage({clusterId:result.clusters[0].clusterId,pageNum:1,pageSize:1},signal)
+assert.equal(total,20)
+assert.equal(entries[0].task.id,taskId)
+assert.equal(entries[0].media.id,mediaId)
+assert.equal(entries[0].media.mediaType,'10')
+assert.equal(entries[0].media.localThumbnailUrl,'/thumb')
+assert.equal(entries[0].media.transcodeFileUrl,'/converted')
 
-// 关键结论：差值是“口径差异”而不是“数据损坏”，应当降级为提示而非阻断整个页面。
-const ratio = 133384 / 115803
-assert.ok(ratio > 1, '索引可能多于统计（other / 排除口径差异）')
-assert.ok(Number.isFinite(ratio))
-
-console.log('PASS: media summary and per-task inventory use different scopes, so equality cannot be a hard requirement')
+const ordered=Array.from({length:2007},(_,i)=>({
+  id:String(9123456789012345678n-BigInt(i)),shootTime:'2026-12-01T00:00:00',
+  fileName:i%7===0?i+'.mp4':i+'.jpg',video:i%7===0,
+}))
+const reads=[]
+const pages=load('src/api/collection-media.ts',{
+  '@/adapters/dasFly':adapter,
+  './client':{apiClient:{post:async(path,query)=>{
+    assert(['PHOTO','VIDEO'].includes(query.mediaType))
+    reads.push(query)
+    const list=ordered.filter(row=>row.video===(query.mediaType==='VIDEO'))
+    const start=(query.pageNum-1)*query.pageSize
+    return {total:list.length,records:list.slice(start,start+query.pageSize)}
+  }}}
+})
+const cache=new Map()
+for(const pageNum of [1,2,99,101,5]){
+  const previous=reads.length
+  const page=await pages.getCollectionMediaPage({pageNum,pageSize:20},signal,cache)
+  assert.equal(page.total,ordered.length)
+  assert.deepEqual(page.entries.map(row=>row.media.id),ordered.slice((pageNum-1)*20,pageNum*20).map(row=>row.id))
+  assert(cache.size<=10)
+  if(pageNum===1)assert.equal(reads.length,2)
+  if(pageNum===2)assert(reads.length-previous<=2)
+  assert(reads.length-previous<20,'跳页不能从头遍历所有记录')
+}

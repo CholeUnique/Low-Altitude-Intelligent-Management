@@ -34,11 +34,8 @@ const fleetMap = ref<InstanceType<typeof FleetOverviewMap>>()
 const mapPanel = ref<HTMLElement>()
 const mapFullscreen = ref(false)
 const mapNotice = ref('')
-let mapNoticeTimer: ReturnType<typeof setTimeout> | undefined
 function showMapNotice(message: string) {
   mapNotice.value = message
-  if (mapNoticeTimer) clearTimeout(mapNoticeTimer)
-  mapNoticeTimer = setTimeout(() => { mapNotice.value = '' }, 3000)
 }
 function syncMapFullscreen() { mapFullscreen.value = document.fullscreenElement === mapPanel.value }
 async function toggleMapFullscreen() {
@@ -205,7 +202,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   deviceStatisticsRequestVersion++
   document.removeEventListener('fullscreenchange', syncMapFullscreen)
-  if (mapNoticeTimer) clearTimeout(mapNoticeTimer)
   if (document.fullscreenElement === mapPanel.value) void document.exitFullscreen().catch(() => {})
   window.clearInterval(refreshTimer)
 })
@@ -223,7 +219,7 @@ onBeforeUnmount(() => {
     <section class="fleet-grid">
       <article ref="mapPanel" class="panel map-panel">
         <header><b>设备分布与作业态势</b><div class="map-header-actions"><span>{{ activeDevice ? `当前设备：${activeDevice.label}` : '' }}</span><button type="button" @click="toggleMapFullscreen">{{ mapFullscreen ? '退出全屏' : '全屏展示' }}</button></div></header>
-        <div class="map-wrap"><FleetOverviewMap ref="fleetMap" :devices="devicesWithLocation" :selected-device-id="selectedDeviceId" @select-device="selectDevice" /><div v-if="devicesLoaded && !devicesWithLocation.length" class="map-empty">--<small>暂无设备位置数据</small></div><div v-if="mapNotice" class="fleet-map-notice" role="status">{{ mapNotice }}</div><div class="map-legend"><span><i class="online" />在线</span><span><i class="offline" />离线</span></div></div>
+        <div class="map-wrap"><FleetOverviewMap ref="fleetMap" :devices="devicesWithLocation" :selected-device-id="selectedDeviceId" @select-device="selectDevice" /><div v-if="devicesLoaded && !devicesWithLocation.length" class="map-empty">--<small>暂无设备位置数据</small></div><OperationToast v-model="mapNotice" type="info" /><div class="map-legend"><span><i class="online" />在线</span><span><i class="offline" />离线</span></div></div>
       </article>
 
       <article class="panel health-panel">

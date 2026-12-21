@@ -11,7 +11,7 @@
   background: #061625;
 }
 /* Keep map tiles and overlay imagery at their original colors. */
-.dashboard-map--floating .left-map-rail { top:var(--cockpit-edge,20px);bottom:22px;left:calc(var(--cockpit-side-width,290px) + var(--cockpit-edge,20px) + 24px);width:clamp(240px,16vw,280px);max-width:none;transition:left .52s cubic-bezier(.22,1,.36,1); }
+.dashboard-map--floating .left-map-rail { top:var(--cockpit-edge,20px);bottom:calc(var(--cockpit-edge,20px) + 36px);width:clamp(240px,16vw,280px);max-width:none;transition:left .52s cubic-bezier(.22,1,.36,1); }
 .layer-panel-reveal { display:contents; }
 .dashboard-map--floating .layer-panel-stack {
   display:flex; flex-direction:column; flex:1 1 auto; gap:0; width:100%; height:auto; min-height:0;
@@ -90,7 +90,18 @@
 .dashboard-map--floating .parcel-type-panel { position:relative;top:auto;right:auto;width:100%;max-width:none;max-height:min(220px,30%);flex:0 1 auto;border-radius:14px;background:var(--map-panel);border:1px solid var(--map-border);box-shadow:0 8px 30px #00111e40;pointer-events:auto; }
 
 .dashboard-map--floating .parcel-type-panel .tool-title { padding-right:18px; }.dashboard-map--floating .parcel-filter-heading { background:#14436633;border-bottom-color:#88b7d61c; }.dashboard-map--floating .parcel-filter-row { border-bottom-color:#88b7d615; }.dashboard-map--floating .parcel-filter-row input { accent-color:#24dceb; }
-.dashboard-map--floating .map-scale { right:calc(var(--cockpit-side-width,290px) + var(--cockpit-edge,20px) + 24px);bottom:25px;color:#cfe2ed;font-size:12px; }
+.dashboard-map--floating .map-reference { right:calc(var(--cockpit-side-width,290px) + var(--cockpit-edge,20px) + 4px);bottom:var(--cockpit-edge,20px); }
+.dashboard-map--floating .left-map-rail,
+.dashboard-map--floating > .map-scale {
+  left:calc(var(--cockpit-side-width,290px) + var(--cockpit-edge,20px) + var(--rail-gap,24px));
+}
+.dashboard-map--floating > .map-scale {
+  right:auto;
+  bottom:calc(var(--cockpit-edge,20px) + 2px);
+  pointer-events:none;
+  transition:left .52s cubic-bezier(.22,1,.36,1);
+}
+.dashboard-map--floating .map-scale { color:#cfe2ed;font-size:12px; }
 .dashboard-map--floating .map-tools .measure-result {
   left:calc(100% + 12px);right:auto;top:auto;bottom:0;transform:none;
   width:220px;max-width:calc(50vw - var(--cockpit-side-width) - var(--cockpit-edge) - 272px);
@@ -99,18 +110,22 @@
 }
 .dashboard-map--floating .map-tools .measure-result > span { font-size:inherit;white-space:normal;overflow-wrap:anywhere; }
 .dashboard-map--floating .map-tools .measure-result__icon { flex:0 0 28px; }
-.dashboard-map--floating.dashboard-map--has-measure-result .map-scale { bottom:140px; }
+.dashboard-map--floating.dashboard-map--has-measure-result .map-reference { bottom:140px; }
+@media(max-width:1900px) {
+  .dashboard-map--floating:not(.dashboard-map--clear-screen):not(.dashboard-map--has-measure-result) .map-reference { bottom:96px; }
+}
 @media(max-width:1500px) { .dashboard-map--floating .map-tools .measure-result { max-width:calc(50vw - var(--cockpit-side-width) - var(--cockpit-edge) - 244px); } }
 @media(max-width:1200px) { .dashboard-map--floating .map-tools .measure-result { max-width:calc(50vw - var(--cockpit-side-width) - var(--cockpit-edge) - 220px); } }
 .dashboard-map--floating :deep(.leaflet-control-attribution) { font-size:12px;background:#05253bcc;color:#7297a9; }.dashboard-map--floating :deep(.leaflet-control-attribution a) { color:#96bccf; }
-@media(max-width:1500px) { .dashboard-map--floating .left-map-rail { width:260px;left:calc(var(--cockpit-side-width) + var(--cockpit-edge) + 18px); }.dashboard-map--floating .layer-manager .map-service-row { padding-inline:14px;gap:8px; }.dashboard-map--floating .map-tools { --tool-size:40px;gap:6px;padding:7px 10px; }.dashboard-map--floating .map-tools > button,.dashboard-map--floating .map-mode-switch button,.dashboard-map--floating .measure-tool > button { width:40px;min-width:40px;height:40px;min-height:40px;flex-basis:40px; }.dashboard-map--floating .map-mode-switch { gap:6px; } }
+@media(max-width:1500px) { .dashboard-map--floating { --rail-gap:18px; }.dashboard-map--floating .left-map-rail { width:260px; }.dashboard-map--floating .layer-manager .map-service-row { padding-inline:14px;gap:8px; }.dashboard-map--floating .map-tools { --tool-size:40px;gap:6px;padding:7px 10px; }.dashboard-map--floating .map-tools > button,.dashboard-map--floating .map-mode-switch button,.dashboard-map--floating .measure-tool > button { width:40px;min-width:40px;height:40px;min-height:40px;flex-basis:40px; }.dashboard-map--floating .map-mode-switch { gap:6px; } }
 @media(max-width:1200px) { .dashboard-map--floating .left-map-rail { width:235px; }.dashboard-map--floating .map-tools { --tool-size:36px;gap:4px;bottom:12px; }.dashboard-map--floating .map-tools > button,.dashboard-map--floating .map-mode-switch button,.dashboard-map--floating .measure-tool > button { width:36px;min-width:36px;height:36px;min-height:36px;flex-basis:36px; } }
 .dashboard-map--floating .map-search-toggle svg { display:block;width:20px;height:20px; }
 .dashboard-map--floating .map-tools .measure-tool { display:flex;align-items:center; }
 .dashboard-map--floating .layer-panel-stack,
-.dashboard-map--floating .map-scale { transition:right .52s cubic-bezier(.22,1,.36,1),transform .52s cubic-bezier(.22,1,.36,1),opacity .42s ease,visibility .52s; }
+.dashboard-map--floating .map-reference { transition:right .52s cubic-bezier(.22,1,.36,1); }
 .dashboard-map--floating .layer-panel-stack { transition:width .22s ease,border-radius .22s ease,box-shadow .18s ease,transform .52s cubic-bezier(.22,1,.36,1),opacity .42s ease,visibility .52s; }
+.dashboard-map--floating.dashboard-map--clear-screen > .map-scale,
 .dashboard-map--floating.dashboard-map--clear-screen .left-map-rail { left:var(--cockpit-edge,20px); }
 
-.dashboard-map--floating.dashboard-map--clear-screen .map-scale { right:var(--cockpit-edge,20px); }
+.dashboard-map--floating.dashboard-map--clear-screen .map-reference { right:var(--cockpit-edge,20px); }
 @media(prefers-reduced-motion:reduce) { .dashboard-map--floating *, .dashboard-map--floating *::after { transition:none!important; } }

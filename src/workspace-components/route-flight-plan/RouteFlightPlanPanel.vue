@@ -653,7 +653,7 @@ async function selectPlan(id: string) {
     <section class="bottom-grid">
       <div class="panel">
         <div class="panel-title">历史航线 / 任务</div>
-        <table>
+        <table data-record-table="routes">
           <thead>
             <tr><th>#</th><th>航线名称</th><th>区域</th><th>日期</th><th>航点</th><th>长度</th><th>状态</th><th>操作</th></tr>
           </thead>

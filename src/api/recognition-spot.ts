@@ -1,4 +1,5 @@
 import { apiClient, ApiBusinessError } from './client'
+import type { MonitorSceneCode } from '@/utils/monitor-scene'
 import type { MapServiceItem } from './map-service'
 import type { TaskGeometryFeatureCollection } from './governance-task'
 import { landShpFiles } from './land-shp-upload'
@@ -50,6 +51,20 @@ export async function createReclamationSpot(input: ReclamationSpotCreateInput): 
   const result = await apiClient.post<never, { spotId?: string | number; spotNo?: string; taskId?: string | number }>('/v1/biz/recognition/spot/reclamation/create', input)
   if (!result || result.spotId == null || !result.spotNo || result.taskId == null) throw new Error('创建结果不完整，请使用相同请求重试并核对任务。')
   return { count: 1, spotNos: [result.spotNo], taskId: String(result.taskId) }
+}
+
+export async function createMonitorForSpot(deptId: string, abnormalId: string, nodes: ReclamationSpotCreateInput['nodes'], sceneCode: MonitorSceneCode) {
+  const result = await apiClient.post<never, { spotId?: string | number; taskId?: string | number }>(
+    '/v1/biz/recognition/spot/reclamation/monitor/create',
+    { deptId, abnormalId, sceneCode, nodes, idempotencyKey: (sceneCode === 'LAND_SUPPLY_POST_SUPERVISE' ? 'supply-monitor-' : 'reclamation-monitor-') + abnormalId },
+  ).catch((error: unknown) => {
+    if ((error as { response?: { status?: number } })?.response?.status === 404) {
+      throw new Error('未找到监测任务创建接口（HTTP 404），请联系管理员核对后端部署和网关转发。')
+    }
+    throw error
+  })
+  if (String(result?.spotId) !== abnormalId || !result?.taskId) throw new Error('监测任务返回信息不完整，请刷新核对或重试。')
+  return String(result.taskId)
 }
 
 export interface RecognitionSpotBatchInput {

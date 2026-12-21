@@ -13,6 +13,7 @@ const emit = defineEmits<{ 'exit-fullscreen': [] }>()
 
 const user = useUserStore()
 const loading = ref(false)
+const tasksLoading = ref(false)
 const error = ref('')
 const routes = ref<FlightRoute[]>([])
 const streams = ref<LiveStream[]>([])
@@ -97,44 +98,68 @@ function prepareFlightTasks(items: UavFlightTaskOption[]) {
   }))
 }
 
-async function loadOverview() {
-  const requestVersion = ++overviewRequestVersion
-  playbackRequestVersion++
-  playbackLoading.value = false
-  playbackUrl.value = ''
-  playbackError.value = ''
+async function loadLive(version: number) {
   loading.value = true
-  error.value = ''
+  const preferred = props.initialDeviceId.trim()
+  function publish(stream: LiveStream) {
+    if (version !== overviewRequestVersion) return
+    const index = streams.value.findIndex(item => item.id === stream.id)
+    if (index < 0) streams.value.push(stream)
+    else streams.value[index] = stream
+    if (!selectedDevice.value || stream.id === preferred) activeDeviceId.value = stream.id
+  }
   try {
-    const [routePage, streamPage, flightTaskPage] = await Promise.all([
-      getRoutes({ pageNum: 1, pageSize: 200 }),
-      getLiveStreams(),
-      collectPages(async (pageNum, pageSize) => {
-        const page = await getUavFlightTaskOptions({ pageNum, pageSize })
-        return { records: page.list, total: page.total }
-      }),
-    ])
-    if (requestVersion !== overviewRequestVersion) return
-    routes.value = routePage.list
-    streams.value = streamPage.list
-    flightTasks.value = prepareFlightTasks([...new Map(flightTaskPage.map(task => [task.id, task])).values()])
-    const preferredDeviceId = props.initialDeviceId.trim()
-    if (preferredDeviceId && streams.value.some((item) => item.id === preferredDeviceId)) activeDeviceId.value = preferredDeviceId
-    else if (!activeDeviceId.value || !streams.value.some((item) => item.id === activeDeviceId.value)) activeDeviceId.value = streams.value[0]?.id || ''
-    if (previewDeviceId.value && !streams.value.some((item) => item.id === previewDeviceId.value)) previewDeviceId.value = ''
-    if (selectedFlightTaskId.value && !flightTasks.value.some((task) => task.id === selectedFlightTaskId.value && task.availability === 'available')) {
+    const { list, onlineDeviceCount } = await getLiveStreams(publish)
+    if (version !== overviewRequestVersion) return
+    // 保留已挂载的顺序，移动 iframe 节点也会触发浏览器重新加载。
+    const ids = new Set(list.map(item => item.id))
+    streams.value = streams.value.filter(item => ids.has(item.id))
+    if (!selectedDevice.value) activeDeviceId.value = streams.value[0]?.id || ''
+    if (!previewDevice.value) closePreview()
+    if (onlineDeviceCount > list.length) error.value = '部分在线设备未能获取直播地址，请刷新重试'
+  } catch (reason) {
+    if (version === overviewRequestVersion) error.value = reason instanceof Error ? reason.message : '直播设备加载失败'
+  } finally {
+    if (version === overviewRequestVersion) loading.value = false
+  }
+}
+
+async function loadTasks(version: number) {
+  tasksLoading.value = true
+  try {
+    const records = await collectPages(async (pageNum, pageSize) => {
+      if (version !== overviewRequestVersion) return { records: [], total: 0 }
+      const page = await getUavFlightTaskOptions({ pageNum, pageSize })
+      return { records: page.list, total: page.total }
+    })
+    if (version !== overviewRequestVersion) return
+    flightTasks.value = prepareFlightTasks([...new Map(records.map(task => [task.id, task])).values()])
+    if (selectedFlightTask.value?.availability !== 'available') {
       selectedFlightTaskId.value = ''
       playbackUrl.value = ''
     }
   } catch (reason) {
-    if (requestVersion !== overviewRequestVersion) return
-    routes.value = []
-    streams.value = []
-    flightTasks.value = []
-    error.value = reason instanceof Error ? reason.message : '实时巡航数据加载失败'
+    if (version === overviewRequestVersion) error.value = reason instanceof Error ? reason.message : '飞行任务加载失败'
   } finally {
-    if (requestVersion === overviewRequestVersion) loading.value = false
+    if (version === overviewRequestVersion) tasksLoading.value = false
   }
+}
+
+function loadOverview() {
+  const version = ++overviewRequestVersion
+  error.value = ''
+  void loadLive(version)
+  if (props.fullscreen) return
+  playbackRequestVersion++
+  playbackLoading.value = false
+  playbackUrl.value = ''
+  playbackError.value = ''
+  void loadTasks(version)
+  void getRoutes({ pageNum: 1, pageSize: 200 }).then(page => {
+    if (version === overviewRequestVersion) routes.value = page.list
+  }).catch(() => {
+    if (version === overviewRequestVersion) error.value = '航线加载失败'
+  })
 }
 
 async function selectFlightTask(taskId: string) {
@@ -204,6 +229,14 @@ function liveDevicePanelLabel(stream: LiveStream) {
   return stream.callsign || deviceLabel(stream)
 }
 
+// 用浏览器顶层展示原节点，避免 Teleport 移动或复制 iframe 后重新拉流。
+function vPreview(element: HTMLElement, { value, oldValue }: { value: boolean; oldValue: boolean | null }) {
+  // 退出时 Vue 已移除 popover 属性，浏览器会自动关闭，再调用 hidePopover 会抛错。
+  if (!value || oldValue) return
+  element.showPopover?.()
+  element.querySelector<HTMLButtonElement>('.live-preview-close')?.focus()
+}
+
 function openPreview(stream: LiveStream) {
   activeDeviceId.value = stream.id
   previewDeviceId.value = stream.id
@@ -244,7 +277,15 @@ onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   if (fullscreenHintTimer !== undefined) window.clearTimeout(fullscreenHintTimer)
 })
-watch(() => user.activeDeptId, () => void loadOverview())
+watch(() => user.activeDeptId, () => {
+  streams.value = []
+  routes.value = []
+  flightTasks.value = []
+  selectedFlightTaskId.value = ''
+  activeDeviceId.value = ''
+  closePreview()
+  loadOverview()
+})
 </script>
 
 <template>
@@ -253,7 +294,7 @@ watch(() => user.activeDeptId, () => void loadOverview())
 
     <section v-if="props.fullscreen" class="fullscreen-live">
       <button type="button" class="fullscreen-exit" @click="emit('exit-fullscreen')">退出全屏</button>
-      <div v-if="loading" class="fullscreen-empty">正在加载首路直播画面…</div>
+      <div v-if="loading && !streams.length" class="fullscreen-empty">正在加载首路直播画面…</div>
       <div v-else-if="!selectedDevice" class="fullscreen-empty">暂无直播画面</div>
       <article v-else class="fullscreen-screen">
         <video v-if="selectedDevice.playUrl" :src="selectedDevice.playUrl" muted autoplay playsinline controls></video>
@@ -267,7 +308,7 @@ watch(() => user.activeDeptId, () => void loadOverview())
       <aside class="overview-panel device-panel">
         <div class="panel-title">直播设备 <span>{{ streams.length }} 台</span></div>
         <p class="panel-tip">点选设备名称，高亮对应直播小屏。</p>
-        <div v-if="loading" class="empty-state">加载中…</div>
+        <div v-if="loading && !streams.length" class="empty-state">加载中…</div>
         <button
           v-for="stream in streams"
           :key="stream.id"
@@ -304,7 +345,7 @@ watch(() => user.activeDeptId, () => void loadOverview())
         <button v-for="task in filteredFlightTasks" :key="task.id" type="button" class="route-row flight-task-row" :class="{ active: selectedFlightTaskId === task.id, unavailable: task.availability === 'unavailable' }" :disabled="task.availability !== 'available'" :title="task.unavailableReason || ''" @click="selectFlightTask(task.id)">
           <span><b>{{ task.name }}</b><small>{{ task.waylineName || '未关联航线' }} · {{ task.deviceName || '未关联设备' }}</small><small>飞行任务 ID：{{ task.id }}</small><small v-if="task.availability === 'unavailable'" class="unavailable-reason">{{ task.unavailableReason || '该任务无法进入轨迹回放' }}</small></span><em>{{ task.availability === 'unavailable' ? '不可用' : '可用' }}</em>
         </button>
-        <div v-if="loading" class="empty-state">正在读取飞行任务…</div>
+        <div v-if="tasksLoading" class="empty-state">正在读取飞行任务…</div>
         <div v-else-if="!filteredFlightTasks.length" class="empty-state">{{ flightTaskKeyword ? '没有匹配的飞行任务' : '暂无可选择飞行任务' }}</div>
         </div>
       </aside>
@@ -316,31 +357,32 @@ watch(() => user.activeDeptId, () => void loadOverview())
         <div class="overview-actions"><span>{{ streams.length }} 路直播 · {{ routes.length }} 条航线</span><button type="button" @click="loadOverview">刷新</button></div>
         <span>悬停小屏查看状态，点击进入全屏直播</span>
       </div>
-      <div v-if="loading" class="video-empty">正在加载直播设备…</div>
+      <div v-if="loading && !streams.length" class="video-empty">正在加载直播设备…</div>
       <div v-else-if="!streams.length" class="video-empty">暂无在线直播画面</div>
       <div v-else class="video-wall">
-        <article v-for="stream in streams" :key="stream.id" class="video-screen" :class="{ active: activeDeviceId === stream.id }" role="button" tabindex="0" :aria-label="`全屏预览${deviceLabel(stream)}`" @click="openPreview(stream)" @keydown.enter.prevent="openPreview(stream)" @keydown.space.prevent="openPreview(stream)">
+        <article v-for="stream in streams" :key="stream.id" class="video-screen"
+          v-preview="previewDeviceId === stream.id"
+          :popover="previewDeviceId === stream.id ? 'manual' : undefined"
+          :class="{ active: activeDeviceId === stream.id, 'live-preview-stage': previewDeviceId === stream.id }"
+          :role="previewDeviceId === stream.id ? 'dialog' : 'button'" tabindex="0"
+          :inert="!!previewDevice && previewDeviceId !== stream.id"
+          :aria-label="`全屏预览${deviceLabel(stream)}`" @click="openPreview(stream)"
+          @keydown.enter.self.prevent="openPreview(stream)" @keydown.space.self.prevent="openPreview(stream)">
           <video v-if="stream.playUrl" :src="stream.playUrl" muted autoplay playsinline controls></video>
           <iframe v-else-if="stream.embedUrl" :src="stream.embedUrl" :title="`${deviceLabel(stream)} 实时直播`" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>
-          <div v-else class="video-placeholder"><i>⌁</i><span>LIVE · {{ stream.aircraftId || '未命名设备' }}</span><small>{{ stream.status === 'ONLINE' ? '实时图传已连接' : '等待直播流接入' }}</small></div>
-          <footer><b>{{ deviceLabel(stream) }}</b><span :class="stream.status.toLowerCase()">● {{ stream.status }}</span></footer>
+          <div v-else class="video-placeholder">暂无可播放直播画面</div>
+          <footer>
+            <b>{{ deviceLabel(stream) }}</b><span :class="stream.status.toLowerCase()">● {{ stream.status }}</span>
+            <small v-if="previewDeviceId === stream.id && streams.length > 1">{{ previewDeviceIndex + 1 }} / {{ streams.length }}　方向键切换</small>
+          </footer>
+          <template v-if="previewDeviceId === stream.id">
+            <button type="button" class="live-preview-close" aria-label="退出全屏" title="退出全屏（Esc）" @click.stop="closePreview">退出全屏</button>
+            <button v-if="streams.length > 1" type="button" class="live-preview-nav live-preview-nav--prev" aria-label="上一个直播" title="上一个直播（← / ↑）" @click.stop="switchPreview(-1)">‹</button>
+            <button v-if="streams.length > 1" type="button" class="live-preview-nav live-preview-nav--next" aria-label="下一个直播" title="下一个直播（→ / ↓）" @click.stop="switchPreview(1)">›</button>
+          </template>
         </article>
       </div>
     </section>
-
-    <Teleport to="body">
-      <div v-if="previewDevice" class="live-preview-overlay" role="dialog" aria-modal="true" :aria-label="`${deviceLabel(previewDevice)} 全屏直播`" @click.self="closePreview">
-        <button type="button" class="live-preview-close" aria-label="退出全屏" title="退出全屏（Esc）" @click="closePreview">退出全屏</button>
-        <button v-if="streams.length > 1" type="button" class="live-preview-nav live-preview-nav--prev" aria-label="上一个直播" title="上一个直播（← / ↑）" @click="switchPreview(-1)">‹</button>
-        <article class="live-preview-stage">
-          <video v-if="previewDevice.playUrl" :key="previewDevice.id" :src="previewDevice.playUrl" muted autoplay playsinline controls></video>
-          <iframe v-else-if="previewDevice.embedUrl" :key="previewDevice.id" :src="previewDevice.embedUrl" :title="`${deviceLabel(previewDevice)} 实时直播`" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>
-          <div v-else class="fullscreen-empty">暂无可播放直播画面</div>
-          <footer><b>{{ deviceLabel(previewDevice) }}</b><span :class="previewDevice.status.toLowerCase()">● {{ previewDevice.status }}</span><small v-if="streams.length > 1">{{ previewDeviceIndex + 1 }} / {{ streams.length }}　方向键切换</small></footer>
-        </article>
-        <button v-if="streams.length > 1" type="button" class="live-preview-nav live-preview-nav--next" aria-label="下一个直播" title="下一个直播（→ / ↓）" @click="switchPreview(1)">›</button>
-      </div>
-    </Teleport>
   </div>
 </template>
 
@@ -364,7 +406,14 @@ watch(() => user.activeDeptId, () => void loadOverview())
 .playback-fullscreen-exit:hover,.playback-fullscreen-exit:focus-visible { color: #fff; background: #168fc2; outline: 2px solid #a2efff; outline-offset: 2px; }
 .route-panel { overflow: hidden; }.flight-task-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }.route-row { flex: 0 0 auto; }.route-row em { min-width: 20px; height: 20px; display: grid; place-items: center; border-radius: 10px; color: #0876b6; background: #e3f3fc; font-weight: 700; }.flight-task-row { align-items: flex-start; }.flight-task-row span small+small { margin-top: 2px; color: #4c91ad; }.flight-task-row em { width: auto; min-width: 44px; height: auto; min-height: 22px; padding: 2px 6px; border-radius: 11px; text-align: center; white-space: nowrap; }.flight-task-row.checking,.flight-task-row.unavailable,.flight-task-row.checking:hover,.flight-task-row.unavailable:hover { box-shadow: none; cursor: not-allowed; }.flight-task-row.checking { background: #f5f8fa; opacity: .72; }.flight-task-row.unavailable { background: #f5f5f5; opacity: .62; }.flight-task-row.unavailable b,.flight-task-row.unavailable small { color: #89979e; }.flight-task-row.unavailable em { color: #a85b61; background: #f5e5e7; }.flight-task-row.checking em { color: #728a96; background: #e8eef1; }.flight-task-row .unavailable-reason { color: #b06a6f!important; white-space: normal; line-height: 1.35; }.empty-state { padding: 24px 10px; color: #91a4b0; text-align: center; font-size: 12px; }
 .video-wall-panel { min-height: 0; display: flex; flex-direction: column; }.video-wall-title { justify-content: flex-start; gap: 18px; }.video-wall-title > span { margin-left: auto; }.video-wall { min-height: 0; flex: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 8px; overflow: auto; }.video-screen { position: relative; min-height: 125px; overflow: hidden; padding: 0; border: 2px solid transparent; border-radius: 5px; background: #082e47; cursor: pointer; transform: translateY(0); transition: transform .18s, border-color .18s, box-shadow .18s; }.video-screen:hover,.video-screen:focus-visible { z-index: 2; border-color: #49d9f2; box-shadow: 0 10px 22px #06304b55, 0 0 0 2px #11baf038; outline: none; transform: translateY(-5px); }.video-screen.active { border-color: #11baf0; box-shadow: 0 0 0 2px #11baf040; }.video-screen video, .video-screen iframe { width: 100%; height: 100%; border: 0; background: #061724; object-fit: cover; pointer-events: none; }.video-placeholder { height: 100%; min-height: 121px; display: grid; place-content: center; gap: 5px; color: #9fd7e8; background: linear-gradient(145deg, #154764, #06243a); }.video-placeholder i { color: #39cde1; font-size: 28px; font-style: normal; }.video-placeholder span { color: #f2d86d; font-size: 12px; }.video-placeholder small { color: #74b6ca; font-size: 12px; }.video-screen footer { position: absolute; right: 0; bottom: 0; left: 0; display: flex; justify-content: space-between; padding: 6px 8px; color: #fff; background: #061724bf; font-size: 12px; pointer-events: none; }.video-screen footer span.online { color: #55ecae; }.video-screen footer span.starting { color: #f3cb5d; }.video-empty { flex: 1; display: grid; place-items: center; color: #91a4b0; font-size: 12px; }
-.live-preview-overlay { position:fixed; z-index:5000; inset:0; display:grid; place-items:center; overflow:hidden; color:#fff; background:#02080df5; backdrop-filter:blur(5px) }.live-preview-stage { position:absolute; inset:0; overflow:hidden; background:#02080d }.live-preview-stage>video,.live-preview-stage>iframe { width:100%; height:100%; display:block; border:0; background:#02080d; object-fit:contain; pointer-events:auto }.live-preview-stage>footer { position:absolute; z-index:2; right:0; bottom:0; left:0; display:flex; align-items:center; gap:16px; padding:14px 20px; color:#fff; background:#02101bcf; font-size:14px; pointer-events:none }.live-preview-stage>footer span.online{color:#55ecae}.live-preview-stage>footer span.starting{color:#f3cb5d}.live-preview-stage>footer small{margin-left:auto;color:#a9c4d0;font-size:12px}.live-preview-close { position:absolute; z-index:6; top:58px; right:24px; height:38px; padding:0 16px; color:#fff; background:#073a58e8; border:1px solid #76e9fb; border-radius:5px; box-shadow:0 5px 18px #0007; font-size:14px; font-weight:700; cursor:pointer }.live-preview-close:hover,.live-preview-close:focus-visible{background:#09618a;outline:2px solid #a2efff;outline-offset:2px}.live-preview-nav { position:absolute; z-index:5; top:50%; width:52px; height:78px; padding:0; color:#fff; background:#092c46b8; border:1px solid #ffffff55; border-radius:8px; box-shadow:0 8px 22px #0006; font-size:48px; line-height:1; cursor:pointer; transform:translateY(-50%); transition:background .16s,transform .16s }.live-preview-nav:hover,.live-preview-nav:focus-visible{background:#0b749c;outline:none;transform:translateY(-50%) scale(1.05)}.live-preview-nav--prev{left:22px}.live-preview-nav--next{right:22px}
+.video-screen.live-preview-stage {
+  position: fixed; inset: 0; z-index: 5000; width: 100vw; height: 100vh; margin: 0;
+  border: 0; border-radius: 0; background: #02080d; color: #fff; cursor: default;
+  transform: none; transition: none; box-shadow: none;
+}
+.video-screen.live-preview-stage > :is(video, iframe) { display: block; object-fit: contain; pointer-events: auto; }
+.video-screen.live-preview-stage > footer { justify-content: flex-start; align-items: center; gap: 16px; padding: 14px 20px; font-size: 14px; }
+.live-preview-stage>footer small{margin-left:auto;color:#a9c4d0;font-size:12px}.live-preview-close { position:absolute; z-index:6; top:58px; right:24px; height:38px; padding:0 16px; color:#fff; background:#073a58e8; border:1px solid #76e9fb; border-radius:5px; box-shadow:0 5px 18px #0007; font-size:14px; font-weight:700; cursor:pointer }.live-preview-close:hover,.live-preview-close:focus-visible{background:#09618a;outline:2px solid #a2efff;outline-offset:2px}.live-preview-nav { position:absolute; z-index:5; top:50%; width:52px; height:78px; padding:0; color:#fff; background:#092c46b8; border:1px solid #ffffff55; border-radius:8px; box-shadow:0 8px 22px #0006; font-size:48px; line-height:1; cursor:pointer; transform:translateY(-50%); transition:background .16s,transform .16s }.live-preview-nav:hover,.live-preview-nav:focus-visible{background:#0b749c;outline:none;transform:translateY(-50%) scale(1.05)}.live-preview-nav--prev{left:22px}.live-preview-nav--next{right:22px}
 .global-live-cruise:not(.is-fullscreen) { gap: 10px; padding: 10px; }.overview-main { grid-template-columns: 270px minmax(460px, 1fr) 290px; gap: 10px; }.overview-panel { border-color: #bfd3df; border-radius: 8px; box-shadow: 0 3px 12px #1c3b5218; }.panel-title { height: 42px; flex-basis: 42px; padding: 0 14px; color: #123b54; background: linear-gradient(90deg, #fbfdff, #f3f9fc); font-size: 18px; }.panel-title span { font-size: 12px; }.panel-tip { padding: 11px 14px; font-size: 13px; line-height: 1.45; }.device-row,.route-row { gap: 10px; padding: 12px 14px; }.device-row b,.route-row b { font-size: 14px; }.device-row small,.route-row small { margin-top: 4px; font-size: 12px; }.device-row em,.route-row em { font-size: 12px; }.device-row i { width: 10px; height: 10px; flex-basis: 10px; }.selected-device { margin: auto 10px 10px; padding: 12px; border: 1px solid #cfe5ef; font-size: 12px; }.selected-device span { font-size: 14px; }.map-legend { left: 14px; bottom: 14px; padding: 8px 12px; font-size: 12px; }.route-row em { min-width: 24px; height: 24px; border-radius: 12px; }.empty-state { padding: 30px 14px; font-size: 14px; }.video-wall { gap: 10px; padding: 10px; }.video-screen { min-height: 156px; border-radius: 7px; }.video-placeholder { min-height: 152px; gap: 7px; }.video-placeholder span { font-size: 13px; }.video-placeholder small { font-size: 12px; }.video-screen footer { padding: 9px 11px; font-size: 13px; }.video-empty { font-size: 14px; }.overview-actions { gap: 10px; font-size: 12px; }.overview-actions button { padding: 6px 13px; font-size: 13px; }
 @media (max-width: 1350px) { .overview-main { grid-template-columns: 220px minmax(360px, 1fr) 230px; }.video-wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 1120px) { .overview-main { grid-template-columns: clamp(190px,21vw,220px) minmax(330px,1fr) clamp(205px,22vw,230px); gap: 7px; }.global-live-cruise:not(.is-fullscreen) { gap: 7px; padding: 7px; }.panel-title { padding-inline: 9px; font-size: 16px; }.video-wall { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; padding: 7px; } }

@@ -13,8 +13,16 @@ const origin = '/recognition/topics?topic=FOREST_LAW_ENFORCE&view=recognition'
 const user = Vue.reactive({ activeDeptId: '2', organization: { scenes: [] }, hasPermission: () => true })
 const spot = (id, sceneCode) => ({ id, spotNo: id, title: id, sceneCode, mapServices: [], handleStatus: -1, abnormalTypeDesc: '测试' })
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {} } }
+const imageModule={exports:{}}
+new Function('exports',ts.transpileModule(readFileSync('src/utils/topic-imagery.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(imageModule.exports)
 const deps = {
-  vue: Vue,
+  './SpotDateTimePicker.vue': {},
+  '@/utils/topic-imagery':imageModule.exports,
+  '@/components/PanelListPager.vue': {},
+  '@/composables/usePanelList': {
+    usePanelList: () => ({ reset() {}, reveal() {} }),
+  },
+  vue: Vue,'@/composables/useFillPage':{useFillPage(){}},
   '@element-plus/icons-vue': { Refresh: {}, Upload: {} },
   'vue-router': { useRouter: () => ({ push: route => routes.push(route), currentRoute: { value: { fullPath: origin } } }) },
   '@/stores/user': { useUserStore: () => user },
@@ -31,9 +39,16 @@ const deps = {
   '@/composables/useSpotAddress': { useSpotAddress: () => ({ spotAddress: Vue.ref(''), spotAddressLoading: Vue.ref(false), spotAddressError: Vue.ref('') }) },
   '@/composables/useTaskWorkbenchAccess': { useTaskWorkbenchAccess: () => Vue.computed(() => false) },
   '@/utils/monitor-scene': (() => { const code = ts.transpileModule(readFileSync('src/utils/monitor-scene.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText; const m = { exports: {} }; new Function('require', 'module', 'exports', code)(() => {}, m, m.exports); return m.exports })(),
-  './SpotDistributionMap.vue': {}, './ManualSpotCreatePanel.vue': {}, './SpotUploadDialog.vue': {}, '@/components/TaskLocationPreview.vue': {}, '@/components/NewTaskDialog.vue': {}, '@/styles/land-supervision.scss': {}, '@/styles/land-recognition.scss': {}, '@/workspace-components/shared/WorkbenchRequiredMark.vue': {}, '@/workspace-components/land-supply/MonitorPhotos.vue': {}, '@element-plus/icons-vue': {},
+  '@/composables/useMapFullscreen': { useMapFullscreen: () => ({ fullscreen: Vue.ref(false) }) },
+  '@/components/land-supervision/RecognitionMapWindow.vue': {}, './SpotDistributionMap.vue': {}, './TopicImageryDialog.vue': {}, './ManualSpotCreatePanel.vue': {}, './SpotUploadDialog.vue': {}, '@/components/TaskLocationPreview.vue': {}, '@/components/NewTaskDialog.vue': {}, '@/styles/land-supervision.scss': {}, '@/styles/land-recognition.scss': {}, '@/workspace-components/shared/WorkbenchRequiredMark.vue': {}, '@/workspace-components/land-supply/MonitorPhotos.vue': {}, '@element-plus/icons-vue': {},
 }
-const source = readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8').replace('</script>', 'defineExpose({ records, filtered, active, creatingSpot, creationMapServiceIds, startSpotDrawing, spotDrawing, scopedBeforeId, scopedAfterId, scopedSelectSpot, openForestTaskDialog, createForestTask, forestTaskDialog, forestTaskName, forestTaskError, scopedSpotLabel, selectScopedMonitorImage, openScopedTaskDetail, canEditBoundary, boundaryDraft, boundarySpotId, boundaryDeptId, boundaryError, saveBoundary, synchronizeMapServiceSelection, cancelSpotCreation, addSpotDrawingPoint, draftCoordinates, drawingPeriod, finishSpotDrawing })\n</script>')
+for (const name of ['monitor-node-defaults', 'monitor-time']) {
+  const mod = {exports:{}}
+  const code = ts.transpileModule(readFileSync('src/utils/'+name+'.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+  new Function('exports',code)(mod.exports)
+  deps['@/utils/'+name] = mod.exports
+}
+const source = readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8').replace('</script>', 'defineExpose({ reviewNodes, openReview, confirmReview, reviewError, reviewMessage, scopedStatusOptions, handleStatus, records, filtered, active, creatingSpot, creationMapServiceIds, startSpotDrawing, spotDrawing, scopedBeforeId, scopedAfterId, scopedSelectSpot, openForestTaskDialog, createForestTask, forestTaskDialog, forestTaskName, forestTaskError, scopedSpotLabel, selectScopedMonitorImage, openScopedTaskDetail, canEditBoundary, boundaryDraft, boundarySpotId, boundaryDeptId, boundaryError, saveBoundary, synchronizeMapServiceSelection, cancelSpotCreation, addSpotDrawingPoint, draftCoordinates, drawingPeriod, finishSpotDrawing })\n</script>')
 const compiled = compileScript(parse(source).descriptor, { id: 'scoped-spot-test' }).content
 const code = ts.transpileModule(compiled, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
 const mod = { exports: {} }
@@ -52,6 +67,7 @@ vm.scopedSelectSpot(vm.active.id === 'forest' ? 'task-1' : 'forest');await Vue.n
 vm.scopedSelectSpot('task-1');await Vue.nextTick();vm.openScopedTaskDetail();assert.deepEqual(routes.pop(),{name:'task-detail',params:{taskId:'1'},query:{returnTo:origin}},'任务详情入口保留专题来源')
 vm.scopedSelectSpot('forest');await Vue.nextTick();await Promise.resolve();await Vue.nextTick();vm.records.find(item=>item.id==='forest').handleStatus=0;vm.records.find(item=>item.id==='forest').taskId='existing';vm.openForestTaskDialog();assert.equal(vm.forestTaskDialog,false,'已关联任务的图斑不能再次创建');vm.records.find(item=>item.id==='forest').taskId=undefined;latestStatus=0;vm.openForestTaskDialog();assert.equal(vm.forestTaskDialog,true);vm.forestTaskName='森林核查';await vm.createForestTask();assert.deepEqual(createdCalls[0],{deptId:'2',abnormalIds:['forest'],merge:false,priority:1,startFlow:false});assert.deepEqual(createdCalls[1],{started:'new-task'});assert.equal(vm.forestTaskDialog,false);latestStatus=-1
 vm.scopedBeforeId='old';vm.scopedAfterId='new';const previous=JSON.stringify(vm.active);vm.startSpotDrawing();assert.equal(vm.creatingSpot,true);assert.equal(vm.spotDrawing,false,'Open the form before drawing');vm.synchronizeMapServiceSelection(['before','after']);assert.equal(vm.scopedBeforeId,'before');assert.equal(vm.scopedAfterId,'after');assert.equal(JSON.stringify(vm.active),previous,'New imagery selection must not change the existing patch');vm.startSpotDrawing();vm.addSpotDrawingPoint(2,[120,32]);vm.addSpotDrawingPoint(1,[121,33]);assert.equal(vm.draftCoordinates.length,1);vm.addSpotDrawingPoint(2,[120.1,32]);vm.addSpotDrawingPoint(2,[120.1,32.1]);vm.finishSpotDrawing();assert.equal(vm.spotDrawing,false);vm.cancelSpotCreation();assert.equal(vm.creatingSpot,false)
+for(const item of vm.records)assert(vm.scopedStatusOptions.some(option=>option.value===item.handleStatus&&option.label===vm.scopedSpotLabel(item)))
 app.unmount()
 requests.length = 0
 let supplyVm
@@ -60,6 +76,9 @@ supplyApp.mount({})
 for (let i = 0; i < 15; i++) { await Promise.resolve(); await Vue.nextTick() }
 assert.equal(requests[0].sceneCode, 'LAND_SUPPLY_POST_SUPERVISE')
 assert.deepEqual(supplyVm.records.map(item => item.id), ['other'], '供后专题不显示林业图斑')
+assert.deepEqual(supplyVm.scopedStatusOptions.map(o=>o.label),['未创建监测任务'])
+supplyVm.handleStatus='unlinked'
+assert.equal(supplyVm.filtered.length,1)
 supplyApp.unmount()
 let reclamationVm
 const reclamationApp = renderer.createApp({ render: () => Vue.h(component, { scopedSceneCode: 'LAND_RECLAMATION_SUPERVISE', tasks: [], ref: value => { reclamationVm = value } }) })
@@ -78,5 +97,112 @@ reclamationVm.startSpotDrawing();reclamationVm.addSpotDrawingPoint(1,[120,32]);r
 reclamationVm.cancelSpotCreation()
 
 reclamationVm.scopedAfterId='monitor-image';reclamationVm.scopedSelectSpot('reclamation');await Vue.nextTick();assert.equal(reclamationVm.scopedAfterId,'monitor-image','重复选择复垦图斑时保留监管影像')
+let linkedTask, reviews=0, creates=0
+user.isActiveDepartmentAdmin=true
+deps['@/api/recognition-spot'].reviewRecognitionSpots = async input => {
+  reviews++
+  assert.deepEqual(input, {deptId:'2',ids:['reclamation']})
+  return {count:1}
+}
+deps['@/api/recognition-spot'].getRecognitionSpotPage = async () => ({
+  records:[{ ...spot('reclamation','LAND_RECLAMATION_SUPERVISE'), taskId:linkedTask, handleStatus:0 }], total:1, pageSize:200,
+})
+deps['@/api/recognition-spot'].createMonitorForSpot = async (dept,id,nodes) => {
+  assert.equal(dept,'2')
+  assert.equal(id,'reclamation')
+  assert.deepEqual(nodes.map(n=>n.name),['立项前','施工中','验收','维护'])
+  assert.equal(nodes[0].nodeTime,'2026-12-01T08:00:00')
+  if (++creates === 1) throw new Error('超时')
+  return linkedTask = latestTaskId = 'monitor-1'
+}
+Object.assign(reclamationVm.records[0], { handleStatus:-1, taskId:undefined, bizTaskId:'' })
+reclamationVm.openReview()
+await reclamationVm.confirmReview()
+assert.equal(reviews,0)
+reclamationVm.reviewNodes.forEach((node,i)=>node.time='2026-12-'+['01','08','18','27'][i]+'T08:00')
+await reclamationVm.confirmReview()
+assert.equal(reviews,0)
+reclamationVm.reviewNodes[1].time='2026-12-09T08:00'
+await reclamationVm.confirmReview()
+assert.match(reclamationVm.reviewError,/超时/)
+await reclamationVm.confirmReview()
+assert.equal(reviews,1)
+assert.equal(creates,2)
+assert.match(reclamationVm.reviewMessage,/已关联监测任务/)
+assert.equal(reclamationVm.records[0].taskId,'monitor-1')
 reclamationApp.unmount()
+
+const supplyScene='LAND_SUPPLY_POST_SUPERVISE'
+const supplyCalls=[]
+latestTaskId=undefined
+deps['@/api/recognition-spot'].getRecognitionSpotPage = async () => ({
+  records:[{...spot('post',supplyScene), taskId:latestTaskId}], total:1, pageSize:200,
+})
+deps['@/api/recognition-spot'].reviewRecognitionSpots = async input => {
+  supplyCalls.push(input)
+  return {count:1}
+}
+deps['@/api/recognition-spot'].createMonitorForSpot = async (dept,id,nodes,scene) => {
+  supplyCalls.push({dept,id,scene,names:nodes.map(n=>n.name)})
+  if (supplyCalls.length===2) throw new Error('供后创建超时')
+  return latestTaskId='post-monitor'
+}
+const postApp=renderer.createApp({render:()=>Vue.h(component,{scopedSceneCode:supplyScene,tasks:[],ref:value=>{supplyVm=value}})})
+postApp.mount({})
+for(let i=0;i<15;i++) await Vue.nextTick()
+supplyVm.openReview()
+supplyVm.reviewNodes.forEach((node,i)=>node.time='2026-12-'+['01','09','18','27'][i]+'T08:00')
+await supplyVm.confirmReview()
+assert.match(supplyVm.reviewError,/供后创建超时/)
+await supplyVm.confirmReview()
+assert.deepEqual(supplyCalls[0],{deptId:'2',ids:['post']})
+assert.deepEqual(supplyCalls[1],{dept:'2',id:'post',scene:supplyScene,names:['供地前','开工阶段','竣工验收','达产履约']})
+assert.deepEqual(supplyCalls[2],supplyCalls[1])
+assert.equal(supplyVm.records[0].taskId,'post-monitor')
+assert.match(supplyVm.reviewMessage,/供后图斑已关联监测任务/)
+postApp.unmount()
 console.log('PASS: scoped topic recognition request and merged scene isolation')
+
+const services = [
+  { id: 1, regionCode: 'A', mapPeriod: '202611' },
+  { id: 2, regionCode: 'A', mapPeriod: '202611' },
+  { id: 3, regionCode: 'A', mapPeriod: '202612' },
+  { id: 4, regionCode: 'B', mapPeriod: '202611' },
+  { id: 5 }, { id: 6 },
+]
+const options = imageModule.exports.topicImages(services)
+assert.deepEqual(options.map(item => item.id), [1,3,4,5,6])
+assert.deepEqual(imageModule.exports.selectedPeriods(options, [3,2,1]), ['3','1'])
+const dialogSource = readFileSync('src/workspace-components/spot-identification/SpotUploadDialog.vue', 'utf8')
+  .replace('</script>', 'defineExpose({ form, before, after, referenceIds, files, validatePreview })\n</script>')
+const dialogCode = compileScript(parse(dialogSource).descriptor, { id: 'topic-upload' }).content
+const dialog = { exports: {} }
+const dialogDeps = {
+  ...deps,
+  '@/api/map-service': { listAnalysisMapServices: async () => services },
+  '@/utils/map-service-layer': { inspectMapService: async () => ({ isImagery: true }) },
+  '@/api/scene': { getSceneDictionary: async () => ['FOREST_LAW_ENFORCE','LAND_RECLAMATION_SUPERVISE','LAND_SUPPLY_POST_SUPERVISE'].map(code => ({ code, enabled: true })) },
+}
+new Function('require','exports',ts.transpileModule(dialogCode, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(id => dialogDeps[id] || {}, dialog.exports)
+for (const fixedSceneCode of ['FOREST_LAW_ENFORCE','LAND_RECLAMATION_SUPERVISE','LAND_SUPPLY_POST_SUPERVISE',undefined]) {
+  const scope = Vue.effectScope()
+  let fields
+  scope.run(() => dialog.exports.default.setup({ fixedSceneCode }, { expose: value => { fields = Vue.proxyRefs(value) }, emit() {} }))
+  await new Promise(resolve => setImmediate(resolve))
+  fields.files = ['a.shp','a.dbf','a.prj'].map(name => ({name}))
+  if (fixedSceneCode) assert.match(fields.validatePreview(), /影像/)
+  fields.form.mapServiceIds = [5,6]
+  fields.before = fields.after = '1'
+  if (fixedSceneCode === 'FOREST_LAW_ENFORCE') {
+    assert.match(fields.validatePreview(), /不同/)
+    fields.before = '3'
+    assert.deepEqual(fields.referenceIds, ['3','1','2'])
+    fields.before = '1'
+    fields.after = '3'
+    assert.deepEqual(fields.referenceIds, ['1','3','2'])
+  } else {
+    assert.deepEqual(fields.referenceIds, fixedSceneCode ? ['1','2'] : [5,6])
+  }
+  assert.equal(fields.validatePreview(), '')
+  scope.stop()
+}

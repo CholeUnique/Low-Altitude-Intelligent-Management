@@ -94,7 +94,7 @@ let logsRequestVersion = 0
 const flow = ref<TaskWorkflow>()
 // 查看任务不等于参与办理；只认本人已办/正在办理的真实节点，不按部门、角色或任务负责人推断。
 const reclamationAccess = useTaskWorkbenchAccess(computed(() => reclamationTask.value ? task.value?.id : undefined), computed(() => reclamationTask.value ? task.value?.sceneCode : undefined))
-const canOpenWorkspace = computed(() => !!task.value?.id && !!task.value.sceneCode && user.hasPermission('task-list') && (reclamationTask.value ? reclamationAccess.value : !!myTaskWorkState(flow.value, String(user.currentUser?.id || ''))))
+const canOpenWorkspace = computed(() => !!task.value?.id && !!task.value.sceneCode && (user.hasPermission('task-list') || (isMonitorScene(task.value.sceneCode) && user.isActiveDepartmentAdmin)) && (reclamationTask.value ? reclamationAccess.value : !!myTaskWorkState(flow.value, String(user.currentUser?.id || ''))))
 const displayedTask = computed(() => {
   if(!task.value)return undefined
   if (reclamationTask.value) {

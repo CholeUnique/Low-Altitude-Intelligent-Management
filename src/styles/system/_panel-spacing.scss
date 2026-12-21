@@ -1,31 +1,96 @@
-// Business pages selected for the compact panel layout.
+// Keep panel gaps separate from internal form and toolbar spacing.
 #app :is(.fleet-overview, .ticket-page, .flight-plan-calendar, .flight-review, .general-review) {
   padding: 10px;
-  gap: 10px;
+  gap: var(--ui-panel-gap);
 }
 
 #app .fleet-overview .bottom-content { padding: 0; }
 #app :is(.fleet-overview .fleet-cards, .fleet-overview .fleet-grid,
   .ticket-page .summary-cards, .flight-plan-calendar .metric-grid,
   .flight-plan-calendar .calendar-layout, .flight-review .summary-grid,
-  .general-review .stat-grid, .general-review .review-layout) { gap: 10px; }
+  .general-review .stat-grid, .general-review .review-layout) { gap: var(--ui-panel-gap); }
 #app .general-review > .stat-grid { margin-bottom: 0; }
 
-#app .global-live-cruise:not(.is-fullscreen) { padding: 10px; gap: 10px; }
-#app .global-live-cruise .overview-main { gap: 10px; }
+#app .global-live-cruise:not(.is-fullscreen) { padding: 10px; gap: var(--ui-panel-gap); }
+#app .global-live-cruise .overview-main { gap: var(--ui-panel-gap); }
 
 #app :is(.collection-page, .algorithm-page .repository-main, .ledger, .facility-dashboard) { padding: 10px; }
-#app .algorithm-page .repository-main { gap: 10px; }
-#app .collection-page :is(.collection-heading, .collection-toolbar) { margin-bottom: 10px; }
-#app .ledger > header, #app .ledger > .stats { margin-bottom: 10px; }
+#app .algorithm-page .repository-main { gap: var(--ui-panel-gap); }
+#app .collection-page { gap: var(--ui-panel-gap); }
+#app .collection-page > :is(.collection-heading, .collection-toolbar) { margin-block: 0; }
+#app .algorithm-page .repository-main > :is(.toolbar, .algorithm-results) { margin-top: 0; }
+#app .ledger > header, #app .ledger > .stats { margin-bottom: var(--ui-panel-gap); }
 #app :is(.collection-page .summary-strip, .collection-page .collection-media-grid,
   .algorithm-page .algorithm-results, .ledger .stats,
-  .facility-dashboard .kpi-grid, .facility-dashboard .board-grid) { gap: 10px; }
-#app .facility-dashboard { gap: 10px; }
+  .facility-dashboard .kpi-grid, .facility-dashboard .board-grid) { gap: var(--ui-panel-gap); }
+#app .facility-dashboard { gap: var(--ui-panel-gap); }
 
 #app :is(.task-overview-page, .task-list-page) .content-body,
 #app .task-center-content .content-body:has(> .todo-layout) { padding: 10px; }
-#app .task-overview-page :is(.kpi-grid, .overview-grid) { gap: 10px; }
-#app .task-overview-page .overview-grid, #app .task-list-page .task-table { margin-top: 10px; }
-#app .task-center-layout .todo-layout { gap: 10px; }
-#app .task-center-layout .todo-list { margin-top: 10px; }
+#app .task-overview-page :is(.kpi-grid, .overview-grid) { gap: var(--ui-panel-gap); }
+#app .task-overview-page .overview-grid, #app .task-list-page .task-table { margin-top: var(--ui-panel-gap); }
+#app .task-center-layout .todo-layout { gap: var(--ui-panel-gap); }
+#app .task-center-layout .todo-list { margin-top: var(--ui-panel-gap); }
+
+#app .flight-review .summary-actions,
+#app .flight-review .summary-upload-button {
+  min-height: 0;
+  height: var(--ui-metric-height);
+}
+
+#app :is(.cockpit .overview-side, .dashboard-grid, .fleet-overview .bottom-content,
+  .collection-page .media-grid, .records-layout, .backend-task-panel .data-grid,
+  .land-topic, .land-topic-layout, .land-right-panel, .scope-layout,
+  .land-recognition-layout, .land-recognition-maps, .land-comparison-grid,
+  .detail-layout, .detail-left, .detail-main, .detail-bottom, .detail-summary-row,
+  .detail-layout .metric-grid, .profile-grid, .permission-layout, .metadata-layout,
+  .ng-page, .ng-grid, .ng-summary, .facility-summary, .facility-layout, .default-sidebar,
+  .default-columns, .acceptance-layout, .review-columns, .drone-review-page .review-layout,
+  .inspection-layout, .archive-layout, .rectification-layout, .land-workspace-columns,
+  .forest-page .columns, .supply-page, .supply-columns, .performance-page, .supply-monitor .layout) {
+  gap: var(--ui-panel-gap);
+}
+
+// Topic maps with adjacent panels use the same inset as their grid gutters.
+#app .recognition-content > :is(.land-topic, .monitor-topic) {
+  box-sizing: border-box;
+  padding: var(--ui-panel-gap);
+}
+
+// Full-bleed maps keep their canvas and move only the floating panels.
+#app .recognition-content > :is(.geographic-topics, .facilities-overview) {
+  --details-top: var(--ui-panel-gap);
+  :is(.topic-legend, .facility-drawer) { top: var(--ui-panel-gap); left: var(--ui-panel-gap); }
+  :is(.topic-details-toggle, .facility-drawer-toggle):not(.collapsed) {
+    left: calc(var(--ui-panel-gap) + var(--details-width));
+  }
+  .facility-drawer-toggle { top: calc(var(--ui-panel-gap) + 10px); }
+  :is(.topic-tools, .category-panel) { top: var(--ui-panel-gap); right: var(--ui-panel-gap); }
+  .topic-inspector-rail { right: var(--ui-panel-gap); gap: var(--ui-panel-gap); }
+  .topic-config { right: var(--ui-panel-gap); bottom: var(--ui-panel-gap); }
+}
+
+#app .monitor-topic > .panel, #app .reclamation-photo-panel { margin-top: var(--ui-panel-gap); }
+
+#app .task-overview-page .kpi-grid,
+#app .management-content :is(.scene-summary, .service-overview, .admin-resources > .filters) {
+  margin-bottom: var(--ui-panel-gap);
+}
+
+.page-record-count {
+  margin-right: auto;
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--ui-muted);
+  b { color: var(--ui-body); font-weight: 600; }
+}
+
+:is(footer, nav, .logs-pagination, .records-pagination):has(> .page-record-count) {
+  flex-wrap: wrap;
+  height: auto;
+  row-gap: 6px;
+}
+:is(.land-pagination, .scope-pagination):has(> .page-record-count) > .page-record-count {
+  flex-basis: 100%;
+}

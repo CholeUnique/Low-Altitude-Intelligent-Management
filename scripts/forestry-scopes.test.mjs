@@ -10,6 +10,7 @@ const rows=Array.from({length:205},(_,i)=>({id:String(i+1),name:`范围${i+1}`,t
 const calls=[];let wrongScene=false,duplicate=false
 const client={apiClient:{post:async(path,body)=>{
   calls.push({path,body})
+  if(path.endsWith('/draw'))return {...body,id:206,geometryJson:body.geometryGeojson}
   if(path.endsWith('/geojson'))return {type:'FeatureCollection',features:rows.map(row=>({type:'Feature',geometry:shape,properties:row}))}
   if(path.endsWith('/page'))return {records:duplicate?[rows[0],rows[0]]:rows.slice((body.pageNum-1)*200,body.pageNum*200),total:duplicate?2:rows.length}
   if(path.endsWith('/detail'))return {...rows.find(row=>row.id===body.id),topicCode:wrongScene?'ILLEGAL_LAND_EARLY_WARN':scene,geometryJson:JSON.stringify(shape)}
@@ -29,4 +30,55 @@ const deletions=calls.filter(c=>c.path.endsWith('/delete')).length
 wrongScene=true;await assert.rejects(api.deleteForestryScope('2','1'),/不是本专题/)
 assert.equal(calls.filter(c=>c.path.endsWith('/delete')).length,deletions,'Reject foreign objects before mutation')
 wrongScene=false;duplicate=true;await assert.rejects(api.listForestryScopes('2'),/分页重复/)
+duplicate=false
+const account = {}
+const originalPost = client.apiClient.post
+let release
+const waiting = new Promise(resolve => { release = resolve })
+let revision = 'v1'
+let truncated = false
+client.apiClient.post = async (url, body) => {
+  const response = await originalPost(url, body)
+  if (!url.endsWith('/geojson')) return response
+  await waiting
+  if (body.knownVersion === revision) return {features:[],meta:{notModified:true}}
+  return {...response,meta:{dataVersion:revision,truncated}}
+}
+calls.length = 0
+const previews = []
+const first = api.listForestryScopes('2',{account,onPreview:items=>previews.push(items.length)})
+const second = api.listForestryScopes('2',{account})
+await new Promise(resolve=>setImmediate(resolve))
+assert.deepEqual(previews,[200], 'first page available before geometry finishes')
+assert.deepEqual(calls.map(c=>c.body.pageNum||'geo'),['geo',1,2], 'two views share one request batch')
+release()
+const loaded = await first
+assert.equal(await second, loaded)
+calls.length = 0
+assert.equal(await api.listForestryScopes('2',{account}), loaded)
+assert.equal(calls.length,1)
+assert.equal(calls[0].body.knownVersion,'v1')
+revision='v2'
+assert.notEqual(await api.listForestryScopes('2',{account}),loaded)
+assert.equal(calls.length,4)
+for (const options of [{account,refresh:true},{account:{}},{account}]) {
+  calls.length=0
+  await api.listForestryScopes('2',options)
+  assert.equal(calls[0].body.knownVersion,undefined)
+  assert.equal(calls.length,3)
+}
+truncated=true
+await assert.rejects(api.listForestryScopes('3',{account}),/部分范围/)
+assert.equal(calls.at(-1).body.deptId,'3')
+truncated=false
+assert.equal((await api.listForestryScopes('3',{account})).length,205)
+calls.length=0
+const created=await api.drawForestryScope('3',' 测试范围 ',shape,' 林区 ')
+assert.equal(created.id,'206')
+assert.deepEqual(created.geometry,shape)
+assert.deepEqual(calls,[{path:'/v1/biz/topic/object/draw',body:{
+  deptId:'3',topicCode:scene,objectType:'SCOPE',name:'测试范围',remark:'林区',geometryGeojson:JSON.stringify(shape),
+}}])
+await api.listForestryScopes('3',{account})
+assert(calls.some(call=>call.path.endsWith('/page')), '新增范围后重新拉取目录')
 console.log('PASS: complete forestry scope catalog, real geometry/attributes, department/topic isolation and guarded deletion')

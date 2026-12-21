@@ -133,8 +133,14 @@ async function loadTaskContext() {
   taskLoading.value = true
   try {
     const detail = await getGovernanceTaskDetail(taskId)
+    if (version !== taskRequestVersion) return
+    if (isMonitorScene(sceneId.value) && (String(detail?.task.id) !== taskId ||
+      detail?.task.sceneCode?.trim().toUpperCase() !== sceneId.value.trim().toUpperCase())) {
+      taskError.value = '未找到该专题下的监测任务，请核对任务编号和所属专题。'
+      return
+    }
     const scene = resolveWorkspaceSceneId(detail?.task.sceneCode || sceneId.value, detail?.task.sceneName)
-    const workflow = scene === 'land-supply-inspection' ? undefined : await getTaskWorkflow(taskId)
+    const workflow = isMonitorScene(detail?.task.sceneCode) || scene === 'land-supply-inspection' ? undefined : await getTaskWorkflow(taskId)
     if (version !== taskRequestVersion) return
     contextFlow.value = workflow
     backendTask.value = detail?.task
@@ -321,7 +327,7 @@ onMounted(() => void loadTaskContext())
     <main class="empty-body"><div class="empty-card"><h2>正在加载任务工作台…</h2></div></main>
   </div>
 
-  <div v-else-if="!taskError && task && isMonitorWorkspace && !reclamationWorkbenchAccess" class="workspace workspace-empty"><main class="empty-body"><div class="empty-card"><h2>正在核实监测权限或无权进入</h2><p>监测工作台仅对当前部门已配置的场景负责人开放。</p><button @click="returnToPrevious">返回</button></div></main></div>
+  <div v-else-if="!taskError && task && isMonitorWorkspace && !reclamationWorkbenchAccess" class="workspace workspace-empty"><main class="empty-body"><div class="empty-card"><h2>正在核实监测权限或无权进入</h2><p>监测工作台对系统管理员、任务所属部门管理员及场景负责人开放。</p><button @click="returnToPrevious">返回</button></div></main></div>
 
   <SupplyMonitoringWorkspace
     v-else-if="!taskError && task && (isMonitorWorkspace || isSupplyWorkspace)"

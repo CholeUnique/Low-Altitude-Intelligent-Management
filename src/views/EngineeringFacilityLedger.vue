@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useFillPage } from '@/composables/useFillPage'
+import { computed, ref, watch } from 'vue'
 import { deleteFacility, getFacilityPage, getFacilityStatistics, getFacilityTypes, type FacilityOption, type FacilityPage, type FacilityRecord, type FacilityStatistics } from '@/api/facility'
 import { useUserStore } from '@/stores/user'
 import FacilityEditDialog from '@/components/FacilityEditDialog.vue'
@@ -79,26 +80,8 @@ async function confirmDelete() {
   } catch (e) { deleteError.value = message(e) }
   finally { deleteBusy.value = false }
 }
-/** 表格可视高度决定每页条数：一屏内显示完整一页，不依赖表格内部纵向滚动。 */
 const tableWrap = ref<HTMLElement>()
-let tableObserver: ResizeObserver | undefined
-function updatePageSize() {
-  const height = tableWrap.value?.clientHeight || 0
-  if (height < 80) return
-  // 43px 为表头与数据行的高度（padding 13*2 + 行高），首行表头占一行的空间。
-  const rows = Math.max(4, Math.floor((height - 43) / 43))
-  if (rows === pageSize.value) return
-  const firstIndex = (pageNum.value - 1) * pageSize.value
-  pageSize.value = rows
-  pageNum.value = Math.min(Math.floor(firstIndex / rows) + 1, totalPages.value)
-  void loadPage()
-}
-onMounted(() => {
-  tableObserver = new ResizeObserver(updatePageSize)
-  if (tableWrap.value) tableObserver.observe(tableWrap.value)
-  updatePageSize()
-})
-onBeforeUnmount(() => { tableObserver?.disconnect(); tableObserver = undefined })
+useFillPage(tableWrap, pageNum, pageSize, () => page.value?.total || 0, loadPage, 'tbody > .facility-row')
 watch(() => user.activeDeptId, () => { detailRecord.value = undefined; keyword.value = ''; facilityType.value = ''; bizStatus.value = ''; applied.value = { keyword: '', facilityType: '', bizStatus: '' }; pageNum.value = 1; void loadContext(); void loadPage() }, { immediate: true })
 </script>
 
@@ -111,10 +94,10 @@ watch(() => user.activeDeptId, () => { detailRecord.value = undefined; keyword.v
     <div class="card">
       <form class="filters" @submit.prevent="search"><input class="ui-filter-search" v-model="keyword" aria-label="搜索设施" placeholder="搜索名称、编号、项目或行政村" /><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="facilityType" aria-label="设施类型"><ElOption value="" label="全部设施类型" /><ElOption v-for="option in typeOptions" :key="String(option.id)" :value="option.code" :label="String(option.name)" /></ElSelect><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="bizStatus" aria-label="设施状态"><ElOption value="" label="全部状态" /><ElOption value="NORMAL" label="正常" /><ElOption value="ABNORMAL" label="异常" /><ElOption value="CHECKING" label="核查中" /><ElOption value="DISCARDED" label="废弃" /></ElSelect><button type="submit">查询</button><button type="button" class="secondary" @click="reset">重置</button><div class="filter-actions"><button v-if="canManage" type="button" :disabled="!user.activeDeptId" @click="openAdd">＋ 新增设施</button><button type="button" class="secondary" @click="loadContext(); loadPage()">刷新数据</button></div></form>
       <p v-if="optionsError" class="notice" role="alert">设施类型加载失败：{{ optionsError }} <button @click="loadContext">重试</button></p>
-      <div ref="tableWrap" class="table-wrap"><table><thead><tr><th>设施编号</th><th>设施名称</th><th>设施类型</th><th>状态</th><th>所属区划</th><th>行政村</th><th>所属项目</th><th>更新时间</th><th>操作</th></tr></thead><tbody><tr v-for="item in page?.records || []" :key="String(item.id)" class="facility-row" @click="openFacilityMap(item)"><td><RouterLink class="facility-map-link" @click.stop :to="{ name: 'recognition', params: { tab: 'topics' }, query: { topic: FACILITIES_TOPIC_ID, view: 'map', facilityId: String(item.id) } }" :aria-label="`在地图上查看设施 ${item.facilityNo || item.name || item.id}`">{{ item.facilityNo || '—' }}</RouterLink></td><td><RouterLink class="facility-map-link" @click.stop :to="{ name: 'recognition', params: { tab: 'topics' }, query: { topic: FACILITIES_TOPIC_ID, view: 'map', facilityId: String(item.id) } }" :aria-label="`在地图上查看设施 ${item.name || item.facilityNo || item.id}`">{{ item.name || '—' }}</RouterLink></td><td>{{ item.typeName || item.facilityType || '—' }}</td><td>{{ item.bizStatusName || item.bizStatus || '—' }}</td><td>{{ item.regionName || '—' }}</td><td>{{ item.villageName || '—' }}</td><td>{{ item.projectName || '—' }}</td><td>{{ item.updateTime?.replace('T', ' ') || '—' }}</td><td class="row-actions"><button type="button" class="text-action" @click.stop="detailRecord = item">详情</button><button type="button" class="text-action" @click.stop="openReport(item)">上报</button><button type="button" class="text-action" @click.stop="openQrcode(item)">二维码</button><button v-if="canManage" type="button" class="text-action" @click.stop="openEdit(item)">编辑</button><button v-if="canManage" type="button" class="text-action danger" @click.stop="askDelete(item)">删除</button></td></tr></tbody></table>
+      <div ref="tableWrap" :aria-busy="pageLoading" class="table-wrap"><table data-record-table="ledger"><thead><tr><th>设施编号</th><th>设施名称</th><th>设施类型</th><th>状态</th><th>所属区划</th><th>行政村</th><th>所属项目</th><th>更新时间</th><th>操作</th></tr></thead><tbody><tr v-for="item in page?.records || []" :key="String(item.id)" class="facility-row" @click="openFacilityMap(item)"><td><RouterLink class="facility-map-link" @click.stop :to="{ name: 'recognition', params: { tab: 'topics' }, query: { topic: FACILITIES_TOPIC_ID, view: 'map', facilityId: String(item.id) } }" :aria-label="`在地图上查看设施 ${item.facilityNo || item.name || item.id}`">{{ item.facilityNo || '—' }}</RouterLink></td><td><RouterLink class="facility-map-link" @click.stop :to="{ name: 'recognition', params: { tab: 'topics' }, query: { topic: FACILITIES_TOPIC_ID, view: 'map', facilityId: String(item.id) } }" :aria-label="`在地图上查看设施 ${item.name || item.facilityNo || item.id}`">{{ item.name || '—' }}</RouterLink></td><td>{{ item.typeName || item.facilityType || '—' }}</td><td>{{ item.bizStatusName || item.bizStatus || '—' }}</td><td>{{ item.regionName || '—' }}</td><td>{{ item.villageName || '—' }}</td><td>{{ item.projectName || '—' }}</td><td>{{ item.updateTime?.replace('T', ' ') || '—' }}</td><td class="row-actions"><button type="button" class="text-action" @click.stop="detailRecord = item">详情</button><button type="button" class="text-action" @click.stop="openReport(item)">上报</button><button type="button" class="text-action" @click.stop="openQrcode(item)">二维码</button><button v-if="canManage" type="button" class="text-action" @click.stop="openEdit(item)">编辑</button><button v-if="canManage" type="button" class="text-action danger" @click.stop="askDelete(item)">删除</button></td></tr></tbody></table>
         <div v-if="pageLoading" class="empty" role="status">正在加载设施台账…</div><div v-else-if="pageError" class="empty" role="alert">加载失败：{{ pageError }} <button @click="loadPage">重试</button></div><div v-else-if="page && !page.records.length" class="empty">{{ applied.keyword || applied.facilityType || applied.bizStatus ? '没有符合筛选条件的设施' : '暂无设施台账数据' }}</div>
       </div>
-      <footer><span>共 {{ page ? page.total : '—' }} 条</span><button class="secondary" :disabled="pageLoading || !!pageError || pageNum <= 1" @click="turnPage(pageNum - 1)">上一页</button><span>{{ pageNum }} / {{ page ? totalPages : '—' }}</span><button class="secondary" :disabled="pageLoading || !!pageError || pageNum >= totalPages" @click="turnPage(pageNum + 1)">下一页</button></footer>
+      <footer><span class="page-record-count">共 <b>{{ page?.total ?? '—' }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span><button class="secondary" :disabled="pageLoading || !!pageError || pageNum <= 1" @click="turnPage(pageNum - 1)">上一页</button><span>{{ pageNum }} / {{ page ? totalPages : '—' }}</span><button class="secondary" :disabled="pageLoading || !!pageError || pageNum >= totalPages" @click="turnPage(pageNum + 1)">下一页</button></footer>
     </div>
     <FacilityDetailDialog v-if="detailRecord && user.activeDeptId" :key="`${user.activeDeptId}:${detailRecord.id}`" :dept-id="user.activeDeptId" :id="detailRecord.id" @close="detailRecord = undefined" />
     <FacilityReportDialog v-if="reportRecord && user.activeDeptId" :key="`report-${reportRecord.id}`" :record="reportRecord" :dept-id="user.activeDeptId" @close="reportRecord = undefined" @reported="afterReported" />

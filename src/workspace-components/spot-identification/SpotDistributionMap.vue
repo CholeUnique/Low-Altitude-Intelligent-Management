@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import OverviewMapScale from '@/components/OverviewMapScale.vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { TaskAbnormal } from '@/api/governance-task'
@@ -8,7 +9,7 @@ import type { LandGeometry } from '@/types/land-supervision'
 import { moveBoundaryVertex } from '@/utils/spot-boundary-edit'
 import SpotLocationPanel from './SpotLocationPanel.vue'
 import {
-  createMapServiceLayer,
+  createTopicImageLayer,
   MAP_SERVICE_IMAGERY_PANE,
   MAP_SERVICE_VECTOR_PANE,
   type MapServiceLayerHandle,
@@ -38,6 +39,7 @@ const props = withDefaults(defineProps<{
   period: ComparisonPeriod
   /** 用于期次栏缩略图时隐藏说明和期次浮标。 */
   thumbnail?: boolean
+  showScale?: boolean
   showLocation?: boolean
   hidePeriodNumber?: boolean
   hidePeriodBadge?: boolean
@@ -46,7 +48,6 @@ const props = withDefaults(defineProps<{
   /** 仅两幅普通图片使用相同归一化坐标时启用联动，不和地理坐标混用。 */
   synchronizeImages?: boolean
   /** 新增图斑时复用当前地理影像窗口进行圈画。 */
-  showDrawingHints?: boolean
   drawingMode?: SpotDrawingMode
   draftCoordinates?: Array<[number, number]>
   editGeometry?: LandGeometry
@@ -65,6 +66,7 @@ const locationOpen = ref(false)
 const imageError = ref(false)
 const referenceImageryError = ref('')
 const renderedView = ref<{ center: string; zoom: number }>()
+const geographicMap = shallowRef<L.Map>()
 let map: L.Map | undefined
 let resizeObserver: ResizeObserver | undefined
 let resizeFrame: number | undefined
@@ -80,9 +82,9 @@ let draggingVertex = false
 let applyingSynchronizedView = false
 let imageReady = false
 const synchronizationSource = Symbol('spot-map')
-const drawingCursor = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M18.8 2.7l6.5 6.5-12.8 12.8-7.4 1.7 1.7-7.4z' fill='%23ffffff' stroke='%23073550' stroke-width='1.7' stroke-linejoin='round'/%3E%3Cpath d='M6.8 16.3l6.5 6.5-8.2 1.9z' fill='%2319a5c7' stroke='%23073550' stroke-width='1.7' stroke-linejoin='round'/%3E%3Cpath d='M17.1 4.4l6.5 6.5' stroke='%2319a5c7' stroke-width='2'/%3E%3C/svg%3E") 4 24, crosshair`
 
 function addGeographicBasemap(target:L.Map) {
+  geographicMap.value = target
   const token=import.meta.env.VITE_TIANDITU_TOKEN
   if(!token)return
   for(const layer of ['img','cia'])L.tileLayer(`https://t{s}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILECOL={x}&TILEROW={y}&TILEMATRIX={z}&tk=${token}`,{subdomains:['0','1','2','3'],maxNativeZoom:18,maxZoom:24}).addTo(target)
@@ -188,8 +190,6 @@ function renderDraftHover(latlng: L.LatLng) {
 
 function updateDrawingMode() {
   const hideOriginalBoundary = Boolean(props.editGeometry) || ['available', 'active', 'blocked'].includes(props.drawingMode)
-  const canvas = container.value
-  if (canvas) canvas.style.cursor = isDrawingOnThisMap() ? drawingCursor : ''
   if (!isDrawingOnThisMap()) clearDraftHover()
   if (spotBoundaryLayer) {
     if (hideOriginalBoundary && map?.hasLayer(spotBoundaryLayer)) spotBoundaryLayer.remove()
@@ -306,7 +306,7 @@ async function createMapServiceViewer(service: MapServiceItem) {
   drawingPane.style.zIndex = '620'
 
   try {
-    const handle = await createMapServiceLayer(service)
+    const handle = await createTopicImageLayer(service)
     if (!map) {
       handle.layer.remove()
       return
@@ -392,6 +392,7 @@ onBeforeUnmount(() => {
   map?.off('contextmenu', handleMapContextMenu)
   map?.off('mousemove', handleMapMouseMove)
   map?.off('mouseout', handleMapMouseOut)
+  geographicMap.value = undefined
   map?.remove()
   map = undefined
 })
@@ -399,20 +400,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="spot-map" :data-center="renderedView?.center" :data-zoom="renderedView?.zoom" :class="{ 'spot-map--empty': period.kind === 'empty', 'spot-map--thumbnail': thumbnail, 'spot-map--drawing': drawingMode === 'available' || drawingMode === 'active', 'spot-map--drawing-active': drawingMode === 'active', 'spot-map--drawing-preview': drawingMode === 'preview' }">
-    <div v-if="period.kind !== 'empty'" ref="container" class="spot-map__canvas"></div>
+    <div v-if="period.kind !== 'empty'" ref="container" class="spot-map__canvas" :data-map-drawing="isDrawingOnThisMap()"></div>
+    <OverviewMapScale v-if="showScale && !thumbnail && geographicMap" :map="geographicMap" />
     <button v-if="showLocation && !thumbnail" class="spot-location-button" :class="{ 'is-active': locationOpen }" type="button" :aria-pressed="locationOpen" :disabled="spot?.longitude === undefined || spot?.latitude === undefined" :title="spot?.longitude === undefined || spot?.latitude === undefined ? '图斑暂无中心坐标' : locationOpen ? '关闭图斑位置' : '查看图斑位置'" @click.stop="locationOpen = !locationOpen">位置信息</button>
     <SpotLocationPanel v-if="showLocation && locationOpen && spot?.longitude !== undefined && spot?.latitude !== undefined" :key="spot.id" :longitude="spot.longitude" :latitude="spot.latitude" @close="locationOpen = false" />
     <div v-if="!thumbnail" class="map-top-labels">
-      <div v-if="showDrawingHints!==false && drawingMode === 'active'" class="drawing-prompt drawing-prompt--active drawing-prompt--top">至少绘制三个点，单击鼠标右键完成绘制 · 已绘制 {{ draftCoordinates.length }} 个点</div>
-      <div v-else-if="showDrawingHints!==false && drawingMode === 'blocked'" class="drawing-prompt drawing-prompt--active drawing-prompt--top">请在已选中的影像窗口继续绘制</div>
       <span v-if="!hidePeriodBadge" class="period-badge">{{ hidePeriodNumber ? period.label : `第 ${period.number} 期 · ${period.label}` }}</span>
     </div>
     <div v-if="!thumbnail && period.kind === 'map-service' && referenceImageryError" class="imagery-layer-error">{{ referenceImageryError }}</div>
     <div v-if="!thumbnail && period.kind === 'empty'" class="empty-imagery">暂无多期影像</div>
     <div v-else-if="!thumbnail && period.kind === 'image' && imageError" class="empty-imagery empty-imagery--error">关联影像加载失败</div>
-    <div v-if="showDrawingHints!==false && !thumbnail && editGeometry && (period.kind === 'map-service' || period.bounds)" class="drawing-prompt drawing-prompt--preview">拖动顶点调整图斑边界</div>
-    <div v-else-if="showDrawingHints!==false && !thumbnail && drawingMode === 'available'" class="drawing-prompt">在此窗口点选第一个边界点</div>
-    <div v-else-if="showDrawingHints!==false && !thumbnail && drawingMode === 'preview'" class="drawing-prompt drawing-prompt--preview">新增图斑边界预览</div>
     <div v-if="!thumbnail && drawingMode === 'blocked'" class="drawing-blocked"></div>
   </div>
 </template>
@@ -430,5 +427,5 @@ onBeforeUnmount(() => {
 .empty-imagery { position: absolute; z-index: 500; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 15px; color: var(--ui-muted); background: var(--ui-surface-raised); border: 1px solid var(--ui-border); border-radius: 4px; font-size: 14px; font-weight: 600; white-space: nowrap; pointer-events: none; }
 .empty-imagery--error { color: #a64a4a; }
 .imagery-layer-error { position: absolute; z-index: 500; right: 9px; bottom: 9px; max-width: calc(100% - 18px); padding: 5px 8px; color: #fff0f0; border: 1px solid #d98787; border-radius: 4px; background: #661f25d9; font-size: 12px; pointer-events: none; }
-.spot-map--drawing { box-shadow: inset 0 0 0 3px #14a9cf; }.spot-map--drawing-active { box-shadow: inset 0 0 0 3px #ff4055; }.spot-map--drawing-preview { box-shadow:inset 0 0 0 3px #21a47a; }.drawing-prompt { position:absolute; z-index:700; left:50%; bottom:14px; transform:translateX(-50%); padding:7px 12px; color:#fff; background:#087da5e8; border:1px solid #6ae5f4; border-radius:16px; box-shadow:0 3px 10px #00263e66; font-size:12px; font-weight:700; white-space:nowrap; pointer-events:none; }.drawing-prompt--active { background:#bd3043e8; border-color:#ffc1c8; }.drawing-prompt--top { position:static; min-width:0; overflow:hidden; transform:none; text-overflow:ellipsis; }.drawing-prompt--preview { background:#147b60e8; border-color:#9ff0d4; }.drawing-blocked { position:absolute; z-index:690; inset:0; background:rgba(233,240,243,.1); pointer-events:none; }
+.spot-map--drawing { box-shadow: inset 0 0 0 3px #14a9cf; }.spot-map--drawing-active { box-shadow: inset 0 0 0 3px #ff4055; }.spot-map--drawing-preview { box-shadow:inset 0 0 0 3px #21a47a; }.drawing-blocked { position:absolute; z-index:690; inset:0; background:rgba(233,240,243,.1); pointer-events:none; }
 </style>

@@ -109,8 +109,17 @@ export async function getLandTask(deptId: string, taskId: string, userId?: strin
     }catch(reason){task.topicObjectIssue=`来源预警信息读取失败：${message(reason)}`}
   }
   const raw=detail.value.task
-  type SourceObject={id:string|number;topicCode:string;name:string;objectNo:string;objectType:string;remark?:string;createTime?:string;auditStatus:number;area?:number}
-  const metadata=(source:SourceObject):Record<string,unknown>=>{try{const value=JSON.parse(source.remark||'{}').landRecognition;return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return {}}}
+  type SourceObject={beforeImageId?:string|number;afterImageId?:string|number;id:string|number;topicCode:string;name:string;objectNo:string;objectType:string;remark?:string;createTime?:string;auditStatus:number;area?:number}
+  const metadata=(source:SourceObject):Record<string,unknown>=>{
+    let data:Record<string,unknown>={}
+    try{
+      const value=JSON.parse(source.remark||'{}').landRecognition
+      if(value&&typeof value==='object'&&!Array.isArray(value))data=value
+    }catch{ /* 历史图斑可能仅含文字备注 */ }
+    if(source.beforeImageId!=null)data.beforeImageId=String(source.beforeImageId)
+    if(source.afterImageId!=null)data.afterImageId=String(source.afterImageId)
+    return data
+  }
   const legacyId=(value?:LandTaskDto)=>value?.description?.match(/\[专题对象:(\d+)\]/)?.[1]
   // The new structured ID belongs to the rectification scene, not to the original warning.
   const ownId=raw.sourceTopicObjectId??raw.topicObjectId

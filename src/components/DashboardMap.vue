@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
-import { Aim, Compass, Delete, EditPen, InfoFilled, Location, MapLocation, Picture, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
+import { Aim, Compass, Delete, EditPen, Location, MapLocation, Picture, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import L from 'leaflet'
-import { createTopicStyledServiceLayer } from '@/utils/topic-map-service'
+import { createTopicStyledServiceLayer, serviceLegend, type TopicServiceLayerHandle } from '@/utils/topic-map-service'
+import TopicMapLegend, { type LegendGroup } from './TopicMapLegend.vue'
 import { geodesicArea, formatDistance, formatArea } from '@/utils/map-measurement'
 import type { GeoJsonObject } from 'geojson'
 import 'leaflet/dist/leaflet.css'
@@ -162,11 +163,39 @@ function regionEntries(nodes: MapServiceRegionNode[], depth = 0): Array<{ node: 
 function visibleRegionEntries(type: string, nodes: MapServiceRegionNode[], depth = 0): Array<{ node: MapServiceRegionNode; depth: number }> {
   return nodes.flatMap(node => [{ node, depth }, ...(expandedRegions.value.includes(regionKey(type, node.code)) ? visibleRegionEntries(type, node.children || [], depth + 1) : [])])
 }
+const expandedPeriods = reactive(new Set<string>())
+function regionPeriods(type: string, node: MapServiceRegionNode, groups: MapServiceGroup[]) {
+  // 区划树提供期名，实际挂载仍限定在已通过部门、状态及可用性检查的服务内。
+  const names = new Map((node.periods || []).map(period => [period.mapPeriod, period.mapPeriodName]))
+  const byService = new Map<string, string | null>()
+  for (const period of node.periods || []) {
+    for (const service of period.services || []) byService.set(String(service.id), period.mapPeriod)
+  }
+  const buckets = new Map<string, MapServiceGroup[]>()
+  for (const group of groups) {
+    if (group.source.dataType !== type || (group.source.regionCode || null) !== node.code) continue
+    const code = group.source.mapPeriod ?? byService.get(group.id) ?? ''
+    if (!buckets.has(code)) buckets.set(code, [])
+    buckets.get(code)!.push(group)
+  }
+  return Array.from(buckets, ([code, members]) => ({
+    key: JSON.stringify([type, node.code, code]),
+    code, name: code ? names.get(code) || code : '未分组', groups: members,
+  }))
+}
+function togglePeriodExpansion(key: string) {
+  if (!expandedPeriods.delete(key)) expandedPeriods.add(key)
+}
 const regionSelectionOptions = computed(() => regionTreeGroups.value.map(group => {
   const all = visibleRegionEntries(group.dataType, group.roots || [])
-  // 省级固定为上下文，不作为列表条目：列表根节点直接是市（层级深度上移一层）。
+  // 纯汇总的省级节点默认省略，直属服务需要保留可操作的区划入口。
+  const directRoot = group.roots?.some(root => mapServiceGroups.value.some(item =>
+    item.source.dataType === group.dataType && (item.source.regionCode || null) === root.code))
   const cities = all.filter(entry => entry.depth > 0).map(entry => ({ ...entry, depth: entry.depth - 1 }))
-  return { ...group, entries: cities.length ? cities : all }
+  const entries = (directRoot || !cities.length ? all : cities).map(entry => ({
+    ...entry, periods: regionPeriods(group.dataType, entry.node, mapServiceGroups.value),
+  }))
+  return { ...group, entries }
 }))
 function regionServiceCount(type: string, code: string | null) {
   const group = regionTreeGroups.value.find(item => item.dataType === type)
@@ -304,7 +333,7 @@ let jiulongAdminRequest = 0
 let jiulongAdminPendingFit = jiulongBoundaryVisible.value
 const jiulongAdminService = ref<MapServiceItem>()
 const jiulongAdminSourceId = ref('')
-let toolMessageTimer: number | undefined
+const toolMessageDuration = ref(4000)
 let markerHintTimer: number | undefined
 let searchFocusTimer: number | undefined
 let searchHighlightTimer: number | undefined
@@ -313,7 +342,30 @@ let attributeSearchRequestVersion = 0
 let featureSelectionRequestVersion = 0
 let focusedSceneLayerId = ''
 let overviewFocused = false
-const mapServiceLayers = new Map<string, MapServiceLayerHandle>()
+const mapServiceLayers = new Map<string, TopicServiceLayerHandle>()
+const mapLegendGroups = computed(() => {
+  const groups: LegendGroup[] = []
+  for (const group of mapServiceGroups.value) {
+    for (const service of group.layers) {
+      const id = String(service.id)
+      if (!visibleMapServiceIds.value.includes(id)) continue
+      const handle = mapServiceLayers.get(id)
+      if (!handle) continue
+      const legend = serviceLegend(service, handle, vectorLayerColors.value[id], categoryPanelFor(service)?.items)
+      if (legend) groups.push(legend)
+    }
+  }
+  // 默认区界仅随业务矢量图例出现；单独打开九龙镇边界时替换默认区界。
+  const jiulong = jiulongBoundaryVisible.value && !jiulongBoundaryLoading.value && jiulongAdminService.value
+  if (jiulong || (groups.length && HAILING_DISTRICT && !jiulongBoundaryVisible.value)) {
+    const name = jiulong ? jiulong.name : '海陵区行政边界'
+    const color = jiulong ? vectorLayerColors.value[String(jiulong.id)] || '#9AEEFE' : '#74dfff'
+    groups.unshift({ key: 'district-boundary', name, symbols: [
+      { label: name, color, geometry: 'esriGeometryPolygon', mode: 'boundary', administrative: true },
+    ] })
+  }
+  return groups
+})
 const mapServicePaneNames = new Map<string, string>()
 const loadingMapServiceIds = reactive(new Set<string>())
 const mapServiceVisibilityVersions = new Map<string, number>()
@@ -321,19 +373,9 @@ let mapServiceRequestVersion = 0
 let mapServicePaneSerial = 0
 let measurePoints: L.LatLng[] = []
 
-function dismissToolMessage() {
-  if (toolMessageTimer) window.clearTimeout(toolMessageTimer)
-  toolMessageTimer = undefined
-  toolMessage.value = ''
-}
-
 function showToolMessage(message: string, duration = 4000) {
-  if (toolMessageTimer) window.clearTimeout(toolMessageTimer)
+  toolMessageDuration.value = duration
   toolMessage.value = message
-  toolMessageTimer = window.setTimeout(() => {
-    toolMessageTimer = undefined
-    toolMessage.value = ''
-  }, duration)
 }
 
 function tileUrl(layer: 'vec' | 'img' | 'cva' | 'cia') {
@@ -427,6 +469,7 @@ async function loadMapServices() {
   regionTreeGroups.value = []
   selectedRegion.value = ''
   expandedRegions.value = []
+  expandedPeriods.clear()
   regionTreeError.value = ''
   mapServicesLoading.value = true
   mapServicesError.value = ''
@@ -517,7 +560,7 @@ function mapServiceViewBounds(service: MapServiceItem, handle: MapServiceLayerHa
   return handle.bounds?.isValid() ? handle.bounds : taizhouServiceBounds(service)
 }
 
-async function toggleMapService(service: MapServiceItem, expandCategories = true) {
+async function toggleMapService(service: MapServiceItem, expandCategories = true, focus = true) {
   if (!map) return
   const id = String(service.id)
   const existing = mapServiceLayers.get(id)
@@ -557,7 +600,7 @@ async function toggleMapService(service: MapServiceItem, expandCategories = true
     assignMapServicePane(handle.layer, paneForMapService(service))
     handle.setFillOpacity?.(vectorFillOpacity.value[id] ?? (/行政区划/.test(service.name)?0:1))
     const viewBounds = mapServiceViewBounds(service, handle)
-    if (viewBounds?.isValid() && !viewBounds.contains(map.getBounds())) {
+    if (focus && viewBounds?.isValid() && !viewBounds.contains(map.getBounds())) {
       map.invalidateSize({ pan: false })
       // 默认行政视角直接就位再添加图层，避免先请求旧的大视窗；真实服务范围保留平滑定位。
       map.fitBounds(viewBounds, { padding: [48, 48], maxZoom: 19, animate: Boolean(handle.bounds?.isValid()) })
@@ -836,6 +879,37 @@ async function toggleMapServiceGroup(group: MapServiceGroup) {
     : [...expandedMapServiceGroupIds.value, group.id]
   const targets = hideGroup || group.layers.some(service => visibleMapServiceIds.value.includes(String(service.id))) ? [] : group.layers.slice(0, 1)
   await Promise.all(targets.map(service => toggleMapService(service, false)))
+}
+
+function periodBusy(groups: MapServiceGroup[]) {
+  return groups.some(group => pendingGroupIds.has(group.id) || group.layers.some(layer => loadingMapServiceIds.has(String(layer.id))))
+}
+function periodState(groups: MapServiceGroup[]) {
+  const layers = groups.flatMap(group => group.layers)
+  const count = layers.filter(layer => visibleMapServiceIds.value.includes(String(layer.id))).length
+  return !count ? 'off' : count === layers.length ? 'on' : 'mixed'
+}
+async function togglePeriod(groups: MapServiceGroup[]) {
+  if (periodBusy(groups)) return
+  if (periodState(groups) === 'on') {
+    await Promise.all(groups.map(toggleMapServiceGroupVisibility))
+    return
+  }
+  const version = mapServiceRequestVersion
+  const layers = groups.flatMap(group => group.layers)
+  const visible = (layer: MapServiceItem) => visibleMapServiceIds.value.includes(String(layer.id))
+  await Promise.all(layers.filter(layer => !visible(layer)).map(layer => toggleMapService(layer, false, false)))
+  if (!map || version !== mapServiceRequestVersion) return
+  const bounds = L.latLngBounds([])
+  for (const layer of layers.filter(visible)) {
+    const handle = mapServiceLayers.get(String(layer.id))
+    const extent = handle && mapServiceViewBounds(layer, handle)
+    if (extent?.isValid()) bounds.extend(extent)
+  }
+  if (bounds.isValid()) {
+    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 19, animate: false })
+    overviewFocused = true
+  }
 }
 
 async function toggleMapServiceGroupVisibility(group: MapServiceGroup) {
@@ -1268,7 +1342,7 @@ function startTool(tool: 'distance' | 'area' | 'marker') {
   baseMapOpen.value = false
   measurePoints = []
   if (tool !== 'marker') measureGroup?.clearLayers()
-  measureResult.value = activeTool.value === 'distance' ? '点击地图连续选取测距点，单击鼠标右键结束' : activeTool.value === 'area' ? '点击地图绘制范围，单击鼠标右键结束' : activeTool.value === 'marker' ? markerHint : ''
+  measureResult.value = activeTool.value === 'distance' ? '点击地图连续选取测距点，单击鼠标右键结束' : activeTool.value === 'marker' ? markerHint : ''
   if (activeTool.value === 'marker') markerHintTimer = window.setTimeout(clearMarkerHint, 4000)
 }
 
@@ -1289,7 +1363,7 @@ function redrawMeasurement(cursor?: L.LatLng) {
     const options: L.PathOptions = { color: '#38e7c0', fillColor: '#1abf9b', fillOpacity: .22, weight: 2, dashArray: cursor ? '7 5' : undefined, interactive: false }
     if (previewPoints.length > 2) {
       L.polygon(previewPoints, options).addTo(measureGroup)
-      measureResult.value = `测量面积：${formatArea(geodesicArea(previewPoints))} · 右键结束`
+      measureResult.value = `测量面积：${formatArea(geodesicArea(previewPoints))}`
     } else {
       L.polyline(previewPoints, options).addTo(measureGroup)
     }
@@ -1589,7 +1663,6 @@ watch(searchKeyword, (value) => {
   }, 260)
 })
 onBeforeUnmount(() => {
-  if (toolMessageTimer) window.clearTimeout(toolMessageTimer)
   if (markerHintTimer) window.clearTimeout(markerHintTimer)
   if (searchFocusTimer) window.clearTimeout(searchFocusTimer)
   clearSearchHighlight()
@@ -1609,7 +1682,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="dashboard-map" :class="{ 'dashboard-map--floating': floatingControls, 'dashboard-map--clear-screen': screenCleared, 'dashboard-map--has-measure-result': Boolean(measureResult), 'dashboard-map--measuring': activeTool === 'distance' || activeTool === 'area' || activeTool === 'marker' }">
-    <div ref="container" class="dashboard-map__canvas"></div>
+    <div ref="container" class="dashboard-map__canvas" :data-map-drawing="!!activeTool"></div>
     <div v-if="mapError" class="dashboard-map__empty"><span>{{ mapError }}</span><button @click="retryMap">重新加载</button></div>
     <div v-else-if="!mapReady" class="dashboard-map__loading">正在加载江苏泰州天地图…</div>
 
@@ -1633,7 +1706,18 @@ onBeforeUnmount(() => {
         <div v-if="floatingControls" :id="`${layerPanelId}-search`" class="layer-manager-search"></div>
         <div class="layer-manager-list" :aria-busy="mapServicesLoading">
           <div class="region-filter"><div class="region-picker"><section v-for="regionGroup in regionSelectionOptions" :key="regionGroup.dataType"><strong>{{ regionGroup.dataTypeName || regionGroup.dataType }}</strong><template v-for="entry in regionGroup.entries" :key="regionKey(regionGroup.dataType, entry.node.code)"><button type="button" class="region-node region-node-select" :class="{ active: selectedRegion === regionKey(regionGroup.dataType, entry.node.code) }" :style="{ paddingLeft: `${12 + entry.depth * 10}px` }" :aria-expanded="expandedRegions.includes(regionKey(regionGroup.dataType, entry.node.code))" @click="selectRegion(regionGroup.dataType, entry.node)"><span>{{ entry.node.name }}（{{ regionServiceCount(regionGroup.dataType, entry.node.code) }}）</span><span class="region-node-toggle" :title="expandedRegions.includes(regionKey(regionGroup.dataType, entry.node.code)) ? '收起' : '展开'" aria-hidden="true">{{ expandedRegions.includes(regionKey(regionGroup.dataType, entry.node.code)) ? '⌄' : '›' }}</span></button>          <div v-if="expandedRegions.includes(regionKey(regionGroup.dataType, entry.node.code))" class="map-service-sort-list region-service-list" :style="{ '--region-layer-indent': `${entry.depth * 10 + 10}px` }">
-            <div v-for="group in mapServiceGroups.filter(item => item.source.dataType === regionGroup.dataType && (item.source.regionCode || null) === entry.node.code)" :key="group.id" class="map-service-group" :data-group-id="group.id" :data-layer-kind="groupKind(group)">
+            <template v-for="period in entry.periods" :key="period.key">
+              <div v-if="period.code || entry.periods.length > 1" class="period-row" :style="{ paddingLeft: (12 + entry.depth * 10) + 'px' }">
+                <button v-if="period.code" type="button" :aria-expanded="expandedPeriods.has(period.key)" @click="togglePeriodExpansion(period.key)">
+                  {{ expandedPeriods.has(period.key) ? '⌄' : '›' }} {{ period.name }}（{{ period.groups.length }}）
+                </button>
+                <span v-else>未分组（{{ period.groups.length }}）</span>
+                <input v-if="period.code" type="checkbox" :aria-label="'显示整期 ' + period.name"
+                  :checked="periodState(period.groups) === 'on'" :indeterminate="periodState(period.groups) === 'mixed'"
+                  :disabled="periodBusy(period.groups)" @change="togglePeriod(period.groups)" />
+              </div>
+              <template v-if="!period.code || expandedPeriods.has(period.key)">
+            <div v-for="group in period.groups" :key="group.id" class="map-service-group" :data-group-id="group.id" :data-layer-kind="groupKind(group)">
               <button :style="{ paddingLeft: `${12 + entry.depth * 10}px` }" :disabled="pendingGroupIds.has(group.id)" class="layer-row map-service-row" :class="{ active: isMapServiceGroupActive(group), 'has-categories': group.layers.length === 1 && categoryPanelFor(group.layers[0]!) }" :title="group.name" :role="group.layers.length === 1 ? 'switch' : undefined" :aria-checked="group.layers.length === 1 ? isMapServiceGroupActive(group) : undefined" :aria-expanded="group.layers.length > 1 ? isMapServiceGroupExpanded(group) : (group.layers[0] ? isCategoryExpanded(group.layers[0]) : undefined)" @click="onMapServiceGroupClick(group)" @contextmenu="onGroupContextMenu($event, group)">
                 <i class="layer-kind" :style="groupIconColor(group)"><Picture v-if="layerIconKind(group.source) === 'imagery'" /><MapLocation v-else-if="group.layers.some(service => service.arcGisGeometryType)" /><svg v-else class="layer-stack-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 17l9 5 9-5" /></svg></i><span><b>{{ group.name }}</b></span><em role="switch" tabindex="0" :aria-checked="isMapServiceGroupActive(group)" :aria-label="`切换${group.name}可视性`" :title="isMapServiceGroupActive(group) ? '关闭整个服务及其依赖边界' : '显示服务图层'" @pointerdown.stop @click.stop="toggleMapServiceGroupVisibility(group)" @keydown.enter.stop.prevent="toggleMapServiceGroupVisibility(group)">{{ isMapServiceGroupActive(group) ? '●' : '○' }}</em>
               </button>
@@ -1669,6 +1753,8 @@ onBeforeUnmount(() => {
                 </div>
               </div>
             </div>
+              </template>
+            </template>
           </div></template></section></div><small v-if="regionTreeError">{{ regionTreeError }}</small></div>
           <div v-if="(selectedRegion === 'all' || regionTreeError) && jiulongAdminService" class="map-service-group administrative-boundary-group">
             <button class="layer-row map-service-row" @contextmenu="jiulongAdminService && onLayerContextMenu($event, jiulongAdminService)" :class="{ active: jiulongBoundaryVisible }" type="button" title="九龙镇行政区划边界" role="switch" :aria-checked="jiulongBoundaryVisible" @click="toggleJiulongBoundary">
@@ -1783,21 +1869,22 @@ onBeforeUnmount(() => {
         <label v-if="pickerAllowsFill" class="color-value-slider">填充透明度 {{ 100 - Math.round((vectorFillOpacity[layerColorPicker.serviceId] ?? .25) * 100) }}%<input type="range" aria-label="填充不透明度" min="5" max="60" :value="Math.round((vectorFillOpacity[layerColorPicker.serviceId] ?? .25) * 100)" @input="onFillOpacityInput" /></label>
         <label class="color-value-slider">明度<input type="range" min="0" max="100" :value="Math.round(layerColorPicker.value * 100)" :style="{ background: colorValueTrack }" @input="onColorValueInput" /></label>
       </div>
-      <Transition name="tool-message">
-        <div v-if="toolMessage" class="tool-message" role="status" aria-live="polite">
-          <span class="tool-message__icon" aria-hidden="true"><InfoFilled /></span>
-          <span class="tool-message__text">{{ toolMessage }}</span>
-          <button type="button" class="tool-message__close" aria-label="关闭提示" @click="dismissToolMessage">×</button>
-        </div>
-      </Transition>
+      <OperationToast v-model="toolMessage" type="info" :duration="toolMessageDuration" />
     </Teleport>
     <div class="map-scale" :style="{ width: `${scaleWidth}px` }" :aria-label="`比例尺 ${scaleLabel}`"><b>{{ scaleLabel }}</b><i></i></div>
+    <div v-if="mapLegendGroups.length" class="map-reference">
+      <TopicMapLegend embedded :groups="mapLegendGroups" />
+    </div>
   </div>
 </template>
 
 <style scoped lang="scss">
 .region-filter { display: grid; gap: 6px; padding: 10px 12px; color: #8fc4d5; font-size: 12px; border-bottom: 1px solid #164b62; }
 .region-picker-trigger { display:flex; justify-content:space-between; align-items:center; width:100%; min-height:34px; padding:0 9px; border:1px solid #27647d; border-radius:4px; color:#d5f2fa; background:#092738; text-align:left; cursor:pointer; }
+.period-row { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:36px; padding-right:12px; color:#ace9f7; font-size:13px; }
+.period-row button { flex:1; min-width:0; padding:7px 0; border:0; background:transparent; color:inherit; text-align:left; font:inherit; overflow-wrap:anywhere; cursor:pointer; }
+.period-row input { width:16px; height:16px; flex:none; cursor:pointer; accent-color:#00bedc; }
+.period-row:hover { background:#18516a; }
 .region-picker { padding:0; background:transparent; }
 .region-picker section strong { display:block; padding:7px 8px 3px; color:#8fc4d5; font-size:14px; }
 .region-option { display:flex; justify-content:space-between; width:100%; padding:6px 8px; border:0; border-radius:3px; color:#d5f2fa; background:transparent; text-align:left; cursor:pointer; }
@@ -1812,7 +1899,7 @@ onBeforeUnmount(() => {
 .dashboard-map { position: relative; width: 100%; height: 100%; overflow: hidden; background: #031a31; }.dashboard-map__canvas { position: absolute; inset: 0; }
 .dashboard-map:not(.dashboard-map--measuring) :deep(.leaflet-grab),
 .dashboard-map:not(.dashboard-map--measuring) :deep(.leaflet-interactive) { cursor: default; }
-.dashboard-map--measuring :deep(.leaflet-container) { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30' viewBox='0 0 30 30'%3E%3Cpath fill='%2337dff3' stroke='%23042b44' stroke-width='2' d='m5 22 3-7L20 3l7 7L15 22l-7 3z'/%3E%3Cpath fill='%23fff' d='m18 5 7 7-2 2-7-7z'/%3E%3C/svg%3E") 4 26, crosshair!important; }
+
 .dashboard-map__empty,.dashboard-map__loading { position: absolute; z-index: 700; inset: 0; display: grid; place-content: center; gap: 12px; justify-items: center; color: #56ddef; background: #031a31e8; font-size: 15px; }.dashboard-map__empty button { padding: 6px 14px; color: #d8faff; background: #075477; border: 1px solid #24cbe3; cursor: pointer; }
 .layer-panel-stack { position: absolute; z-index: 500; top: 80px; left: 10px; width: 255px; max-height: min(420px, 58%); display: flex; flex-direction: column; gap: 8px; }
 .layer-manager { position: relative; width: 100%; max-height: calc(100% - 20px); overflow-y: auto; color: #bde6ef; background: #03182eed; border: 1px solid #0b6189; box-shadow: 0 0 14px #00a7d52b; }.tool-title { min-height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: #06476b; border-bottom: 1px solid #0d6388; font-size: 17px; }.tool-title button { padding: 2px 4px; color: #7bdcea; background: transparent; border: 0; font-size: 12px; cursor: pointer; }
@@ -1878,6 +1965,15 @@ onBeforeUnmount(() => {
 .color-value-slider input { width: 100%; height: 12px; margin: 0; padding: 0; appearance: none; border: 0; border-radius: 999px; background: #000; cursor: pointer; }
 .color-value-slider input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border: 2px solid #fff; border-radius: 50%; background: #082033; box-shadow: 0 0 0 1px #001018aa; }
 .attribute-filter-chip { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;color:#82d8ec;background:#17688b22;font-size:12px;overflow-wrap:anywhere; }.attribute-filter-chip button { flex:0 0 22px;width:22px;height:22px;padding:0;color:#a5dce9;background:transparent;border:0;font-size:18px; }
+.map-reference {
+  position: absolute;
+  z-index: 500;
+  bottom: 10px;
+  right: 14px;
+  width: min(300px, calc(100% - 28px));
+  max-height: calc(min(46vh, 450px) - 32px);
+  pointer-events: none;
+}
 </style>
 <style scoped src="./DashboardMapTheme.scss" lang="scss"></style>
 

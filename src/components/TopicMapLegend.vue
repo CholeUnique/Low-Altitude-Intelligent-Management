@@ -1,8 +1,7 @@
-<script setup lang="ts">
-import { useId } from 'vue'
+<script lang="ts">
 import type { TopicDisplayMode } from '@/utils/topic-renderer'
 
-interface LegendSymbol {
+export interface LegendSymbol {
   label: string
   color: string
   pattern?: string
@@ -10,9 +9,15 @@ interface LegendSymbol {
   geometry: string
   standard?: boolean
   administrative?: boolean
+  fillOpacity?: number
+  dashed?: boolean
 }
-interface LegendGroup { key: string; name: string; symbols: LegendSymbol[] }
-const props = defineProps<{ groups: LegendGroup[]; interactive?:boolean }>()
+export interface LegendGroup { key: string; name: string; symbols: LegendSymbol[] }
+</script>
+
+<script setup lang="ts">
+import { useId } from 'vue'
+defineProps<{ groups: LegendGroup[]; interactive?:boolean; embedded?: boolean }>()
 const emit=defineEmits<{select:[key:string,label:string]}>()
 const patternId = useId()
 const isPoint = (symbol: LegendSymbol) => /point/i.test(symbol.geometry)
@@ -23,7 +28,7 @@ const stroke = (symbol: LegendSymbol) => symbol.standard && symbol.mode === 'fil
 </script>
 
 <template>
-  <aside v-if="groups.length" class="map-symbol-legend" style="--legend-density:1" aria-label="地图图例">
+  <aside v-if="groups.length" class="map-symbol-legend" :class="{ 'is-embedded': embedded }" style="--legend-density:1" aria-label="地图图例">
     <header><h2>图例</h2></header>
     <div class="map-symbol-content" aria-label="图例符号列表">
       <div class="map-symbol-columns">
@@ -49,6 +54,7 @@ const stroke = (symbol: LegendSymbol) => symbol.standard && symbol.mode === 'fil
                   <rect v-if="symbol.administrative" x="4" y="4" width="32" height="18" fill="none" stroke="#135888" stroke-width="5" />
                   <rect x="4" y="4" width="32" height="18"
                     :fill="symbol.mode === 'boundary' ? 'none' : symbol.pattern ? `url(#${patternId}-${groupIndex}-${index})` : symbol.color"
+                    :fill-opacity="symbol.fillOpacity" :stroke-dasharray="symbol.dashed ? '6 4' : undefined"
                     :stroke="stroke(symbol)" :stroke-width="symbol.mode === 'boundary' ? 2.4 : symbol.standard ? .5 : 1.2" />
                 </template>
               </svg>
@@ -85,11 +91,28 @@ const stroke = (symbol: LegendSymbol) => symbol.standard && symbol.mode === 'fil
 header { flex: none; display: flex; align-items: center; justify-content: center; gap: calc(14px * var(--legend-density)); padding: calc(13px * var(--legend-density)) calc(18px * var(--legend-density)) calc(10px * var(--legend-density)); }
 header::before, header::after { content: ''; height: 1px; flex: 1; background: #d6e0e2; }
 h2 { margin: 0; font-size: max(14px, calc(14px * var(--legend-density))); font-weight: 600; line-height: calc(20px * var(--legend-density)); letter-spacing: calc(6px * var(--legend-density)); padding-left: calc(6px * var(--legend-density)); }
-/* 面板按内容自然撑高，所有条目直接展示，不限制高度或创建滚动区域。 */
+.map-symbol-legend.is-embedded {
+  position: static;
+  width: 100%;
+  max-width: none;
+  max-height: inherit;
+  overflow: hidden;
+  text-align: left;
+  text-shadow: none;
+}
+.is-embedded header h2, .is-embedded h3 { color: inherit; }
+.is-embedded .map-symbol-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #95adb6 transparent;
+}
 .map-symbol-content { padding: 0 calc(16px * var(--legend-density)) calc(12px * var(--legend-density)); overflow: visible; }
 .map-symbol-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: calc(8px * var(--legend-density)); row-gap: calc(8px * var(--legend-density)); }
 .map-legend-group { min-width: 0; grid-column: 1 / -1; }
 .map-legend-group.is-single { grid-column: auto; }
+.is-embedded .map-legend-group.is-single:has(+ .map-legend-group:not(.is-single)) { grid-column: 1 / -1; }
 h3 { margin: 0 0 calc(7px * var(--legend-density)); font-size: max(14px, calc(14px * var(--legend-density))); font-weight: 600; line-height: calc(18px * var(--legend-density)); overflow-wrap: anywhere; break-after: avoid-column; }
 .map-symbol-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(4px * var(--legend-density)) calc(8px * var(--legend-density)); list-style: none; padding: 0; margin: 0; }
 .is-single .map-symbol-grid { grid-template-columns: minmax(0, 1fr); }

@@ -285,7 +285,7 @@ onBeforeUnmount(() => {
       <span><i class="home"></i>起降点</span>
     </div>
     <div v-if="measureResult" class="measure-result">{{ measureResult }}</div>
-    <div v-if="toolMessage" class="tool-message" @click="toolMessage = ''">{{ toolMessage }}</div>
+    <OperationToast v-model="toolMessage" type="info" />
   </div>
 </template>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFillPage } from '@/composables/useFillPage'
 import SidebarCollapseButton from '@/components/SidebarCollapseButton.vue'
 import { useSidebarCollapse } from '@/composables/useSidebarCollapse'
 import '@/styles/collapsible-sidebar.css'
@@ -69,9 +70,6 @@ function describeError(error: unknown) {
 function showResult(message: string) {
   notice.value = message
   errorMessage.value = ''
-  window.setTimeout(() => {
-    if (notice.value === message) notice.value = ''
-  }, 2600)
 }
 
 function showError(error: unknown) {
@@ -270,6 +268,8 @@ const users = ref<CurrentUser[]>([])
 const userTotal = ref(0)
 const userPageNum = ref(1)
 const userPageSize = ref(10)
+const userTable = ref<HTMLElement>()
+useFillPage(userTable, userPageNum, userPageSize, () => userTotal.value, loadUsers)
 const userLoading = ref(false)
 let userLoadId = 0
 const totalPages = computed(() => Math.max(1, Math.ceil(userTotal.value / userPageSize.value)))
@@ -893,15 +893,11 @@ onMounted(loadProfile)
       </nav><SidebarCollapseButton/></aside>
 
       <section class="management-content" :class="{ 'management-content--resource': activeSection === 'tasks' || activeSection === 'spots', 'management-content--panel': activeSection === 'users' || activeSection === 'permissions' || activeSection === 'departments' }">
-        <div v-if="notice" class="message message--success">{{ notice }}</div>
-        <div v-if="errorMessage" class="message message--error">{{ errorMessage }}<button type="button" @click="errorMessage = ''">×</button></div>
+        <OperationToast v-model="notice" type="success" />
+        <OperationToast v-model="errorMessage" type="error" />
 
         <template v-if="activeSection === 'profile'">
           <div class="profile-page">
-          <div class="page-heading">
-            <div><h2>个人资料</h2><p>查看并维护当前登录账号的信息</p></div>
-            <button class="button button--ghost" type="button" :disabled="busy" @click="loadProfile">刷新资料</button>
-          </div>
           <div class="profile-grid">
             <section class="panel profile-card">
               <div class="profile-avatar">
@@ -919,7 +915,6 @@ onMounted(loadProfile)
             </section>
 
             <section class="panel form-panel profile-form-panel">
-              <div class="profile-panel-heading"><div><h3>基本资料</h3><p>更新联系方式与展示信息，账号及组织信息由管理员维护。</p></div><span>个人信息</span></div>
               <form class="form-grid" @submit.prevent="saveProfile">
                 <label><span>登录账号</span><input :value="userStore.currentUser?.username" disabled></label>
                 <label><span>真实姓名</span><input v-model.trim="profileForm.realName" placeholder="请输入真实姓名"></label>
@@ -936,10 +931,6 @@ onMounted(loadProfile)
         </template>
 
         <template v-else-if="activeSection === 'users' && canManageDepartment">
-          <div class="page-heading">
-            <div><h2>用户管理</h2><p>查询、创建并维护平台用户及其所属部门</p></div>
-            <button class="button button--primary" type="button" @click="openUserEditor('add')">＋ 新增用户</button>
-          </div>
           <section class="panel table-panel">
             <form class="filter-bar" @submit.prevent="searchUsers">
               <input class="ui-filter-search" v-model.trim="userFilters.keyword" placeholder="搜索账号、姓名或手机号">
@@ -948,9 +939,10 @@ onMounted(loadProfile)
               <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-if="isAdmin" v-model="userFilters.deptId"><ElOption value="" label="全部部门" /><ElOption v-for="dept in departments" :key="dept.id" :value="String(dept.id)" :label="String(dept.name)" /></ElSelect>
               <button class="button button--primary" type="submit">查询</button>
               <button class="button button--ghost" type="button" @click="Object.assign(userFilters, { keyword: '', role: '', status: '', deptId: '' }); searchUsers()">重置</button>
+              <button class="button button--primary" type="button" @click="openUserEditor('add')">＋ 新增用户</button>
             </form>
-            <div class="table-wrap">
-              <table>
+            <div ref="userTable" :aria-busy="userLoading" class="table-wrap">
+              <table data-record-table="users">
                 <thead><tr><th>用户</th><th>角色</th><th>所属部门</th><th>联系方式</th><th>状态</th><th>最近登录</th><th class="actions-column">操作</th></tr></thead>
                 <tbody>
                   <tr v-if="userLoading"><td colspan="7" class="empty-cell">正在加载用户数据…</td></tr>
@@ -967,24 +959,21 @@ onMounted(loadProfile)
                 </tbody>
               </table>
             </div>
-            <footer class="pagination"><span>共 {{ userTotal }} 条</span><button type="button" :disabled="userPageNum <= 1" @click="changeUserPage(userPageNum - 1)">上一页</button><b>{{ userPageNum }} / {{ totalPages }}</b><button type="button" :disabled="userPageNum >= totalPages" @click="changeUserPage(userPageNum + 1)">下一页</button></footer>
+            <footer class="pagination"><span class="page-record-count">共 <b>{{ userTotal }}</b> 条记录　每页显示 <b>{{ userPageSize }}</b> 条</span><button type="button" :disabled="userPageNum <= 1" @click="changeUserPage(userPageNum - 1)">上一页</button><b>{{ userPageNum }} / {{ totalPages }}</b><button type="button" :disabled="userPageNum >= totalPages" @click="changeUserPage(userPageNum + 1)">下一页</button></footer>
           </section>
         </template>
 
         <template v-else-if="activeSection === 'departments' && canManageDepartment">
-          <div class="page-heading">
-            <div><h2>部门管理</h2><p>{{ isAdmin ? '维护多级部门、负责人和启停状态' : '管理当前部门的下级部门，不能新增顶级部门' }}</p></div>
-            <button class="button button--primary" type="button" @click="openDepartmentEditor('add')">＋ {{ isAdmin ? '新增部门' : '新增下级部门' }}</button>
-          </div>
           <section class="panel table-panel">
             <form class="filter-bar" @submit.prevent="loadDepartments()">
               <input class="ui-filter-search" v-model.trim="departmentFilters.keyword" placeholder="搜索部门名称或编码">
               <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="departmentFilters.status"><ElOption value="" label="全部状态" /><ElOption :value="1" label="启用" /><ElOption :value="0" label="停用" /></ElSelect>
               <button class="button button--primary" type="submit">查询</button>
               <button class="button button--ghost" type="button" @click="Object.assign(departmentFilters, { keyword: '', status: '' }); loadDepartments()">重置</button>
+              <button class="button button--primary" type="button" @click="openDepartmentEditor('add')">＋ {{ isAdmin ? '新增部门' : '新增下级部门' }}</button>
             </form>
             <div class="table-wrap">
-              <table>
+              <table data-record-table="departments">
                 <thead><tr><th>部门名称</th><th>上级部门</th><th>部门编码</th><th>负责人</th><th>联系电话</th><th>排序</th><th>状态</th><th>更新时间</th><th class="actions-column">操作</th></tr></thead>
                 <tbody>
                   <tr v-if="departmentLoading"><td colspan="9" class="empty-cell">正在加载部门数据…</td></tr>
@@ -1121,10 +1110,8 @@ onMounted(loadProfile)
 <style scoped>
 .management-content.management-content--resource { display:flex; flex-direction:column; overflow:hidden; }
 .management-content--resource :deep(.admin-resources) { flex:1; min-height:0; }
-@media (max-width:720px) { .management-body:has(.management-content--resource) { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); } }
 .management-content.management-content--panel { display:flex; flex-direction:column; overflow:hidden; }
 .management-content--panel :deep(.table-panel), .management-content--panel :deep(.permission-panel) { flex:1; min-height:0; }
-@media (max-width:720px) { .management-body:has(.management-content--panel) { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); } }
 .management-content--panel :deep(.table-panel) { display:flex; flex-direction:column; overflow:hidden; }
 .management-content--panel :deep(.filter-bar), .management-content--panel :deep(.pagination) { flex:none; }
 .management-content--panel :deep(.table-wrap) { flex:1; min-height:0; overscroll-behavior:contain; }
@@ -1135,13 +1122,18 @@ onMounted(loadProfile)
 .hierarchy-toggle:hover { color:#fff; background:#14516a; border-color:#42b9d5; }
 .management-shell { height:100%;min-height:0;overflow:auto;color: #dceef5; background: radial-gradient(circle at 18% 0, #12394d 0, transparent 32%), #071a28; font-family: var(--ui-font); }
 .management-context { position: relative; height: 56px; padding: 0 24px; display: grid; grid-template-columns: 220px 1fr auto; align-items: center; border-bottom: 1px solid #1d6886; background: #08263aee; box-shadow: 0 3px 18px #00131e88; }
-.management-context h1,.management-context p,.page-heading h2,.page-heading p,.panel h3,.modal-card h2,.modal-card p { margin: 0; }.management-context h1 { color: #f4fbff; font-size: 23px; letter-spacing: 2px; }.management-context p { margin-top: 3px; color: #6fa7bb; font-size: 12px; }
+.management-context h1,.management-context p,.panel h3,.modal-card h2,.modal-card p { margin: 0; }.management-context h1 { color: #f4fbff; font-size: 23px; letter-spacing: 2px; }.management-context p { margin-top: 3px; color: #6fa7bb; font-size: 12px; }
 .management-title { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; }
 .back-button { justify-self: start; min-height: 38px; padding: 0 16px; color: #bdefff; background: #0b4665; border: 1px solid #2587a8; border-radius: 4px; cursor: pointer; }.back-button:hover { color: #fff; background: #0f668b; }
 .account-summary { position: absolute; right: 24px; display: flex; align-items: center; gap: 9px; color: #d7edf5; font-size: 13px; }.account-summary__avatar { width: 32px; height: 32px; display: grid; place-items: center; color: #eafdff; background: linear-gradient(135deg,#1783aa,#13b8c9); border-radius: 50%; }.account-summary b { padding: 3px 7px; color: #67d4f5; background: #0b4b68; border-radius: 3px; font-size: 12px; }
 .management-body { height: calc(100% - 56px); min-height: 0; display: grid; grid-template-columns: 220px minmax(0,1fr); }.management-sidebar { position: relative; min-height: 0; overflow: auto; padding: 23px 13px; background: #0a202f; border-right: 1px solid #174b62; }.sidebar-caption { margin: 0 12px 14px; color: #5f93a7; font-size: 12px; }.management-sidebar .app-nav-item { width: 100%; min-height: 48px; padding: 0 14px; display: flex; align-items: center; gap: 12px; color: #a9c8d4; background: transparent; border: 0; border-left: 3px solid transparent; border-radius: 3px; cursor: pointer; }.management-sidebar .app-nav-item:hover { color: #eafaff; background: #0c3045; }.management-sidebar .app-nav-item.active { color: #fff; background: linear-gradient(90deg,#165b7a,#0d364b); border-left-color: #41d1ff; }.management-sidebar .app-nav-item span { width: 22px; color: #4ed6ff; font-style: normal; font-size: 19px; }.management-sidebar .app-nav-item i { font-style: normal; font-size: 15px; }
 .sidebar-caption--resource { margin-top:18px; margin-bottom:6px; padding-top:14px; border-top:1px solid #153e50; }
-.management-content { min-width: 0; min-height: 0; overflow: auto; padding: 27px 30px 40px; }.page-heading { min-height: 54px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }.page-heading h2 { color: #fff; font-size: 22px; }.page-heading p { margin-top: 6px; color: #75a2b4; font-size: 13px; }.panel { background: #0b2638e8; border: 1px solid #1b536b; border-radius: 6px; box-shadow: 0 12px 30px #00121d44; }.panel h3 { margin-bottom: 19px; color: #eaf9ff; font-size: 18px; }.profile-page { width: 100%; }.profile-grid { display: grid; grid-template-columns: 290px minmax(0,1fr); gap: 18px; align-items: stretch; }.profile-card { padding: 28px 24px; text-align: center; }.profile-avatar { width: 88px; height: 88px; margin: 0 auto 16px; overflow: hidden; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg,#1685a9,#17b6c8); border: 3px solid #2d8baa; border-radius: 50%; font-size: 32px; box-shadow: 0 0 20px #1ec7ef44; }.profile-avatar img { width: 100%; height: 100%; object-fit: cover; }.profile-card > h3 { margin: 0; font-size: 21px; }.profile-card > p { margin: 6px 0 24px; color: #6f9bae; font-size: 13px; }.profile-card dl { margin: 0; text-align: left; }.profile-card dl div { padding: 13px 0; display: flex; justify-content: space-between; gap: 15px; border-top: 1px solid #174257; }.profile-card dt { color: #7299a9; font-size: 12px; }.profile-card dd { margin: 0; overflow: hidden; color: #dcecf3; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }.form-panel { padding: 24px; }.profile-form-panel { display: flex; flex-direction: column; }.profile-panel-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; padding-bottom: 17px; border-bottom: 1px solid #17475d; }.profile-panel-heading h3 { margin: 0 0 7px; }.profile-panel-heading p { margin: 0; color: #83a9b8; font-size: 13px; line-height: 1.5; }.profile-panel-heading > span { padding: 5px 9px; flex: none; color: #70d8ec; background: #0c4057; border: 1px solid #226985; border-radius: 4px; font-size: 12px; }.profile-form-panel .form-actions { margin-top: 8px; padding-top: 18px; border-top: 1px solid #17475d; }.panel-hint { margin: -10px 0 18px; color: #7299a9; font-size: 12px; }
+.management-content { min-width: 0; min-height: 0; overflow: auto; }.panel { background: #0b2638e8; border: 1px solid #1b536b; border-radius: 6px; box-shadow: 0 12px 30px #00121d44; }.panel h3 { margin-bottom: 19px; color: #eaf9ff; font-size: 18px; }.profile-page { width: 100%; height: 100%; }
+.profile-grid { max-height: 100%; grid-template-rows: minmax(0, auto); }
+.profile-grid > .panel { min-height: 0; overflow: auto; overscroll-behavior: contain; }.profile-grid { display: grid; grid-template-columns: 290px minmax(0,1fr); gap: 18px; align-items: stretch; }.profile-card { padding: 28px 24px; text-align: center; }.profile-avatar { width: 88px; height: 88px; margin: 0 auto 16px; overflow: hidden; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg,#1685a9,#17b6c8); border: 3px solid #2d8baa; border-radius: 50%; font-size: 32px; box-shadow: 0 0 20px #1ec7ef44; }.profile-avatar img { width: 100%; height: 100%; object-fit: cover; }.profile-card > h3 { margin: 0; font-size: 21px; }.profile-card > p { margin: 6px 0 24px; color: #6f9bae; font-size: 13px; }.profile-card dl { margin: 0; text-align: left; }.profile-card dl div { padding: 13px 0; display: flex; justify-content: space-between; gap: 15px; border-top: 1px solid #174257; }.profile-card dt { color: #7299a9; font-size: 12px; }.profile-card dd { margin: 0; overflow: hidden; color: #dcecf3; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }.form-panel { padding: 24px; }.profile-form-panel { display: flex; flex-direction: column; }
+.filter-bar > input { flex: 1 1 210px; max-width: 360px; }
+.filter-bar > .system-select { flex: 1 1 130px; max-width: 180px; }
+.filter-bar > button:last-child { margin-left: auto; }.profile-form-panel .form-actions { margin-top: 8px; padding-top: 18px; border-top: 1px solid #17475d; }.panel-hint { margin: -10px 0 18px; color: #7299a9; font-size: 12px; }
 .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }.form-grid label { min-width: 0; }.form-grid label > span { margin-bottom: 7px; display: block; color: #85aab8; font-size: 12px; }.form-grid input,.form-grid select,.form-grid textarea,.filter-bar input,.filter-bar select { width: 100%; min-height: 38px; padding: 0 11px; color: #e9f8fc; background: #071d2b; border: 1px solid #20546a; border-radius: 3px; outline: none; box-sizing: border-box; }.form-grid textarea { min-height: 72px; padding-top: 9px; resize: vertical; }.form-grid select[multiple] { min-height: 92px; padding: 6px; }.form-grid input:focus,.form-grid select:focus,.form-grid textarea:focus,.filter-bar input:focus,.filter-bar select:focus { border-color: #37b7df; box-shadow: 0 0 0 2px #1683aa22; }.form-grid input:disabled,.form-grid select:disabled,.form-grid textarea:disabled { color: #7995a1; background: #102530; cursor: not-allowed; }.form-grid__wide { grid-column: 1/-1; }.form-actions { display: flex; justify-content: flex-end; align-items: end; gap: 10px; }
 .department-picker { min-width: 0; padding: 16px; background: linear-gradient(145deg,#0b2b3e,#092334); border: 1px solid #20546a; border-radius: 6px; }
 .department-picker--manager { margin-top: -4px; background: linear-gradient(145deg,#102e3c,#0b2735); border-color: #2c6a72; }
@@ -1178,7 +1170,7 @@ onMounted(loadProfile)
 .change-password-form { grid-template-columns: 1fr; gap: 15px; }
 .button { min-height: 38px; padding: 0 17px; border-radius: 3px; font-size: 13px; cursor: pointer; }.button:disabled { cursor: wait; opacity: .6; }.button--primary { color: #fff; background: linear-gradient(135deg,#1488b5,#16a9c6); border: 1px solid #42cbe9; }.button--primary:hover { filter: brightness(1.12); }.button--ghost { color: #a8d8e8; background: #0a2738; border: 1px solid #276781; }.button--ghost:hover { color: #fff; border-color: #3aa9d0; }
 .message { position: fixed; top: 82px; left: 50%; z-index: 100; max-width: 560px; padding: 11px 40px 11px 16px; transform: translateX(-50%); color: #fff; border-radius: 4px; box-shadow: 0 10px 30px #00131faa; font-size: 13px; }.message--success { background: #167b6a; border: 1px solid #42c9a8; }.message--error { background: #8e3544; border: 1px solid #e26d7b; }.message button { position: absolute; top: 4px; right: 7px; color: #fff; background: transparent; border: 0; font-size: 20px; cursor: pointer; }
-.table-panel { overflow: hidden; }.filter-bar { padding: 15px; display: grid; grid-template-columns: minmax(210px,1fr) repeat(3,minmax(130px,180px)) auto auto; gap: 10px; background: #0d2d41; border-bottom: 1px solid #1b536b; }.table-wrap { overflow: auto; }.table-wrap table { width: 100%; min-width: 980px; border-collapse: collapse; font-size: 12px; }.table-wrap th { height: 42px; padding: 0 12px; color: #78a7b8; background: #081f2e; text-align: left; font-weight: 500; white-space: nowrap; }.table-wrap td { height: 55px; padding: 8px 12px; color: #c4dae3; border-top: 1px solid #153d50; }.table-wrap tbody tr:hover { background: #0f3043; }.table-wrap td strong,.table-wrap td small { display: block; }.table-wrap td strong { color: #edfaff; font-weight: 500; }.table-wrap td small { margin-top: 4px; color: #668d9d; font-size: 12px; }.tag,.status { padding: 3px 7px; border-radius: 3px; white-space: nowrap; }.tag { color: #7adcf6; background: #0b4c65; }.status--on { color: #79e5c4; background: #174a43; }.status--off { color: #e9a4ad; background: #512b34; }.actions-column { min-width: 260px; }.row-actions { white-space: nowrap; }.row-actions button { padding: 3px 5px; color: #68c7e6; background: transparent; border: 0; font-size: 12px; cursor: pointer; }.row-actions button:hover { color: #fff; text-decoration: underline; }.row-actions .danger-link { color: #ef8794; }.empty-cell { height: 220px!important; color: #6f98a8!important; text-align: center; }.pagination { padding: 13px 16px; display: flex; justify-content: flex-end; align-items: center; gap: 10px; color: #779bab; border-top: 1px solid #1b536b; font-size: 12px; }.pagination button { min-height: 30px; padding: 0 11px; color: #bce5f2; background: #0b3349; border: 1px solid #24627c; border-radius: 3px; cursor: pointer; }.pagination button:disabled { opacity: .35; cursor: not-allowed; }.pagination b { color: #e1f3f8; font-weight: 500; }
+.table-panel { overflow: hidden; }.filter-bar { padding: 15px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: #0d2d41; border-bottom: 1px solid #1b536b; }.table-wrap { overflow: auto; }.table-wrap table { width: 100%; min-width: 980px; border-collapse: collapse; font-size: 12px; }.table-wrap th { height: 42px; padding: 0 12px; color: #78a7b8; background: #081f2e; text-align: left; font-weight: 500; white-space: nowrap; }.table-wrap td { height: 55px; padding: 8px 12px; color: #c4dae3; border-top: 1px solid #153d50; }.table-wrap tbody tr:hover { background: #0f3043; }.table-wrap td strong,.table-wrap td small { display: block; }.table-wrap td strong { color: #edfaff; font-weight: 500; }.table-wrap td small { margin-top: 4px; color: #668d9d; font-size: 12px; }.tag,.status { padding: 3px 7px; border-radius: 3px; white-space: nowrap; }.tag { color: #7adcf6; background: #0b4c65; }.status--on { color: #79e5c4; background: #174a43; }.status--off { color: #e9a4ad; background: #512b34; }.actions-column { min-width: 260px; }.row-actions { white-space: nowrap; }.row-actions button { padding: 3px 5px; color: #68c7e6; background: transparent; border: 0; font-size: 12px; cursor: pointer; }.row-actions button:hover { color: #fff; text-decoration: underline; }.row-actions .danger-link { color: #ef8794; }.empty-cell { height: 220px!important; color: #6f98a8!important; text-align: center; }.pagination { padding: 13px 16px; display: flex; justify-content: flex-end; align-items: center; gap: 10px; color: #779bab; border-top: 1px solid #1b536b; font-size: 12px; }.pagination button { min-height: 30px; padding: 0 11px; color: #bce5f2; background: #0b3349; border: 1px solid #24627c; border-radius: 3px; cursor: pointer; }.pagination button:disabled { opacity: .35; cursor: not-allowed; }.pagination b { color: #e1f3f8; font-weight: 500; }
 .modal-mask { position: fixed; inset: 0; z-index: 90; padding: 30px; display: grid; place-items: center; background: #00111ccc; backdrop-filter: blur(3px); }.modal-card { width: min(720px,95vw); max-height: 92vh; overflow: auto; color: #dceef5; background: #0b2638; border: 1px solid #2583a5; border-radius: 7px; box-shadow: 0 22px 70px #000b; }.modal-card--wide { width: min(900px,95vw); }.modal-card > header { position: sticky; top: 0; z-index: 2; padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; background: #0d3045; border-bottom: 1px solid #205f78; }.modal-card > header h2 { color: #fff; font-size: 20px; }.modal-card > header p { margin-top: 4px; color: #6f9bab; font-size: 12px; }.modal-card > header > button { width: 32px; height: 32px; color: #9fc5d2; background: transparent; border: 0; font-size: 24px; cursor: pointer; }.modal-form { padding: 22px; }
 .modal-mask--user-editor { padding: 72px 24px 16px; box-sizing: border-box; }
 .user-editor-card { height: min(1100px, calc(100dvh - 88px)); min-height: 0; max-height: none; display: flex; flex-direction: column; overflow: hidden; }
@@ -1199,15 +1191,31 @@ onMounted(loadProfile)
 .management-sidebar .app-nav-item.active .management-nav-icon { color: #69dfff; }
 .management-sidebar .app-nav-item i { font-size: 16px; }
 .sidebar-user small,.sidebar-user span { font-size: 12px; }.sidebar-user strong { font-size: 15px; }
-.page-heading h2 { font-size: 25px; }.page-heading p { font-size: 14px; }
+
 .panel h3 { font-size: 20px; }.panel-hint { font-size: 13px; }
 .profile-card > h3 { font-size: 22px; }.profile-card > p { font-size: 14px; }.profile-card dt,.profile-card dd { font-size: 13px; }
 .form-grid label > span { font-size: 13px; }.form-grid input,.form-grid select,.form-grid textarea,.filter-bar input,.filter-bar select { min-height: 42px; font-size: 14px; }
 .button { min-height: 40px; font-size: 14px; }
 .table-wrap table { font-size: 13px; }.table-wrap th { font-size: 15px; }.table-wrap td small { font-size: 12px; }.row-actions button { font-size: 12px; }
 .modal-card > header h2 { font-size: 22px; }.modal-card > header p { font-size: 13px; }
-@media (max-width: 1100px) { .management-context { grid-template-columns: 180px 1fr auto; }.management-body { grid-template-columns: 180px minmax(0,1fr); }.profile-grid { grid-template-columns: 1fr; }.filter-bar { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-@media (max-width: 720px) { .management-context { height: auto; min-height: 70px; padding: 12px; grid-template-columns: auto 1fr; gap: 12px; }.management-title { font-size: 20px; }.account-summary { right: 12px; }.account-summary > span:not(.account-summary__avatar),.account-summary b { display: none; }.management-body { display: block; }.management-sidebar { position: static; padding: 8px; display: flex; gap: 5px; border-right: 0; border-bottom: 1px solid #174b62; }.sidebar-caption { display: none; }.management-sidebar .app-nav-item { min-height: 40px; justify-content: center; }.management-sidebar .app-nav-item span { width: auto; }.management-content { padding: 18px 12px; }.profile-grid,.form-grid,.filter-bar { grid-template-columns: 1fr; }.form-grid__wide { grid-column: auto; }.modal-mask { padding: 10px; } }
+/* 个人资料：两个面板铺满内容区，字体与控件同步放大，按钮固定在面板底部。 */
+.profile-grid { height: 100%; min-height: 0; max-height: none; grid-template-columns: 320px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 18px; align-items: stretch; }
+.profile-grid > .panel { height: 100%; overflow: auto; }
+.profile-card { display: flex; flex-direction: column; padding: 34px 24px 26px; }
+.profile-card .profile-avatar { width: 100px; height: 100px; margin: 0 auto 18px; font-size: 36px; }
+.profile-card > h3 { margin: 0; font-size: 26px; }
+.profile-card > p { margin: 8px 0 28px; font-size: 15px; }
+.profile-card dl { margin: auto 0 0; text-align: left; }
+.profile-card dl div { padding: 16px 0; }
+.profile-card dt { flex: none; font-size: 14px; }
+.profile-card dd { font-size: 14px; }
+.form-panel { padding: 28px 30px 24px; }
+.profile-form-panel { display: flex; flex-direction: column; min-height: 0; }
+.profile-form-panel .form-grid { flex: 1; min-height: 0; grid-template-rows: repeat(4, auto) 1fr; gap: 18px 26px; }
+.profile-form-panel .form-grid .form-actions { align-self: end; margin-top: 0; padding-top: 22px; }
+@media (max-width: 720px) { .profile-form-panel .form-grid { grid-template-rows: none; } .profile-card dl { margin-top: 20px; } }
+@media (max-width: 1100px) { .management-context { grid-template-columns: 180px 1fr auto; }.management-body { grid-template-columns: 180px minmax(0,1fr); }.profile-grid { grid-template-columns: 1fr; grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); height:100%; } }
+@media (max-width: 720px) { .management-context { height: auto; min-height: 0; padding: 12px; grid-template-columns: auto 1fr; gap: 12px; }.management-title { font-size: 20px; }.account-summary { right: 12px; }.account-summary > span:not(.account-summary__avatar),.account-summary b { display: none; }.management-body { grid-template-rows: minmax(0,1fr); }.management-sidebar { position: static; padding: 8px; display: flex; gap: 5px; border-right: 0; border-bottom: 1px solid #174b62; }.sidebar-caption { display: none; }.management-sidebar .app-nav-item { min-height: 40px; justify-content: center; }.management-sidebar .app-nav-item span { width: auto; }.profile-grid,.form-grid { grid-template-columns: 1fr; }.form-grid__wide { grid-column: auto; }.modal-mask { padding: 10px; } }
 @media (max-width: 720px) { .modal-mask--user-editor { padding: 64px 10px 10px; }.user-editor-card { width: 100%; height: calc(100dvh - 74px); }.user-editor-form { padding: 16px; }.user-editor-actions { min-height: 58px; padding: 9px 16px; } }
 @media (max-width: 620px) { .department-picker { padding: 13px; }.department-picker__options { grid-template-columns: 1fr; max-height: 210px; }.department-picker__heading { align-items: flex-start; }.department-choice { min-height: 48px; } }
 </style>
