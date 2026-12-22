@@ -4,8 +4,9 @@ import { ElPopover } from 'element-plus'
 import L from 'leaflet'
 import { styleMapOverlay } from '@/utils/map-overlay-style'
 import { useUserStore } from '@/stores/user'
-import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
-import { createMapServiceLayer, inspectMapService, MAP_SERVICE_IMAGERY_PANE } from '@/utils/map-service-layer'
+import { listEnabledMapServices } from '@/api/map-service'
+import { createTopicImageLayer, inspectMapService, MAP_SERVICE_IMAGERY_PANE } from '@/utils/map-service-layer'
+import { topicImages, topicImageLabel, topicImageSearchText, type TopicImage } from '@/utils/topic-imagery'
 
 const props = withDefaults(defineProps<{ map:L.Map; imageryEnabled?:boolean }>(),{imageryEnabled:true})
 const emit=defineEmits<{'imagery-change':[ids:string[]]}>()
@@ -13,11 +14,18 @@ const user=useUserStore()
 const open=ref<'base'|'imagery'>(),loading=ref(false),error=ref(''),selected=ref('image')
 const control=ref<HTMLElement>(),menu=ref<HTMLElement>(),menuHost=shallowRef<HTMLElement|string>('body')
 const popperOptions={strategy:'fixed' as const}
-const services=shallowRef<MapServiceItem[]>([]),selectedIds=ref<string[]>([]),pendingIds=ref<string[]>([]),opacity=ref<Record<string,number>>({})
+const services=shallowRef<TopicImage[]>([]),selectedIds=ref<string[]>([]),pendingIds=ref<string[]>([]),opacity=ref<Record<string,number>>({})
+const expandedGroupIds=ref<string[]>([])
 const imagerySearch = ref('')
+const hasGroupMembers=(service:TopicImage)=>Boolean(service.periodServices?.length)
+const imageryLabel=topicImageLabel,imagerySearchText=topicImageSearchText
+function isGroupExpanded(id:string){return expandedGroupIds.value.includes(id)}
+function toggleGroupExpanded(id:string){
+  expandedGroupIds.value=isGroupExpanded(id)?expandedGroupIds.value.filter(value=>value!==id):[...expandedGroupIds.value,id]
+}
 const visibleServices = computed(() => {
   const keyword = imagerySearch.value.trim().toLowerCase()
-  return keyword ? services.value.filter(item => item.name.toLowerCase().includes(keyword)) : services.value
+  return keyword ? services.value.filter(item => imagerySearchText(item).includes(keyword)) : services.value
 })
 watch(open, value => { if (value !== 'imagery') imagerySearch.value = '' })
 const overlays=new Map<string,L.Layer>(),versions=new Map<string,number>()
@@ -38,7 +46,7 @@ async function toggleImagery(id:string){
   const version=(versions.get(id)||0)+1;versions.set(id,version)
   selectedIds.value=[...selectedIds.value,id];pendingIds.value=[...pendingIds.value,id];error.value=''
   try{
-    const handle=await createMapServiceLayer(service,undefined,{fallbackRequestBounds:props.map.getBounds()})
+    const handle=await createTopicImageLayer(service,{fallbackRequestBounds:props.map.getBounds()})
     if(disposed||versions.get(id)!==version||!selectedIds.value.includes(id)){handle.layer.remove();return}
     handle.layer.addTo(props.map);overlays.set(id,handle.layer);refreshOrder()
   }catch(reason){if(!disposed&&versions.get(id)===version){remove(id);error.value=reason instanceof Error?reason.message:'影像加载失败'}}
@@ -52,7 +60,9 @@ async function load(){
   try{
     const rows=await listEnabledMapServices(dept),results=await Promise.allSettled(rows.map(service=>inspectMapService(service)))
     if(disposed||current!==catalogVersion)return
-    services.value=rows.filter((service,index)=>{const result=results[index];return result?.status==='fulfilled'?result.value.isImagery:service.dataType!=='VECTOR'&&(/IMAGERY|RASTER/i.test(service.dataType||'')||/IMAGE_SERVER|IMAGESERVER|WMTS|WMS|XYZ|TMS/i.test(service.type))})
+    const imagery=rows.filter((service,index)=>{const result=results[index];return result?.status==='fulfilled'?result.value.isImagery:service.dataType!=='VECTOR'&&(/IMAGERY|RASTER/i.test(service.dataType||'')||/IMAGE_SERVER|IMAGESERVER|WMTS|WMS|XYZ|TMS/i.test(service.type))})
+    // 同一区划、同一所属期的影像合成一个选项；未配置分组字段的仍按单项提供。
+    services.value=topicImages(imagery)
     loaded=true
   }catch(reason){if(!disposed&&current===catalogVersion)error.value=reason instanceof Error?reason.message:'系统影像列表读取失败'}
   finally{if(!disposed&&current===catalogVersion)loading.value=false}
@@ -63,7 +73,7 @@ function fullscreenChanged(){open.value=undefined;menuHost.value=(document.fulls
 onMounted(()=>{fullscreenChanged();document.addEventListener('fullscreenchange',fullscreenChanged);document.addEventListener('pointerdown',closeOutside)})
 if(!props.map.getPane(MAP_SERVICE_IMAGERY_PANE))props.map.createPane(MAP_SERVICE_IMAGERY_PANE)
 props.map.getPane(MAP_SERVICE_IMAGERY_PANE)!.style.zIndex='250'
-watch(()=>user.activeDeptId,()=>{++catalogVersion;loaded=false;loading.value=false;services.value=[];selectedIds.value.forEach(remove);chooseBase('image')},{immediate:true})
+watch(()=>user.activeDeptId,()=>{++catalogVersion;loaded=false;loading.value=false;services.value=[];expandedGroupIds.value=[];selectedIds.value.forEach(remove);chooseBase('image')},{immediate:true})
 onBeforeUnmount(()=>{disposed=true;++catalogVersion;document.removeEventListener('fullscreenchange',fullscreenChanged);document.removeEventListener('pointerdown',closeOutside);selectedIds.value.forEach(remove);base?.remove()})
 </script>
 <template>
@@ -82,7 +92,7 @@ onBeforeUnmount(()=>{disposed=true;++catalogVersion;document.removeEventListener
     </button>
    </template>
    <section v-if="open==='imagery'" ref="menu" class="basemap-menu imagery-menu" aria-label="叠加影像" @keydown.esc.stop="open=undefined">
-    <header><b>叠加影像</b><span>已选 {{ selectedIds.length }} 层</span><button type="button" aria-label="关闭影像选择" @click="open=undefined">×</button></header>
+    <header><b>叠加影像</b><span>已选 {{ selectedIds.length }} 组</span><button type="button" aria-label="关闭影像选择" @click="open=undefined">×</button></header>
     <div class="imagery-search">
      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
      <input :value="imagerySearch" @input="imagerySearch=($event.target as HTMLInputElement).value" type="search" aria-label="搜索影像名称" placeholder="搜索影像名称" />
@@ -90,8 +100,14 @@ onBeforeUnmount(()=>{disposed=true;++catalogVersion;document.removeEventListener
     <div class="imagery-list">
      <p v-if="loading" role="status">正在读取可用影像…</p>
      <article v-for="service in visibleServices" :key="service.id" :class="{picked:selectedIds.includes(String(service.id))}">
-    <label><input type="checkbox" :checked="selectedIds.includes(String(service.id))" @change="toggleImagery(String(service.id))"/><span>{{ service.name }}</span></label>
-    <div v-if="selectedIds.includes(String(service.id))" class="imagery-options"><span v-if="pendingIds.includes(String(service.id))" role="status">加载中…</span><input type="range" min="0.1" max="1" step="0.1" :aria-label="`${service.name}透明度`" :value="opacity[String(service.id)]??1" @input="opacity[String(service.id)]=Number(($event.target as HTMLInputElement).value);refreshOrder()"/><button type="button" @click="toTop(String(service.id))">置顶</button><button type="button" :aria-label="`移除${service.name}`" @click="remove(String(service.id))">×</button></div>
+    <div class="imagery-row">
+     <label><input type="checkbox" :checked="selectedIds.includes(String(service.id))" @change="toggleImagery(String(service.id))"/><span>{{ imageryLabel(service) }}</span></label>
+     <button v-if="hasGroupMembers(service)" type="button" class="imagery-group-toggle" :aria-expanded="isGroupExpanded(String(service.id))" :aria-label="`${isGroupExpanded(String(service.id)) ? '收起' : '展开'}${imageryLabel(service)}的成员影像`" :title="`${isGroupExpanded(String(service.id)) ? '收起' : '展开'}${imageryLabel(service)}的成员影像`" @click="toggleGroupExpanded(String(service.id))">{{ isGroupExpanded(String(service.id)) ? '收起' : '展开' }}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></button>
+    </div>
+    <ul v-if="hasGroupMembers(service) && isGroupExpanded(String(service.id))" class="imagery-group-members" :aria-label="`${imageryLabel(service)}包含的影像`">
+     <li v-for="member in service.periodServices || []" :key="member.id"><span>{{ member.name || `影像 ${member.id}` }}</span></li>
+    </ul>
+    <div v-if="selectedIds.includes(String(service.id))" class="imagery-options"><span v-if="pendingIds.includes(String(service.id))" role="status">加载中…</span><input type="range" min="0.1" max="1" step="0.1" :aria-label="`${imageryLabel(service)}透明度`" :value="opacity[String(service.id)]??1" @input="opacity[String(service.id)]=Number(($event.target as HTMLInputElement).value);refreshOrder()"/><button type="button" @click="toTop(String(service.id))">置顶</button><button type="button" :aria-label="`移除${imageryLabel(service)}`" @click="remove(String(service.id))">×</button></div>
    </article>
      <p v-if="loaded && !visibleServices.length">{{ services.length ? '未找到匹配的影像' : '当前部门暂无可用影像' }}</p>
     </div>
@@ -123,6 +139,17 @@ onBeforeUnmount(()=>{disposed=true;++catalogVersion;document.removeEventListener
 .imagery-list input[type=checkbox] { width:15px; height:15px; margin:0; }
 .imagery-list .imagery-options { padding:0 8px 8px 34px; }
 .imagery-list p { text-align:center; padding:16px; color:#a8cada; }
+.imagery-row { display:flex; align-items:center; gap:4px; }
+.imagery-row > label { flex:1; min-width:0; }
+.imagery-row .imagery-group-toggle { flex:none; display:inline-flex; align-items:center; gap:3px; min-height:26px; margin-right:3px; padding:3px 5px 3px 7px; color:#9cd8e9; background:transparent; border:1px solid transparent; border-radius:5px; font-size:12px; line-height:1; white-space:nowrap; cursor:pointer; }
+.imagery-row .imagery-group-toggle:hover { color:#d9f8ff; background:#1d566e; border-color:#34788d; }
+.imagery-row .imagery-group-toggle:focus-visible { outline:1px solid #52d5ed; outline-offset:1px; }
+.imagery-row .imagery-group-toggle svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; transition:transform .18s ease; }
+.imagery-row .imagery-group-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
+.imagery-group-members { display:grid; gap:4px; margin:0; padding:0 10px 8px 34px; list-style:none; color:#b3d8e6; font-size:12px; line-height:1.45; }
+.imagery-group-members li { position:relative; padding-left:11px; overflow-wrap:anywhere; }
+.imagery-group-members li::before { position:absolute; top:.62em; left:0; width:4px; height:4px; border-radius:50%; background:#54cde4; content:''; }
+@media (prefers-reduced-motion:reduce) { .imagery-row .imagery-group-toggle svg { transition:none; } }
 </style>
 
 <style>

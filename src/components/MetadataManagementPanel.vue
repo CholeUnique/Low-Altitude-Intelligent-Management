@@ -292,14 +292,63 @@ async function confirmStatusChange() {
   }
 }
 
-async function removeType(row: MetadataType) {
-  if (!window.confirm(`确认删除元数据类型“${row.name}”吗？类型下存在条目时后端将拒绝删除。`)) return
+type DeleteTarget =
+  | { kind: 'type'; row: MetadataType; sceneCode: string }
+  | { kind: 'item'; row: MetadataItem; sceneCode: string }
+const deleteTarget = ref<DeleteTarget | null>(null)
+const deleteBusy = ref(false)
+const deleteSubject = computed(() => deleteTarget.value?.kind === 'type' ? '元数据类型' : isSceneScoped.value ? '异常类型' : '元数据条目')
+const deleteDescription = computed(() => {
+  if (deleteTarget.value?.kind === 'type') return '元数据类型下如仍存在条目，后端将拒绝删除，请先清理条目。'
+  return isSceneScoped.value
+    ? '异常类型删除后，历史数据中的类型翻译不受影响。'
+    : '元数据条目下如仍存在子项，后端将拒绝删除，请先清理子项。'
+})
+
+function removeType(row: MetadataType) {
+  if (busy.value || deleteBusy.value) return
+  errorMessage.value = ''
+  notice.value = ''
+  deleteTarget.value = { kind: 'type', row, sceneCode: props.sceneCode || '' }
+}
+
+function removeItem(row: MetadataItem) {
+  if (busy.value || deleteBusy.value) return
+  errorMessage.value = ''
+  notice.value = ''
+  deleteTarget.value = { kind: 'item', row, sceneCode: props.sceneCode || '' }
+}
+
+async function confirmDelete() {
+  const target = deleteTarget.value
+  if (!target || deleteBusy.value || busy.value) return
+  if ((props.sceneCode || '') !== target.sceneCode) {
+    deleteTarget.value = null
+    return
+  }
+  deleteBusy.value = true
+  errorMessage.value = ''
+  notice.value = ''
   try {
-    if (isSceneScoped.value && (await getMetadataTypeDetail(String(row.id))).code !== scopedTypeCode.value) throw new Error('只能维护当前场景的异常类型')
-    await deleteMetadataType(String(row.id))
-    showSuccess('元数据类型已删除')
-    await loadTypes(false)
-  } catch (error) { showError(error) }
+    const subject = target.kind === 'type' ? '元数据类型' : isSceneScoped.value ? '异常类型' : '元数据条目'
+    if (target.kind === 'type') {
+      if (isSceneScoped.value && (await getMetadataTypeDetail(String(target.row.id))).code !== scopedTypeCode.value) throw new Error('只能维护当前场景的异常类型')
+      await deleteMetadataType(String(target.row.id))
+    } else if (isSceneScoped.value) {
+      await deleteSceneAbnormalType(String(target.row.id))
+    } else {
+      await deleteMetadataItem(String(target.row.id))
+    }
+    deleteTarget.value = null
+    showSuccess(`${subject}已删除`)
+    if (target.kind === 'type') await loadTypes(false)
+    else await loadItems()
+  } catch (error) {
+    deleteTarget.value = null
+    showError(error)
+  } finally {
+    deleteBusy.value = false
+  }
 }
 
 const itemEditorOpen = ref(false)
@@ -359,16 +408,6 @@ function toggleItem(row: MetadataItem) {
   statusTarget.value = { kind: 'item', row, nextStatus: row.status === 0 ? 1 : 0 }
 }
 
-async function removeItem(row: MetadataItem) {
-  if (!window.confirm(`确认删除${isSceneScoped.value ? '异常类型' : '元数据条目'}“${row.name}”吗？${isSceneScoped.value ? '删除后历史数据翻译不受影响。' : '存在子项时后端将拒绝删除。'}`)) return
-  try {
-    if (isSceneScoped.value) await deleteSceneAbnormalType(String(row.id))
-    else await deleteMetadataItem(String(row.id))
-    showSuccess(`${isSceneScoped.value ? '异常类型' : '元数据条目'}已删除`)
-    await loadItems()
-  } catch (error) { showError(error) }
-}
-
 function parentName(parentId?: string) {
   if (!parentId || parentId === '0') return '一级条目'
   return items.value.find((item) => String(item.id) === String(parentId))?.name || parentId
@@ -376,6 +415,7 @@ function parentName(parentId?: string) {
 
 onMounted(() => void loadTypes(false))
 watch(() => props.sceneCode, () => {
+  if (!deleteBusy.value) deleteTarget.value = null
   if (isSceneScoped.value) void loadTypes(false)
 })
 </script>
@@ -465,6 +505,7 @@ watch(() => props.sceneCode, () => {
     </div>
 
     <StatusConfirmDialog :open="!!statusTarget" :action="statusTarget?.nextStatus === 1 ? 'enable' : 'disable'" :subject="statusSubject" :target="statusTarget?.row.name || ''" :description="statusTarget?.nextStatus === 1 ? `${statusSubject}启用后将重新出现在相关业务的可选项中。` : `${statusSubject}停用后将不再作为可用选项；原有配置及历史数据不会删除。`" :busy="statusBusy" @cancel="statusTarget = null" @confirm="confirmStatusChange" />
+    <StatusConfirmDialog :open="!!deleteTarget" action="delete" :subject="deleteSubject" :target="deleteTarget?.row.name || ''" :description="deleteDescription" :busy="deleteBusy" @cancel="deleteTarget = null" @confirm="confirmDelete" />
 
     <div v-if="itemEditorOpen" class="metadata-modal-mask" @mousedown.self="itemEditorOpen = false">
       <section class="metadata-modal"><header><div><h2>{{ isSceneScoped ? ({ add: '新增异常类型', edit: '编辑异常类型', view: '异常类型详情' }[itemEditorMode]) : itemEditorTitle }}</h2><p>{{ isSceneScoped ? props.sceneName || props.sceneCode : `${selectedType?.name} · 条目配置` }}</p></div><button @click="itemEditorOpen = false">×</button></header>

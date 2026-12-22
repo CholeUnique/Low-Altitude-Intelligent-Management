@@ -41,6 +41,11 @@ const sceneStatusLoading = ref(false), sceneStatusError = ref('')
 let sceneStatusVersion = 0
 const naturalSceneTopicIds = new Set(['ILLEGAL_LAND_EARLY_WARN','STOCK_ILLEGAL_LAND_RECTIFY','LAND_RECLAMATION_SUPERVISE','LAND_SUPPLY_POST_SUPERVISE','FOREST_LAW_ENFORCE'])
 const visibleTopics = computed(() => topicStore.topics.filter(item => !naturalSceneTopicIds.has(item.id) || enabledSceneCodes.value?.has(item.id)))
+/**
+ * 专题目录在“专题分析”页内联显示；侧边栏收起时改为浮层，且其他一级入口也能点开，
+ * 因此收起状态下同样需要读取场景启用状态，否则自然资源部门的专题会被 enabledSceneCodes 过滤成空目录。
+ */
+const needsTopicCatalog = computed(() => mode.value === 'topics' || sidebarCollapsed.value)
 const selectedTopic = computed(() => {
   const requested = resolveLandSceneCode(route.query.topic) || route.query.topic
   return requested ? visibleTopics.value.find(item => item.id === requested) : visibleTopics.value[0]
@@ -58,10 +63,10 @@ const recognitionNavItems = computed(() => [
   { key: 'data' as const, icon: Files, label: '数据管理', permission: 'data-management' as const },
 ].filter((item) => user.hasPermission(item.permission)))
 const mode = computed<RecognitionMode>(() => recognitionModes.includes(route.params.tab as RecognitionMode) ? route.params.tab as RecognitionMode : 'spots')
-watch([mode,()=>user.activeDeptId,()=>user.currentUser?.id,()=>user.organizationId,canUseTopics],async([current,deptId,, ,allowed])=>{
+watch([needsTopicCatalog,()=>user.activeDeptId,()=>user.currentUser?.id,()=>user.organizationId,canUseTopics],async([needed,deptId,, ,allowed])=>{
   const request=++sceneStatusVersion
   enabledSceneCodes.value=undefined;sceneStatusError.value='';sceneStatusLoading.value=false
-  if(current!=='topics'||!allowed||!isNaturalResourcesTopicDepartment(user))return
+  if(!needed||!allowed||!isNaturalResourcesTopicDepartment(user))return
   sceneStatusLoading.value=true
   try{
     const scenes=await getBizSceneList({deptId,status:1})
@@ -186,6 +191,9 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
                   <button :class="{selected:route.query.view==='recognition'}" @click="selectLandPage(topic.id,true)">分析管理</button>
                 </div>
               </template>
+              <p v-if="sceneStatusLoading" class="topic-menu-status" role="status">正在读取专题…</p>
+              <p v-else-if="sceneStatusError" class="topic-menu-status is-error" role="alert">专题读取失败：{{ sceneStatusError }}</p>
+              <p v-else-if="!visibleTopics.length" class="topic-menu-status">暂无可用专题</p>
             </div></SidebarSubmenu>
             <SidebarSubmenu v-if="item.key === 'spots' && (sidebarCollapsed || mode === 'spots')" menu-id="spots-menu" :collapsed="sidebarCollapsed"><div
               class="recognition-task-submenu recognition-analysis-submenu">
@@ -226,6 +234,7 @@ watch([mode, () => route.query.view, () => selectedTopic.value?.id, () => user.a
 <style scoped lang="scss">
 .topic-status{padding:24px;color:#a9c9d8;font-size:14px}
 .topic-primary-button{min-width:0}.facility-submenu{margin-left:12px}
+.topic-menu-status{margin:0;padding:10px 7px;color:#9ec3d3;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.topic-menu-status.is-error{color:#ffb3a5}
 
 .topic-menu-row {
   display: grid;

@@ -3,8 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { TaskAbnormal, TaskGeometryFeatureCollection } from '@/api/governance-task'
-import type { MapServiceItem } from '@/api/map-service'
-import { createMapServiceLayer, MAP_SERVICE_IMAGERY_PANE, MAP_SERVICE_VECTOR_PANE } from '@/utils/map-service-layer'
+import { createTopicImageLayer, MAP_SERVICE_IMAGERY_PANE, MAP_SERVICE_VECTOR_PANE } from '@/utils/map-service-layer'
+import type { TopicImage } from '@/utils/topic-imagery'
 import OverviewMapScale from '@/components/OverviewMapScale.vue'
 
 type TaskMapView = { center: [number, number]; zoom: number }
@@ -24,7 +24,7 @@ const props = withDefaults(defineProps<{
   abnormalFillOpacity?: number
   /** 仅用于对比窗口：在任务范围底图上叠加 DOM 正射影像。 */
   showDomImagery?: boolean
-  imageryService?: MapServiceItem
+  imageryService?: TopicImage
   fitAbnormalPoints?: boolean
   /** 小尺寸图斑缩略图可减少边距，避免边距超过地图容器尺寸。 */
   fitPadding?: number
@@ -37,7 +37,9 @@ const props = withDefaults(defineProps<{
   /** 编辑既有范围时，默认完成绘制，支持拖动顶点；清空后再进入重新绘制模式。 */
   initialDrawingComplete?: boolean
   showScale?: boolean
-}>(), { coordinates: () => [], abnormalPoints: () => [], showTaskRange: true, showAbnormal: true, abnormalFillOpacity: .2, fitAbnormalPoints: false, autoFit: true, editable: false, initialDrawingComplete: false })
+  /** 工作台等只读地图可隐藏内部的缩放按钮，保留比例尺。 */
+  showZoomControls?: boolean
+}>(), { coordinates: () => [], abnormalPoints: () => [], showTaskRange: true, showAbnormal: true, abnormalFillOpacity: .2, fitAbnormalPoints: false, autoFit: true, editable: false, initialDrawingComplete: false, showZoomControls: true })
 const emit = defineEmits<{
   'update:coordinates': [value: [number, number][]]
   'view-change': [value: TaskMapView]
@@ -83,7 +85,7 @@ async function renderDomImagery() {
   if (!map || !props.showDomImagery || !props.imageryService) return
   const currentMap = map
   try {
-    const handle = await createMapServiceLayer(props.imageryService)
+    const handle = await createTopicImageLayer(props.imageryService)
     if (version !== imageryRequestVersion || map !== currentMap) return
     domImageryLayer = handle.layer.addTo(currentMap)
   } catch (reason) {
@@ -567,9 +569,9 @@ watch(() => props.view, applyExternalView, { deep: true })
     <OverviewMapScale v-if="showScale" :map="scaleMap" />
     <div v-if="error" class="map-error">{{ error }}</div>
     <div v-else-if="imageryError" class="map-error">{{ imageryError }}</div>
-    <div class="range-tools">
+    <div v-if="editable || showZoomControls" class="range-tools">
       <button v-if="editable" @click="clearRange">♲ 清空</button>
-      <button @click="map?.zoomIn()">＋</button><button @click="map?.zoomOut()">－</button>
+      <template v-if="showZoomControls"><button @click="map?.zoomIn()">＋</button><button @click="map?.zoomOut()">－</button></template>
     </div>
     <div v-if="geoJson && !geoJson.features.length" class="map-empty">暂无任务范围数据</div>
     <div v-else-if="geoJson && !geoJson.features.some(feature=>feature.geometry)" class="map-empty map-empty--notice">暂无有效任务位置</div>

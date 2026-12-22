@@ -63,4 +63,18 @@ user.isActiveDepartmentAdmin=true;await flush();assert.equal(allowed.value,false
 taskDept='2';owner='u2';task.value='supply-admin';await flush();assert.equal(allowed.value,true,'供后所属部门管理员可进入')
 user.isActiveDepartmentAdmin=false;user.currentUser.role='ADMIN';await flush();assert.equal(allowed.value,true,'供后系统管理员可进入')
 scope.stop()
-console.log('PASS: workflow participation and scoped reclamation administrator access')
+
+// 监测专题总览的任务行入口按部门和场景判定一次，点击时再逐任务复核。
+const entryScope=Vue.effectScope()
+const entryScene=Vue.ref('LAND_RECLAMATION_SUPERVISE')
+user.currentUser.role='USER';user.isActiveDepartmentAdmin=false;user.activeDeptId='2';taskScene='LAND_RECLAMATION_SUPERVISE';taskDept='2';owner='u1'
+const entryAllowed=entryScope.run(()=>module.exports.useMonitorSceneWorkbenchAccess(Vue.computed(()=>entryScene.value)))
+await flush();assert.equal(entryAllowed.value,true,'当前部门复垦负责人应看到每条任务的工作台入口')
+owner='u2';entryScene.value='LAND_SUPPLY_POST_SUPERVISE';taskScene='LAND_SUPPLY_POST_SUPERVISE';await flush();assert.equal(entryAllowed.value,false,'非负责人不显示任务入口')
+owner='u1';entryScene.value='LAND_RECLAMATION_SUPERVISE';taskScene='LAND_RECLAMATION_SUPERVISE';await flush();assert.equal(entryAllowed.value,true,'供后与复垦共用同一套入口判定')
+entryScene.value='FOREST_LAW_ENFORCE';await flush();assert.equal(entryAllowed.value,false,'非监测场景不使用监测入口权限')
+user.currentUser.role='ADMIN';entryScene.value='LAND_RECLAMATION_SUPERVISE';await flush();assert.equal(entryAllowed.value,true,'系统管理员可使用监测任务入口')
+user.currentUser.role='USER';user.isActiveDepartmentAdmin=true;await flush();assert.equal(entryAllowed.value,true,'所属部门管理员可使用监测任务入口')
+user.isActiveDepartmentAdmin=false;user.activeDeptId='';await flush();assert.equal(entryAllowed.value,false,'没有部门归属的普通账号不能使用监测入口')
+entryScope.stop()
+console.log('PASS: workflow participation, scoped reclamation administrator access and monitor row entry permission')

@@ -27,6 +27,7 @@ const scopeEndpoint = '/v1/biz/topic/object'
 const endpoint = (kind: Exclude<AdminResourceKind, 'scope'>) => `/v1/biz/${kind}/admin`
 export async function adminResourcePage(kind: AdminResourceKind, input: { deptId: string; pageNum: number; pageSize: number; keyword?: string; sceneCode?: string; taskStatus?: number; handleStatus?: number; deletedFilter?: number }) {
   if (kind === 'scope') {
+    // 专题对象分页：-1 = 正常 + 回收站全部；缺省/0 = 仅正常；1 = 仅回收站（缺省语义保持兼容）。
     const { deptId, pageNum, pageSize, keyword, deletedFilter } = input
     const data = await apiClient.post<never, { records: ScopeResource[]; total: number }>(scopeEndpoint + '/page', {
       deptId, pageNum, pageSize, keyword, deletedFilter: deletedFilter ?? 0, topicCode: FORESTRY_TOPIC, objectType: 'SCOPE',

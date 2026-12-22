@@ -56,4 +56,7 @@ for(const file of ['src/views/WorkspaceView.vue','src/workspace-components/non-g
 const host=readFileSync('src/views/WorkspaceView.vue','utf8')
 assert.equal((host.match(/<WorkspaceToolBall\b/g)||[]).length,1)
 assert(!/<WorkspaceToolBall[^>]*v-if="!isLandWorkspace/.test(host),'Land workbenches must inherit the same tool ball')
+assert.match(host, /<WorkspaceToolBall v-if="[^"]*\(!isMonitorWorkspace\|\|reclamationWorkbenchAccess\)/, 'Reclamation workbenches show the shared tool ball once access is confirmed')
+assert(!/v-if="[^"]*!isSupplyWorkspace/.test(host),'Supply workbenches must show the shared tool ball')
+assert.match(host, /<SupplyMonitoringWorkspace[\s\S]*?@location="landLocation=\$event"/, 'Monitoring workbenches pass their real range to the shared tool ball')
 console.log('PASS: right-only drag/clamping, resize layouts, drag/click separation, lazy location reuse, task changes, CGCS2000 readout and shared workbench shell')

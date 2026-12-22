@@ -480,6 +480,23 @@ function droneInfoOf(device: Record<string, unknown>): { sn: string; callsign?: 
 let liveScope = ''
 const liveShares = new Map<string, { pending: Promise<unknown>; expires: number }>()
 
+let recentDevices: { scope: string; time: number; records: Record<string, unknown>[] } | undefined
+let deviceVersion = 0
+
+export function clearLiveCache() {
+  deviceVersion++
+  recentDevices = undefined
+  liveShares.clear()
+  liveScope = ''
+}
+
+function liveSource(device: Record<string, unknown>) {
+  const drone = droneInfoOf(device)
+  const dockSn = valueOf(device, 'sn')
+  const dock = drone.online === false && !!dockSn
+  return { ...drone, sn: dock ? dockSn : drone.sn, dock }
+}
+
 function liveExpiry(raw: string) {
   if (/^\d{10}$/.test(raw)) return Number(raw) * 1000
   if (/^\d{13}$/.test(raw)) return Number(raw)
@@ -518,6 +535,20 @@ function cachedLiveShare(sn: string) {
 
 export async function getLiveStreams(onReady?: (stream: LiveStream) => void): Promise<{ list: LiveStream[]; total: number; onlineDeviceCount: number }> {
   const scope = currentLiveScope()
+  const version = ++deviceVersion
+  // 只预显示已有有效凭据的设备，不为可能下线的旧设备额外开流。
+  if (onReady && recentDevices?.scope === scope && Date.now() - recentDevices.time < 60_000) {
+    for (const device of recentDevices.records) {
+      const source = liveSource(device)
+      const cached = liveShares.get(source.sn)
+      if (!cached || !Number.isFinite(cached.expires) || cached.expires <= Date.now() + 30_000) continue
+      void cached.pending.then(response => {
+        if (version === deviceVersion && scope === currentLiveScope()) {
+          onReady(toDeviceLiveStream(device, source, response, source.dock))
+        }
+      })
+    }
+  }
   // 直播由在线设备提供，与是否存在执行中的飞行任务无关。
   const devicePage = await apiClient.post<never, { records?: Array<Record<string, unknown>> }>('/v1/uav/device/page', {
     pageNum: 1,
@@ -527,15 +558,14 @@ export async function getLiveStreams(onReady?: (stream: LiveStream) => void): Pr
   const onlineDevices = (devicePage.records || []).filter((device) =>
     Number(device.deviceOnlineStatus ?? device.onlineStatus ?? device.online ?? 0) === 1,
   )
+  if (version === deviceVersion) recentDevices = { scope, time: Date.now(), records: onlineDevices }
   const results = await Promise.allSettled(onlineDevices.map(async (device) => {
     // 设备分页返回的是机巢（机场）记录，顶层 sn 是机巢 SN；直播/分享码接口要求飞机 SN，取 child_json 里的子机 SN。
     // 飞机离线时其直播流不可用，回退到机巢摄像头（DOCK_CAMERA）。
-    const drone = droneInfoOf(device)
-    const dockSn = valueOf(device, 'sn')
-    const useDockFeed = drone.online === false && !!dockSn
-    const sn = useDockFeed ? dockSn : drone.sn
-    if (!sn) throw new Error('在线设备未返回飞机 SN')
-    const stream = toDeviceLiveStream(device, { ...drone, sn }, await cachedLiveShare(sn), useDockFeed)
+    const source = liveSource(device)
+    if (!source.sn) throw new Error('在线设备未返回飞机 SN')
+    const stream = toDeviceLiveStream(device, source, await cachedLiveShare(source.sn), source.dock)
+    if (!stream.playUrl && !stream.embedUrl) throw new Error('未返回可用直播地址')
     if (scope !== currentLiveScope()) throw new Error('直播会话已切换')
     onReady?.(stream)
     return stream
@@ -605,6 +635,7 @@ function toDeviceLiveStream(device: Record<string, unknown>, drone: { sn: string
     aircraftId: sn,
     callsign: useDockFeed ? undefined : (drone.callsign || valueOf(device, 'callsign') || undefined),
     aircraftName: useDockFeed ? `${dockName}（机巢画面）` : drone.callsign || drone.nickname || dockName || sn,
+    // 设备在线与播放状态分开处理。
     status: 'ONLINE',
     protocol: playUrl ? liveProtocol(playUrl) : 'OTHER',
     playUrl,

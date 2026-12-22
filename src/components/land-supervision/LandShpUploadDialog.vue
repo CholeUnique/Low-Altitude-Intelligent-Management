@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import TopicImageFields from '@/components/TopicImageFields.vue'
+import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
 import type { MapServiceItem } from '@/api/map-service'
 import { Upload } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
@@ -24,13 +25,13 @@ const images=computed(()=>{
 const deleteCandidate=ref<LandUploadDataset>()
 const datasetImported=computed(()=>!!(dataset.value?.convertTime||dataset.value?.hasTopicObjects))
 const context=computed(()=>`${user.currentUser?.id}:${user.activeDeptId}:${props.sceneCode}:${props.purpose||'ISSUE'}`)
-watch(context,()=>{before.value=after.value='';files.value=[];dataset.value=undefined;saved.value=[];uncertain.value=false;error.value='';note.value='';name.value=''})
+watch(context,()=>{before.value=after.value='';files.value=[];dataset.value=undefined;saved.value=[];uncertain.value=false;deleteCandidate.value=undefined;error.value='';note.value='';name.value=''})
 async function readSaved(){
   const captured=context.value
   try{const result=await savedLandDatasets(user.activeDeptId||'',props.sceneCode);if(captured!==context.value)return;saved.value=result.records.filter(item=>item.topicCode===props.sceneCode);if(dataset.value){const latest=saved.value.find(item=>String(item.id)===dataset.value!.id);if(latest?.convertTime||latest?.hasTopicObjects){dataset.value={...latest,id:String(latest.id)};uncertain.value=false;note.value='该数据集已有专题图斑／导入记录，请查看对象列表核对。'}}}
   catch(reason){if(captured===context.value)error.value='已保存数据读取失败：'+(reason instanceof Error?reason.message:String(reason))}
 }
-watch(()=>props.open,open=>{if(open)void readSaved()},{immediate:true})
+watch(()=>props.open,open=>{if(open)void readSaved();else deleteCandidate.value=undefined},{immediate:true})
 function choose(event:Event){
   if(busy.value||dataset.value||uncertain.value)return
   const input=event.target as HTMLInputElement
@@ -73,7 +74,7 @@ async function removeDataset(){
   if(!deleteCandidate.value||busy.value)return
   const id=String(deleteCandidate.value.id);busy.value=true;error.value='';step.value='正在删除数据集…'
   try{await deleteLandDataset(id);if(dataset.value?.id===id){dataset.value=undefined;files.value=[];uncertain.value=false}deleteCandidate.value=undefined;note.value='上传数据集已删除；已导入的专题图斑需在图斑详情中单独删除。';await readSaved()}
-  catch(reason){error.value=reason instanceof Error?reason.message:'删除失败'}finally{busy.value=false;step.value=''}
+  catch(reason){deleteCandidate.value=undefined;error.value=reason instanceof Error?reason.message:'删除失败'}finally{busy.value=false;step.value=''}
 }
 </script>
 <template>
@@ -85,9 +86,11 @@ async function removeDataset(){
     <p v-if="!scope&&dataset&&!images&&!datasetImported">请选择前期和后期影像后继续导入。</p>
     <p v-if="busy" class="land-shp-progress" role="status"><i/>{{ step }}</p><p v-if="error" class="land-error" role="alert">{{ error }}</p><p v-if="note" role="status">{{ note }}</p>
     <details class="land-shp-saved"><summary>已保存数据集（最近 200 条）</summary><button type="button" :disabled="busy" @click="readSaved">刷新已保存数据</button><p v-if="!saved.length">当前专题暂无已保存数据集。</p><article v-for="item in saved" :key="item.id"><span>{{ item.datasetName }} · {{ item.featureCount }} 个 · {{ item.datasetNo }}</span><button type="button" :disabled="busy||!!item.convertTime||item.hasTopicObjects||item.importStateUnknown||(uncertain&&!!dataset)" @click="resume(item)">{{ item.hasTopicObjects?'已有专题图斑':item.convertTime?'已有导入记录':item.importStateUnknown?'导入状态未确认':'继续导入' }}</button><button type="button" :disabled="busy" @click="deleteCandidate=item">删除数据集</button></article></details>
-    <section v-if="deleteCandidate" class="land-error" role="alert"><p>删除“{{ deleteCandidate.datasetName }}”？上传数据集和其要素将被逻辑删除；已导入专题的对象不会据此自动清除，需单独删除。权限由后端校验。</p><button type="button" :disabled="busy" @click="deleteCandidate=undefined">取消</button><button type="button" :disabled="busy" @click="removeDataset">确认删除数据集</button></section>
     <footer><button v-if="dataset&&!uncertain" type="button" :disabled="busy" @click="reset">上传另一组</button><button type="button" :disabled="busy" @click="emit('close')">{{ datasetImported?'完成':'关闭' }}</button><button v-if="!datasetImported" type="submit" class="primary" :disabled="busy||uncertain||dataset?.importStateUnknown||(!dataset&&!files.length)||(!scope&&!images)">{{ busy?'正在处理…':dataset?'导入当前专题':'保存并导入专题' }}</button></footer>
   </form></div></Teleport>
+  <StatusConfirmDialog :open="!!deleteCandidate" action="delete" subject="上传数据集" :target="deleteCandidate?.datasetName || ''"
+    description="确认后该上传数据集及其要素将被逻辑删除；已导入专题的图斑不会据此自动清除，需在图斑详情中单独删除。"
+    :busy="busy" @cancel="deleteCandidate=undefined" @confirm="removeDataset" />
 </template>
 <style scoped>
 .land-shp-dialog{width:min(640px,94vw);background:#12384b;color-scheme:dark}.land-shp-file{display:flex!important;align-items:center;justify-content:center;gap:8px;padding:16px;border:1px dashed #5fa4b8;border-radius:8px;background:#0b2e41;cursor:pointer}.land-shp-file>svg{width:20px;height:20px}.land-shp-file>input{max-width:270px}.land-shp-dialog ul{margin:0;padding-left:20px;overflow-wrap:anywhere;font-size:12px}.land-shp-saved{padding-top:12px;border-top:1px solid #76b5cd40;font-size:12px}.land-shp-saved summary{cursor:pointer;margin-bottom:10px}.land-shp-saved article{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #76b5cd20}.land-shp-saved span{min-width:0;overflow-wrap:anywhere}.land-shp-saved button{flex:none}.land-shp-progress{display:flex;gap:8px;align-items:center}.land-shp-progress i{width:14px;height:14px;border:2px solid #54c5df40;border-top-color:#54dceb;border-radius:50%;animation:land-upload-spin 1s linear infinite;flex:none}@keyframes land-upload-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.land-shp-progress i{animation:none}}

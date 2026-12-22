@@ -61,15 +61,16 @@ globalThis.document={fullscreenElement:null,addEventListener:(name,fn)=>document
 // Use a real Vue Teleport in the popover double: the menu must leave the clipped
 // map subtree and remain inside the active native-fullscreen root when present.
 const Popover=Vue.defineComponent({props:['visible','width','persistent','teleported','appendTo','placement','showArrow','popperOptions','zIndex','popperClass'],setup(props,{slots}){popoverProps.push(props);return()=>Vue.h(Vue.Fragment,[slots.reference?.(),props.visible?Vue.h(Vue.Teleport,{to:props.appendTo==='body'?popupHost:props.appendTo},slots.default?.()):null])}})
-const layers=[],pending=new Map()
+const layers=[],pending=new Map(),layerRequests=[]
 const layer=name=>{const value={name,removed:false,addTo(){value.added=true;return value},remove(){value.removed=true;return value}};layers.push(value);return value}
 const map={getPane:()=>({style:{}}),createPane:()=>({style:{}}),getBounds:()=> 'current-viewport'}
 const Basemap=component('src/components/collection/CollectionBasemapControl.vue',{
   'element-plus':{ElPopover:Popover},
   '@/utils/map-overlay-style':load(readFileSync('src/utils/map-overlay-style.ts','utf8')),
   leaflet:{__esModule:true,default:{layerGroup:()=>layer('basic'),tileLayer:()=>layer('tile')}},'@/stores/user':{useUserStore:()=>user},
-  '@/api/map-service':{listEnabledMapServices:async dept=>{catalogCalls++;assert.equal(dept,'dept-A');return [{id:'a',name:'影像A',type:'WMTS'},{id:'b',name:'影像B',type:'XYZ'},{id:'vector',name:'行政区划',type:'ARCGIS_MAPSERVER'}]}},
-  '@/utils/map-service-layer':{MAP_SERVICE_IMAGERY_PANE:'imagery',inspectMapService:async service=>{if(service.id==='b')throw Error('temporary metadata error');return {isImagery:service.id!=='vector'}},createMapServiceLayer:async service=>{const request=deferred();pending.set(service.id,request);return request.promise}},
+  '@/api/map-service':{listEnabledMapServices:async dept=>{catalogCalls++;assert.equal(dept,'dept-A');return [{id:'a',name:'影像A',type:'WMTS'},{id:'b',name:'影像B',type:'XYZ'},{id:'vector',name:'行政区划',type:'ARCGIS_MAPSERVER'},{id:'g1',name:'影像甲',type:'WMTS',regionCode:'REG',mapPeriod:'P1'},{id:'g2',name:'影像乙',type:'WMTS',regionCode:'REG',mapPeriod:'P1'}]}},
+  '@/utils/map-service-layer':{MAP_SERVICE_IMAGERY_PANE:'imagery',inspectMapService:async service=>{if(service.id==='b')throw Error('temporary metadata error');return {isImagery:service.id!=='vector'}},createTopicImageLayer:async (service,options)=>{layerRequests.push({id:String(service.id),members:(service.periodServices||[service]).map(item=>String(item.id)),bounds:options?.fallbackRequestBounds});const request=deferred();pending.set(String(service.id),request);return request.promise}},
+  '@/utils/topic-imagery':load(readFileSync('src/utils/topic-imagery.ts','utf8')),
 })
 const mapRoot=node('root'),mapApp=renderer.createApp(Basemap,{map});mapApp.mount(mapRoot);await tick();assert.equal(catalogCalls,0,'Do not fetch the imagery catalog on every page visit')
 const button=name=>[mapRoot,popupHost,fullscreenHost].flatMap(root=>all(root,item=>item.type==='button'&&text(item)===name))[0]
@@ -93,6 +94,29 @@ document.fullscreenElement=null;documentEvents.get('fullscreenchange')();await t
 const imageryButton=()=>all(mapRoot,item=>item.type==='button'&&item.props['aria-label']==='叠加影像')[0]
 imageryButton().props.onClick();await tick();assert.equal(catalogCalls,1)
 const checkbox=name=>{const label=all(popupHost,item=>item.type==='label'&&text(item)===name)[0];return all(label,item=>item.type==='input')[0]}
+const groupedName='P1 · 共2幅'
+const groupedCheckbox=checkbox(groupedName)
+assert(groupedCheckbox,'同一区划、同一所属期的多幅影像应合并成一个叠加选项，标题只显示组名和数量，不显示区划代码')
+assert.equal(all(popupHost,item=>item.type==='label'&&text(item)==='影像甲').length,0,'分组后的成员不能继续作为单独选项重复出现')
+assert.equal(all(popupHost,item=>item.type==='li').length,0,'未展开时不能直接显示成员影像')
+const groupToggle=()=>all(popupHost,item=>item.type==='button'&&(text(item).includes('展开')||text(item).includes('收起')))[0]
+assert(groupToggle(),'分组需要提供展开成员影像的入口')
+groupToggle().props.onClick();await tick()
+assert.deepEqual(all(popupHost,item=>item.type==='li').map(text),['影像甲','影像乙'],'点击展开后显示组内各期影像')
+assert.equal(groupToggle().props['aria-expanded'],true)
+groupedCheckbox.props.onChange();await tick()
+const groupedRequest=layerRequests.find(item=>item.id==='g1')
+assert.deepEqual(groupedRequest.members,['g1','g2'],'勾选一组时传入的是一组完整成员')
+assert.equal(groupedRequest.bounds,'current-viewport','整组图层仍沿用当前视口的回退范围')
+const groupedLayer=layer('G1+G2');pending.get('g1').resolve({layer:groupedLayer});await tick()
+assert(groupedLayer.added&&!groupedLayer.removed,'一组影像通过一个组合图层整体加入地图')
+assert.match(text(popupHost),/已选 1 组/,'选中数量按组统计')
+groupToggle().props.onClick();await tick()
+assert.equal(all(popupHost,item=>item.type==='li').length,0,'再次点击收起成员列表')
+assert.equal(groupToggle().props['aria-expanded'],false)
+checkbox(groupedName).props.onChange();await tick()
+assert(groupedLayer.removed,'取消整组选项时整组图层一起移除')
+assert.match(text(popupHost),/已选 0 组/)
 assert(checkbox('影像B'),'Explicit imagery remains available when metadata probing fails')
 const search=all(popupHost,item=>item.props['aria-label']==='搜索影像名称')[0]
 search.props.onInput({target:{value:'B'}});await tick()

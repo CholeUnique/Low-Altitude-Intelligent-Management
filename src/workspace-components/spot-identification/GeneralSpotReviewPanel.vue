@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import PanelListPager from '@/components/PanelListPager.vue'
+import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
+import PanelCollapseToggle from '@/components/PanelCollapseToggle.vue'
 import { usePanelList } from '@/composables/usePanelList'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
@@ -13,10 +15,10 @@ import {
 import {
   getRecognitionSpotDetail,
   getRecognitionSpotPage,
-  ignoreRecognitionSpots,
   type RecognitionSpotItem,
 } from '@/api/recognition-spot'
 import { ApiBusinessError } from '@/api/client'
+import { deleteAdminResource } from '@/api/admin-resources'
 import { startCreatedSpotTask } from '@/utils/start-created-spot-task'
 import { getDepartmentOptions, type DepartmentOption } from '@/api/auth'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
@@ -29,6 +31,7 @@ import SpotDistributionMap from './SpotDistributionMap.vue'
 import type { ComparisonPeriod, SynchronizedMapView } from './SpotDistributionMap.vue'
 
 const user = useUserStore()
+const canDeleteSpot = computed(() => user.currentUser?.role === 'ADMIN' || Boolean(user.isActiveDepartmentAdmin))
 interface ReviewSpot extends RecognitionSpotItem {
   fromRecognitionApi?: boolean
   sourceTaskId?: string
@@ -43,6 +46,8 @@ const loadError = ref('')
 const detailLoading = ref(false)
 const detailError = ref('')
 const mapFullscreen = ref(false)
+const listCollapsed = ref(false)
+const detailCollapsed = ref(false)
 const records = ref<ReviewSpot[]>([])
 const keyword = ref('')
 const sceneFilter = ref('')
@@ -69,10 +74,9 @@ const departmentOptionsLoading = ref(false)
 const departmentOptionsError = ref(false)
 const operationMessage = ref('')
 const operationError = ref('')
-type PendingSpotAction = { id: string; spotNo: string; title: string; deptId: string; handleStatus: number }
-const pendingSpotAction = ref<PendingSpotAction>()
-const spotActionBusy = ref(false)
-const spotActionError = ref('')
+type PendingSpotDeletion = { id: string; spotNo: string; title: string; deptId: string; handleStatus: number }
+const pendingSpotDeletion = ref<PendingSpotDeletion>()
+const spotDeletionBusy = ref(false)
 const scenes = ref<SceneDictionaryItem[]>([])
 const synchronizedMapView = ref<SynchronizedMapView>()
 const periods = ref(2)
@@ -85,8 +89,6 @@ const statuses = [
   { value: 3, label: '已销号' },
   { value: 4, label: '已忽略' },
 ]
-
-const ignoreSpotActionCopy = { title: '忽略图斑', description: '忽略后图斑记录仍可查询，但不再参与派单，也不能用于创建核查任务。', confirm: '确认忽略' }
 
 // 复垦图斑属于持续监测任务，不进入核查派单列表。
 const visibleRecords = computed(() => records.value.filter((item) => item.handleStatus !== -1 && !isMonitorScene(item.sceneCode)))
@@ -204,67 +206,56 @@ function canOperateSpot(item: ReviewSpot | undefined) {
   if (!item?.fromRecognitionApi || item.derivedTaskId) return false
   return item.handleStatus === 0
 }
-/** 按钮移入标题栏后，把原来的状态说明放到悬停提示里，避免丢失处置口径。 */
-function spotActionTitle() {
+function openSpotDeletion() {
   const spot = active.value
-  if (!spot) return '请先选择左侧图斑'
-  if (spot.derivedTaskId) return '已关联核查任务，请在任务流程中处理'
-  if (spot.handleStatus === 4) return '已忽略 · 记录保留，不再派单'
-  if (!spot.fromRecognitionApi) return '该图斑未纳入识别图斑审核流程'
-  if (spot.handleStatus !== 0) return '当前状态无需审核或处置'
-  return '忽略后图斑记录仍可查询，但不再参与派单'
-}
-function openSpotAction() {
-  const spot = active.value
-  if (!spot || !canOperateSpot(spot)) return
+  if (!spot || !canDeleteSpot.value || !canOperateSpot(spot) || spotDeletionBusy.value) return
   const deptId = spot.deptId || user.activeDeptId
   if (!deptId) {
-    operationError.value = '当前图斑没有处理部门，无法提交操作。'
+    operationError.value = '当前图斑没有处理部门，无法删除。'
     return
   }
   operationError.value = ''
   operationMessage.value = ''
-  spotActionError.value = ''
-  pendingSpotAction.value = { id: spot.id, spotNo: spot.spotNo, title: spot.title, deptId, handleStatus: spot.handleStatus }
+  pendingSpotDeletion.value = { id: spot.id, spotNo: spot.spotNo, title: spot.title, deptId, handleStatus: spot.handleStatus }
 }
-function closeSpotAction() {
-  if (spotActionBusy.value) return
-  pendingSpotAction.value = undefined
-  spotActionError.value = ''
+function closeSpotDeletion() {
+  if (spotDeletionBusy.value) return
+  pendingSpotDeletion.value = undefined
 }
 
-async function submitSpotAction() {
-  const pending = pendingSpotAction.value
-  if (!pending || spotActionBusy.value) return
+async function confirmSpotDeletion() {
+  const pending = pendingSpotDeletion.value
+  if (!pending || spotDeletionBusy.value || !canDeleteSpot.value) return
   const current = records.value.find((item) => item.id === pending.id)
   if (!current || (current.deptId || user.activeDeptId) !== pending.deptId || current.handleStatus !== pending.handleStatus || !canOperateSpot(current)) {
-    spotActionError.value = '图斑信息已变化，请关闭弹窗后重新选择。'
+    pendingSpotDeletion.value = undefined
+    operationError.value = '图斑信息已变化，请关闭弹窗后重新选择。'
     return
   }
-  spotActionBusy.value = true
-  spotActionError.value = ''
+  spotDeletionBusy.value = true
   const submittingDeptId = user.activeDeptId
   try {
-    const input = { deptId: pending.deptId, ids: [pending.id] }
-    const result = await ignoreRecognitionSpots(input)
+    // 走管理后台的图斑删除接口：逻辑删除并写入删除人/删除时间，可在回收站恢复。
+    await deleteAdminResource('abnormal', String(pending.id), pending.deptId)
     if (user.activeDeptId !== submittingDeptId) return
-    pendingSpotAction.value = undefined
+    pendingSpotDeletion.value = undefined
     await loadSpots(pending.spotNo)
-    if (Number(result.count) > 0) operationMessage.value = `图斑“${pending.title}”已忽略。`
-    else operationError.value = '后台未处理该图斑，列表已刷新，请确认最新状态。'
+    if (user.activeDeptId !== submittingDeptId) return
+    operationMessage.value = `图斑“${pending.title}”已移入回收站。`
   } catch (error) {
     if (user.activeDeptId !== submittingDeptId) return
-    if (error instanceof ApiBusinessError && ['10220', '10201'].includes(error.code)) {
-      pendingSpotAction.value = undefined
+    pendingSpotDeletion.value = undefined
+    if (error instanceof ApiBusinessError && ['10201', '10227'].includes(error.code)) {
       await loadSpots(pending.spotNo)
-      operationError.value = error.code === '10220' ? '图斑状态已变化，列表已刷新，请按最新状态操作。' : '图斑已不存在，列表已刷新。'
+      if (user.activeDeptId !== submittingDeptId) return
+      operationError.value = '图斑状态已变化或已不存在，列表已刷新。'
     } else {
-      spotActionError.value = error instanceof ApiBusinessError && error.code === '10107'
-        ? '当前账号无权处理该图斑，请联系管理员。'
-        : error instanceof Error ? error.message : '图斑处理失败，请稍后重试。'
+      operationError.value = error instanceof ApiBusinessError && ['10107', '403'].includes(error.code)
+        ? '当前账号无权删除该图斑，请联系管理员。'
+        : error instanceof Error ? error.message : '图斑删除失败，请稍后再试。'
     }
   } finally {
-    spotActionBusy.value = false
+    spotDeletionBusy.value = false
   }
 }
 function toggleSelection(item: ReviewSpot) {
@@ -583,7 +574,7 @@ onMounted(() => {
 })
 watch(() => user.activeDeptId, () => {
   selectedIds.value = []
-  pendingSpotAction.value = undefined
+  pendingSpotDeletion.value = undefined
   operationMessage.value = ''
   operationError.value = ''
   void loadSpots()
@@ -607,9 +598,9 @@ onBeforeUnmount(() => {
     <OperationToast v-model="operationMessage" type="success" />
     <OperationToast v-model="operationError" type="error" />
 
-    <section class="review-layout">
+    <section class="review-layout" :class="{ 'is-list-collapsed': listCollapsed, 'is-detail-collapsed': detailCollapsed }">
       <aside class="spot-list panel">
-        <header><b>问题图斑列表</b><span>{{ filtered.length }} / {{ visibleRecords.length }} 处</span></header>
+        <header><b>问题图斑列表</b><div class="spot-list-header-tools"><span>{{ filtered.length }} / {{ visibleRecords.length }} 处</span><PanelCollapseToggle side="left" label="问题图斑列表" :collapsed="listCollapsed" @toggle="listCollapsed = !listCollapsed" /></div></header>
         <div class="filters"><input class="ui-filter-search" v-model="keyword" placeholder="搜索图斑编号、名称或类型" /><div><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="sceneFilter" aria-label="场景筛选"><ElOption value="" label="全部场景" /><ElOption v-for="item in sceneOptions" :key="item.value" :value="item.value" :label="String(item.label)" /></ElSelect><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="statusFilter"><ElOption value="" label="全部状态" /><ElOption v-for="item in statuses" :key="item.value" :value="item.value" :label="String(item.label)" /></ElSelect></div></div>
         <div ref="listPanel" class="spot-scroll">
           <button
@@ -637,7 +628,7 @@ onBeforeUnmount(() => {
         </main>
 
         <section class="analysis panel">
-          <header><b>多期影像 / 变化分析 <small class="analysis-title-hint">（点选下方影像可切换当前显示的起始期次）</small></b><div class="analysis-actions"><button class="spot-action-button spot-action-button--ignore" type="button" :disabled="!canOperateSpot(active) || spotActionBusy" :title="spotActionTitle()" @click="openSpotAction">忽略图斑</button></div></header>
+          <header><b>多期影像 / 变化分析 <small class="analysis-title-hint">（点选下方影像可切换当前显示的起始期次）</small></b></header>
           <div class="period-bar">
             <div><button v-for="count in [1, 2, 3, 4]" :key="count" :class="{ active: periods === count }" :disabled="count > displayableImagery.length" :title="count > displayableImagery.length ? `当前图斑仅有 ${displayableImagery.length} 期影像` : `显示 ${count} 期影像`" @click="selectPeriods(count)">{{ count }} 期影像</button></div>
             <span>当前对比：{{ active?.title || '未选择图斑' }}</span>
@@ -654,7 +645,8 @@ onBeforeUnmount(() => {
 
       <aside class="right-column">
         <section class="spot-detail panel">
-          <header><b>异常图斑详细信息</b><span v-if="detailLoading">正在读取…</span></header>
+          <header><div class="spot-detail-heading"><PanelCollapseToggle side="right" label="异常图斑详细信息" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><b>异常图斑详细信息</b></div><div class="spot-detail-actions"><span v-if="detailLoading">正在读取…</span><button v-if="canDeleteSpot" class="spot-action-button spot-action-button--delete" type="button" :disabled="loading || !canOperateSpot(active) || spotDeletionBusy" title="删除当前异常图斑并移入回收站" @click="openSpotDeletion">删除</button></div></header>
+          <div class="spot-detail-body">
           <p v-if="detailError" class="detail-load-error" role="alert">{{ detailError }}</p>
           <template v-if="active">
             <dl>
@@ -676,6 +668,7 @@ onBeforeUnmount(() => {
             <p>{{ active.description || '暂无异常图斑描述。' }}</p>
           </template>
           <div v-else class="empty">请选择问题图斑</div>
+          </div>
         </section>
       </aside>
     </section>
@@ -711,31 +704,16 @@ onBeforeUnmount(() => {
       </section>
     </div>
 
-    <div v-if="pendingSpotAction" class="dialog-mask" @click.self="closeSpotAction">
-      <section class="spot-action-dialog spot-action-dialog--ignore" role="alertdialog" aria-modal="true" aria-labelledby="spot-action-title">
-        <header>
-          <span class="spot-action-dialog__marker">–</span>
-          <div><small>图斑审核与处置</small><h2 id="spot-action-title">{{ ignoreSpotActionCopy.title }}</h2></div>
-          <button type="button" aria-label="关闭" :disabled="spotActionBusy" @click="closeSpotAction">×</button>
-        </header>
-        <div class="spot-action-dialog__body">
-          <p>{{ ignoreSpotActionCopy.description }}</p>
-          <dl>
-            <div><dt>图斑</dt><dd>{{ pendingSpotAction.title }}</dd></div>
-            <div><dt>编号</dt><dd>{{ pendingSpotAction.spotNo }}</dd></div>
-            <div><dt>当前状态</dt><dd>{{ statusLabel(pendingSpotAction.handleStatus) }}</dd></div>
-          </dl>
-          <OperationToast v-model="spotActionError" type="error" />
-        </div>
-        <footer><button type="button" class="spot-action-dialog__cancel" :disabled="spotActionBusy" @click="closeSpotAction">返回</button><button type="button" class="spot-action-dialog__confirm" :disabled="spotActionBusy" @click="submitSpotAction">{{ spotActionBusy ? '正在处理…' : ignoreSpotActionCopy.confirm }}</button></footer>
-      </section>
-    </div>
+    <StatusConfirmDialog :open="!!pendingSpotDeletion" action="delete" subject="图斑"
+      :target="pendingSpotDeletion ? `${pendingSpotDeletion.title}（${pendingSpotDeletion.spotNo}）` : ''"
+      description="确认后该图斑将移入回收站，可在后台「图斑管理」中恢复；若图斑已派生未删除的核查任务，需先删除任务后再删除图斑。"
+      :busy="spotDeletionBusy" @cancel="closeSpotDeletion" @confirm="confirmSpotDeletion" />
 
   </div>
 </template>
 
 <style scoped lang="scss">
-.general-review{height:100%;min-height:0;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:16px;background:#edf3f7;color:#183d53}.page-heading{display:flex;align-items:center;justify-content:space-between}.page-heading h1{margin:0;font-size:25px}.page-heading p{margin:4px 0 0;color:#77909d;font-size:12px}.heading-actions{display:flex;gap:10px}.heading-actions button,.upload-dialog footer button,.task-create-dialog footer button{height:38px;padding:0 16px;border:1px solid #168aa9;border-radius:4px;color:#fff;background:#168eae;font-weight:700;cursor:pointer}.heading-actions button.secondary{color:#467080;background:#fff;border-color:#bfd5df}.heading-actions button:disabled,.upload-dialog footer button:disabled,.task-create-dialog button:disabled{opacity:.45;cursor:not-allowed}.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stat-grid article{min-height:76px;padding:13px 16px;background:#fff;border:1px solid #d3e0e7;border-radius:6px;box-shadow:0 2px 7px #153c5010}.stat-grid span,.stat-grid small{display:block;color:#718a97;font-size:12px}.stat-grid b{display:inline-block;margin:5px 0 2px;color:#183e56;font-size:25px}.operation-message{padding:8px 12px;border-radius:4px;font-size:12px}.operation-message.success{color:#147254;background:#def4eb}.operation-message.error{color:#b63d4b;background:#ffecef}.review-layout{flex:1;min-height:0;display:grid;grid-template-columns:350px minmax(500px,1fr) 300px;gap:12px}.panel{min-height:0;background:#fff;border:1px solid #ccdce4;border-radius:6px;overflow:hidden}.panel>header{height:48px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-bottom:1px solid #d6e3e9}.panel>header b{font-size:16px}.panel>header span{color:#718997;font-size:12px}.spot-list{display:flex;flex-direction:column}.filters{display:grid;gap:8px;padding:12px}.filters input,.filters select,.upload-form input,.upload-form select,.upload-form textarea{width:100%;box-sizing:border-box;border:1px solid #c4d7e0;border-radius:4px;color:#365768;background:#fff;outline:none}.filters input{height:36px;padding:0 10px}.filters>div{display:grid;grid-template-columns:1fr 1fr;gap:8px}.filters select{height:34px;padding:0 8px}.classification{display:flex;gap:5px;overflow:auto;padding:0 12px 10px}.classification button,.comparison footer button{flex:none;padding:5px 8px;color:#557381;background:#f4f8fa;border:1px solid #d1e0e7;border-radius:4px;font-size:12px;cursor:pointer}.classification button.active,.comparison footer button.active{color:#fff;background:#168dab;border-color:#168dab}.spot-scroll{flex:1;min-height:0;overflow:auto}.spot-row{width:100%;min-height:70px;display:grid;grid-template-columns:18px 34px minmax(0,1fr) auto;align-items:center;gap:8px;padding:9px 11px;color:#244b60;background:#fff;border:0;border-top:1px solid #e3ebef;text-align:left;cursor:pointer}.spot-row:hover,.spot-row.active{background:#e5f4f8}.spot-row.active{box-shadow:inset 4px 0 #1598bb}.spot-row.checked{background:#e9f8f2}.spot-row>i{width:32px;height:32px;display:grid;place-items:center;color:#fff;background:#3596b4;border-radius:50%;font-style:normal;font-weight:700}.spot-row span,.spot-row b,.spot-row small{display:block;min-width:0}.spot-row b,.spot-row small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.spot-row b{font-size:14px}.spot-row small{margin-top:5px;color:#718b98;font-size:12px}.spot-row small.source-task{margin-top:2px;color:#3790a8}.spot-row em{padding:4px 7px;color:#99680c;background:#fff2cf;border-radius:4px;font-size:12px;font-style:normal}.spot-row em.status-1{color:#19718b;background:#dcf2f8}.spot-row em.status-2,.spot-row em.status-3{color:#177054;background:#dcf3e9}.comparison{display:grid;grid-template-rows:48px minmax(0,1fr) 66px}.map-grid{min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:5px;background:#dbe5ea}.comparison footer{display:flex;align-items:center;justify-content:space-between;padding:0 13px;border-top:1px solid #d7e4ea}.comparison footer>div{display:flex;gap:5px}.spot-detail{display:flex;flex-direction:column}.spot-detail dl{margin:0;padding:0 14px}.spot-detail dl div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #e5ecef;font-size:12px}.spot-detail dt{color:#78909c}.spot-detail dd{max-width:65%;margin:0;color:#294d60;font-weight:700;text-align:right;word-break:break-all}.spot-detail>p{margin:14px;padding:11px;color:#647d89;background:#f2f6f8;font-size:12px;line-height:1.6}.empty{min-height:100px;display:grid;place-items:center;color:#8297a2;font-size:12px}.error-text{color:#b84450}.dialog-mask{position:fixed;z-index:3000;inset:0;display:grid;place-items:center;background:#071b2cb8;backdrop-filter:blur(3px)}.upload-dialog{width:min(720px,calc(100vw - 36px));max-height:calc(100vh - 50px);overflow:auto;background:#fff;border-radius:8px;box-shadow:0 20px 60px #001d2e66}.upload-dialog>header{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid #d7e4ea}.upload-dialog>header b,.upload-dialog>header small{display:block}.upload-dialog>header b{font-size:19px}.upload-dialog>header small{margin-top:4px;color:#7d929d;font-size:12px}.upload-dialog>header button{border:0;background:transparent;color:#627c89;font-size:25px;cursor:pointer}.upload-form{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:18px 20px}.upload-form>label{display:flex;flex-direction:column;gap:6px}.upload-form span,.upload-form legend{color:#536f7d;font-size:12px;font-weight:700}.upload-form input,.upload-form select{height:36px;padding:0 9px}.upload-form input[type=file]{padding:6px}.upload-form textarea{height:70px;padding:9px;resize:vertical}.upload-form .wide,.dialog-error{grid-column:1/-1}.upload-form small{color:#7a929e;font-size:12px}.upload-form fieldset{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0;padding:10px 12px;border:1px solid #cbdde5;border-radius:5px}.upload-form fieldset label{display:flex;align-items:center;gap:5px;font-size:12px}.upload-form fieldset input{width:auto;height:auto}.dialog-error{margin:0;padding:8px;color:#b63f4d;background:#ffedf0;font-size:12px}.upload-dialog>footer{display:flex;justify-content:flex-end;gap:9px;padding:13px 20px;border-top:1px solid #d7e4ea}.upload-dialog footer button.cancel,.task-create-dialog footer button.cancel{color:#587786;background:#fff;border-color:#bfd4de}.task-create-dialog{width:min(760px,calc(100vw - 36px));overflow:hidden;background:#f7fafb;border:1px solid #b7d2dd;border-radius:12px;box-shadow:0 24px 80px #001d2e80}.task-create-dialog>header{display:grid;grid-template-columns:46px minmax(0,1fr) 32px;align-items:center;gap:13px;padding:20px 24px;color:#fff;background:linear-gradient(125deg,#0f718f,#159db3)}.task-create-dialog>header b,.task-create-dialog>header small{display:block}.task-create-dialog>header b{font-size:20px}.task-create-dialog>header small{margin-top:5px;color:#d7f5fb;font-size:12px}.task-create-dialog>header>button{border:0;color:#dff7fa;background:transparent;font-size:28px;cursor:pointer}.task-dialog-icon{width:44px;height:44px;display:grid;place-items:center;border:1px solid #ffffff66;border-radius:12px;background:#ffffff20;font-size:20px;font-weight:800}.task-dialog-body{display:grid;gap:14px;padding:20px 24px}.create-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.create-summary article{min-width:0;padding:12px 14px;background:#fff;border:1px solid #d4e3e9;border-radius:7px}.create-summary span,.create-summary small{color:#748d99;font-size:12px}.create-summary strong{margin:0 4px;color:#168aa7;font-size:24px}.create-summary strong.text-value{display:block;overflow:hidden;margin:5px 0 0;color:#264e62;font-size:13px;text-overflow:ellipsis;white-space:nowrap}.selected-spot-box{overflow:hidden;background:#fff;border:1px solid #d4e3e9;border-radius:7px}.section-title{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid #e2ebef}.section-title b{font-size:14px}.section-title span{color:#6d8794;font-size:12px}.selected-spot-list{max-height:210px;overflow:auto}.selected-spot-list article{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #edf2f4}.selected-spot-list article:last-child{border-bottom:0}.selected-spot-list i{width:28px;height:28px;display:grid;place-items:center;color:#fff;background:#3298b2;border-radius:50%;font-size:12px;font-style:normal;font-weight:700}.selected-spot-list b,.selected-spot-list small{display:block}.selected-spot-list b{font-size:14px}.selected-spot-list small{overflow:hidden;margin-top:3px;color:#7a919c;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.selected-spot-list em{padding:4px 8px;color:#9a6a0c;background:#fff2cf;border-radius:4px;font-size:12px;font-style:normal}.priority-section{display:flex;align-items:center;justify-content:space-between;padding:13px 14px;background:#fff;border:1px solid #d4e3e9;border-radius:7px}.priority-section b,.priority-section small{display:block}.priority-section b{font-size:13px}.priority-section small{margin-top:3px;color:#7b919b;font-size:12px}.priority-options{display:flex;gap:6px}.priority-options button{width:58px;height:32px;color:#53717f;background:#f6f9fa;border:1px solid #c9dae1;border-radius:5px;cursor:pointer}.priority-options button.active{color:#fff;background:#168fab;border-color:#168fab;box-shadow:0 4px 10px #168fab2e}.create-tip{display:flex;gap:10px;padding:10px 12px;color:#527181;background:#eaf5f8;border-left:3px solid #20a1bd;border-radius:4px;font-size:12px}.create-tip b{flex:none;color:#1d7187}.task-create-dialog>footer{display:flex;justify-content:flex-end;gap:9px;padding:14px 24px;background:#fff;border-top:1px solid #d7e4ea}@media(max-width:1350px){.review-layout{grid-template-columns:310px minmax(430px,1fr) 260px}.general-review{padding:10px}.spot-detail dl div{padding:9px 0}}@media(max-width:1050px){.review-layout{grid-template-columns:300px 1fr}.spot-detail{display:none}.stat-grid{grid-template-columns:repeat(2,1fr)}}
+.general-review{height:100%;min-height:0;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:16px;background:#edf3f7;color:#183d53}.page-heading{display:flex;align-items:center;justify-content:space-between}.page-heading h1{margin:0;font-size:25px}.page-heading p{margin:4px 0 0;color:#77909d;font-size:12px}.heading-actions{display:flex;gap:10px}.heading-actions button,.upload-dialog footer button,.task-create-dialog footer button{height:38px;padding:0 16px;border:1px solid #168aa9;border-radius:4px;color:#fff;background:#168eae;font-weight:700;cursor:pointer}.heading-actions button.secondary{color:#467080;background:#fff;border-color:#bfd5df}.heading-actions button:disabled,.upload-dialog footer button:disabled,.task-create-dialog button:disabled{opacity:.45;cursor:not-allowed}.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stat-grid article{min-height:76px;padding:13px 16px;background:#fff;border:1px solid #d3e0e7;border-radius:6px;box-shadow:0 2px 7px #153c5010}.stat-grid span,.stat-grid small{display:block;color:#718a97;font-size:12px}.stat-grid b{display:inline-block;margin:5px 0 2px;color:#183e56;font-size:25px}.operation-message{padding:8px 12px;border-radius:4px;font-size:12px}.operation-message.success{color:#147254;background:#def4eb}.operation-message.error{color:#b63d4b;background:#ffecef}.review-layout{flex:1;min-height:0;display:grid;grid-template-columns:350px minmax(500px,1fr) 300px;gap:12px}.panel{min-height:0;background:#fff;border:1px solid #ccdce4;border-radius:6px;overflow:hidden}.panel>header{height:48px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-bottom:1px solid #d6e3e9}.panel>header b{font-size:16px}.panel>header span{color:#718997;font-size:12px}.spot-list{display:flex;flex-direction:column}.filters{display:grid;gap:8px;padding:12px}.filters input,.filters select,.upload-form input,.upload-form select,.upload-form textarea{width:100%;box-sizing:border-box;border:1px solid #c4d7e0;border-radius:4px;color:#365768;background:#fff;outline:none}.filters input{height:36px;padding:0 10px}.filters>div{display:grid;grid-template-columns:1fr 1fr;gap:8px}.filters select{height:34px;padding:0 8px}.classification{display:flex;gap:5px;overflow:auto;padding:0 12px 10px}.classification button,.comparison footer button{flex:none;padding:5px 8px;color:#557381;background:#f4f8fa;border:1px solid #d1e0e7;border-radius:4px;font-size:12px;cursor:pointer}.classification button.active,.comparison footer button.active{color:#fff;background:#168dab;border-color:#168dab}.spot-scroll{flex:1;min-height:0;overflow:auto}.spot-row{width:100%;min-height:70px;display:grid;grid-template-columns:18px 34px minmax(0,1fr) auto;align-items:center;gap:8px;padding:9px 11px;color:#244b60;background:#fff;border:0;border-top:1px solid #e3ebef;text-align:left;cursor:pointer}.spot-row:hover,.spot-row.active{background:#e5f4f8}.spot-row.active{box-shadow:inset 4px 0 #1598bb}.spot-row.checked{background:#e9f8f2}.spot-row>i{width:32px;height:32px;display:grid;place-items:center;color:#fff;background:#3596b4;border-radius:50%;font-style:normal;font-weight:700}.spot-row span,.spot-row b,.spot-row small{display:block;min-width:0}.spot-row b,.spot-row small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.spot-row b{font-size:14px}.spot-row small{margin-top:5px;color:#718b98;font-size:12px}.spot-row small.source-task{margin-top:2px;color:#3790a8}.spot-row em{padding:4px 7px;color:#99680c;background:#fff2cf;border-radius:4px;font-size:12px;font-style:normal}.spot-row em.status-1{color:#19718b;background:#dcf2f8}.spot-row em.status-2,.spot-row em.status-3{color:#177054;background:#dcf3e9}.comparison{display:grid;grid-template-rows:48px minmax(0,1fr) 66px}.map-grid{min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:5px;background:#dbe5ea}.comparison footer{display:flex;align-items:center;justify-content:space-between;padding:0 13px;border-top:1px solid #d7e4ea}.comparison footer>div{display:flex;gap:5px}.spot-detail{display:flex;flex-direction:column}.spot-detail dl{margin:0;padding:0 14px}.spot-detail dl div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #e5ecef;font-size:12px}.spot-detail dt{color:#78909c}.spot-detail dd{max-width:65%;margin:0;color:#294d60;font-weight:700;text-align:right;word-break:break-all}.spot-detail-body>p{margin:14px;padding:11px;color:#647d89;background:#f2f6f8;font-size:12px;line-height:1.6}.empty{min-height:100px;display:grid;place-items:center;color:#8297a2;font-size:12px}.error-text{color:#b84450}.dialog-mask{position:fixed;z-index:3000;inset:0;display:grid;place-items:center;background:#071b2cb8;backdrop-filter:blur(3px)}.upload-dialog{width:min(720px,calc(100vw - 36px));max-height:calc(100vh - 50px);overflow:auto;background:#fff;border-radius:8px;box-shadow:0 20px 60px #001d2e66}.upload-dialog>header{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid #d7e4ea}.upload-dialog>header b,.upload-dialog>header small{display:block}.upload-dialog>header b{font-size:19px}.upload-dialog>header small{margin-top:4px;color:#7d929d;font-size:12px}.upload-dialog>header button{border:0;background:transparent;color:#627c89;font-size:25px;cursor:pointer}.upload-form{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:18px 20px}.upload-form>label{display:flex;flex-direction:column;gap:6px}.upload-form span,.upload-form legend{color:#536f7d;font-size:12px;font-weight:700}.upload-form input,.upload-form select{height:36px;padding:0 9px}.upload-form input[type=file]{padding:6px}.upload-form textarea{height:70px;padding:9px;resize:vertical}.upload-form .wide,.dialog-error{grid-column:1/-1}.upload-form small{color:#7a929e;font-size:12px}.upload-form fieldset{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0;padding:10px 12px;border:1px solid #cbdde5;border-radius:5px}.upload-form fieldset label{display:flex;align-items:center;gap:5px;font-size:12px}.upload-form fieldset input{width:auto;height:auto}.dialog-error{margin:0;padding:8px;color:#b63f4d;background:#ffedf0;font-size:12px}.upload-dialog>footer{display:flex;justify-content:flex-end;gap:9px;padding:13px 20px;border-top:1px solid #d7e4ea}.upload-dialog footer button.cancel,.task-create-dialog footer button.cancel{color:#587786;background:#fff;border-color:#bfd4de}.task-create-dialog{width:min(760px,calc(100vw - 36px));overflow:hidden;background:#f7fafb;border:1px solid #b7d2dd;border-radius:12px;box-shadow:0 24px 80px #001d2e80}.task-create-dialog>header{display:grid;grid-template-columns:46px minmax(0,1fr) 32px;align-items:center;gap:13px;padding:20px 24px;color:#fff;background:linear-gradient(125deg,#0f718f,#159db3)}.task-create-dialog>header b,.task-create-dialog>header small{display:block}.task-create-dialog>header b{font-size:20px}.task-create-dialog>header small{margin-top:5px;color:#d7f5fb;font-size:12px}.task-create-dialog>header>button{border:0;color:#dff7fa;background:transparent;font-size:28px;cursor:pointer}.task-dialog-icon{width:44px;height:44px;display:grid;place-items:center;border:1px solid #ffffff66;border-radius:12px;background:#ffffff20;font-size:20px;font-weight:800}.task-dialog-body{display:grid;gap:14px;padding:20px 24px}.create-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.create-summary article{min-width:0;padding:12px 14px;background:#fff;border:1px solid #d4e3e9;border-radius:7px}.create-summary span,.create-summary small{color:#748d99;font-size:12px}.create-summary strong{margin:0 4px;color:#168aa7;font-size:24px}.create-summary strong.text-value{display:block;overflow:hidden;margin:5px 0 0;color:#264e62;font-size:13px;text-overflow:ellipsis;white-space:nowrap}.selected-spot-box{overflow:hidden;background:#fff;border:1px solid #d4e3e9;border-radius:7px}.section-title{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid #e2ebef}.section-title b{font-size:14px}.section-title span{color:#6d8794;font-size:12px}.selected-spot-list{max-height:210px;overflow:auto}.selected-spot-list article{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #edf2f4}.selected-spot-list article:last-child{border-bottom:0}.selected-spot-list i{width:28px;height:28px;display:grid;place-items:center;color:#fff;background:#3298b2;border-radius:50%;font-size:12px;font-style:normal;font-weight:700}.selected-spot-list b,.selected-spot-list small{display:block}.selected-spot-list b{font-size:14px}.selected-spot-list small{overflow:hidden;margin-top:3px;color:#7a919c;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.selected-spot-list em{padding:4px 8px;color:#9a6a0c;background:#fff2cf;border-radius:4px;font-size:12px;font-style:normal}.priority-section{display:flex;align-items:center;justify-content:space-between;padding:13px 14px;background:#fff;border:1px solid #d4e3e9;border-radius:7px}.priority-section b,.priority-section small{display:block}.priority-section b{font-size:13px}.priority-section small{margin-top:3px;color:#7b919b;font-size:12px}.priority-options{display:flex;gap:6px}.priority-options button{width:58px;height:32px;color:#53717f;background:#f6f9fa;border:1px solid #c9dae1;border-radius:5px;cursor:pointer}.priority-options button.active{color:#fff;background:#168fab;border-color:#168fab;box-shadow:0 4px 10px #168fab2e}.create-tip{display:flex;gap:10px;padding:10px 12px;color:#527181;background:#eaf5f8;border-left:3px solid #20a1bd;border-radius:4px;font-size:12px}.create-tip b{flex:none;color:#1d7187}.task-create-dialog>footer{display:flex;justify-content:flex-end;gap:9px;padding:14px 24px;background:#fff;border-top:1px solid #d7e4ea}@media(max-width:1350px){.review-layout{grid-template-columns:310px minmax(430px,1fr) 260px}.general-review{padding:10px}.spot-detail dl div{padding:9px 0}}@media(max-width:1050px){.review-layout{grid-template-columns:300px 1fr}.spot-detail{display:none}.stat-grid{grid-template-columns:repeat(2,1fr)}}
 .spot-row em.status--1 { color: #9a6a0c; background: #fff2cf; }
 .operation-message {
   position: fixed;
@@ -777,7 +755,7 @@ onBeforeUnmount(() => {
 <style scoped lang="scss">
 /* The detail ends with the map; the imagery strip fills both columns beneath them. */
 .review-layout {
-  grid-template-columns: 350px minmax(500px, 1fr) 300px;
+  grid-template-columns: var(--spot-list-width, 350px) minmax(500px, 1fr) var(--spot-detail-width, 300px);
   grid-template-rows: minmax(310px, 1fr) 230px;
 }
 
@@ -792,13 +770,13 @@ onBeforeUnmount(() => {
 }
 
 .analysis {
-  grid-column: 2 / 4;
+  grid-column: 2;
   grid-row: 2;
 }
 
 .right-column {
   grid-column: 3;
-  grid-row: 1;
+  grid-row: 1 / 3;
 }
 
 .center-column {
@@ -809,14 +787,14 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1350px) {
   .review-layout {
-    grid-template-columns: 310px minmax(430px, 1fr) 260px;
+    grid-template-columns: var(--spot-list-width, 310px) minmax(430px, 1fr) var(--spot-detail-width, 260px);
     grid-template-rows: minmax(280px, 1fr) 215px;
   }
 }
 
 @media (max-width: 1050px) {
   .review-layout {
-    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-columns: var(--spot-list-width, 300px) minmax(0, 1fr);
     grid-template-rows: minmax(280px, 1fr) 215px auto;
   }
 
@@ -902,7 +880,15 @@ onBeforeUnmount(() => {
 .right-column .spot-detail {
   flex: 1 1 0;
   min-height: 0;
+  overflow: hidden;
+}
+
+.spot-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .comparison {
@@ -1194,7 +1180,7 @@ onBeforeUnmount(() => {
     padding-block: 8px;
   }
 
-  .right-column .spot-detail > p {
+  .right-column .spot-detail-body > p {
     margin-block: 8px;
   }
 }
@@ -1267,12 +1253,17 @@ onBeforeUnmount(() => {
 .spot-action-button--review { color: #fff; background: #168dad; border-color: #168dad; }
 .spot-action-button--review:hover { background: #0f7899; border-color: #0f7899; }
 .spot-action-button--ignore:hover { color: #176f87; background: #edf8fa; border-color: #85bfce; }
+.spot-action-button--delete { color: #b83f48; border-color: #dca5aa; background: #fff; }
+.spot-action-button--delete:hover { color: #fff; background: #b83f48; border-color: #b83f48; box-shadow: 0 2px 8px #b83f4832; }
 .analysis-actions .spot-action-button { height: 34px; padding: 0 13px; border-radius: 5px; font-size: 13px; font-weight: 700; }
 .analysis-actions .spot-action-button--ignore:not(:disabled) { color: #fff; background: #526f7e; border-color: #526f7e; }
 .analysis-actions .spot-action-button--ignore { width: 82px; padding: 0 10px; }
 .analysis-actions .spot-action-button:not(:disabled):hover { filter: brightness(.88); }
 .analysis-actions .spot-action-button:disabled { color: #6e8590; background: #e6edef; border-color: #c0d0d7; opacity: 1; cursor: not-allowed; transform: none; box-shadow: none; }
 .spot-detail > header { flex: 0 0 46px; height: 46px; min-height: 46px; padding: 0 14px; color: #173c54; }
+.spot-detail-actions { display: flex; align-items: center; gap: 8px; }
+.spot-detail-actions .spot-action-button { height: 30px; padding: 0 10px; font-size: 13px; }
+.spot-detail-actions .spot-action-button:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; transform: none; }
 .spot-row em.status-4 { color: #657d88; background: #eaf0f3; }
 
 .spot-action-dialog {
@@ -1304,7 +1295,7 @@ onBeforeUnmount(() => {
 .spot-action-dialog > footer .spot-action-dialog__confirm { color: #fff; border-color: #607e8b; background: #607e8b; }
 .spot-action-dialog--ignore > footer .spot-action-dialog__confirm { border-color: #607e8b; background: #607e8b; }
 .spot-action-dialog > footer button:disabled { opacity: .48; cursor: not-allowed; }
-.spot-detail > .detail-load-error { margin: 10px 14px 0; padding: 8px 10px; color: #a33d49; background: #fff0f2; border-radius: 4px; }
+.spot-detail-body > .detail-load-error { margin: 10px 14px 0; padding: 8px 10px; color: #a33d49; background: #fff0f2; border-radius: 4px; }
 
 /* 与场景异常识别页保持一致的字号层级，避免大屏下文字过小。 */
 .panel > header b,
@@ -1331,7 +1322,7 @@ onBeforeUnmount(() => {
   padding-block: 10px;
   font-size: 14px;
 }
-.spot-detail > p {
+.spot-detail-body > p {
   padding: 12px;
   font-size: 13px;
 }
@@ -1340,5 +1331,60 @@ onBeforeUnmount(() => {
 .stat-grid span,
 .stat-grid small { font-size: 13px; }
 .stat-grid .heading-actions button { font-size: 14px; }
+
+/* 列表与详情可以分别收成贴边的窄条，把中间地图/分析空间让出来。 */
+.review-layout {
+  transition: grid-template-columns .28s cubic-bezier(.22, 1, .36, 1);
+}
+.review-layout.is-list-collapsed { --spot-list-width: 48px; }
+.review-layout.is-detail-collapsed { --spot-detail-width: 48px; }
+.spot-list-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.spot-detail-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.spot-detail-heading b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .general-review .review-layout.is-list-collapsed .spot-list > header {
+  justify-content: center;
+  padding-inline: 0;
+}
+#app .general-review .review-layout.is-list-collapsed .spot-list > header > b,
+#app .general-review .review-layout.is-list-collapsed .spot-list-header-tools > span {
+  display: none;
+}
+#app .general-review .review-layout.is-list-collapsed .spot-list-header-tools {
+  margin: 0;
+  gap: 0;
+}
+#app .general-review .review-layout.is-list-collapsed .spot-list > :not(header) {
+  display: none;
+}
+#app .general-review .review-layout.is-detail-collapsed .right-column {
+  overflow: hidden;
+}
+#app .general-review .review-layout.is-detail-collapsed .spot-detail > header {
+  justify-content: center;
+  padding-inline: 0;
+}
+#app .general-review .review-layout.is-detail-collapsed .spot-detail-heading b,
+#app .general-review .review-layout.is-detail-collapsed .spot-detail-actions,
+#app .general-review .review-layout.is-detail-collapsed .spot-detail-body {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-layout { transition: none; }
+}
 
 </style>

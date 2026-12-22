@@ -16,6 +16,7 @@ let monitorRead = async (_page, _dept, scene) => ({ records: [{ id: '2', name: '
 
 // 监测任务的范围保存在关联专题对象上；任务自身几何接口通常为空。
 let taskGeometryAnyway = true
+let allowEntry = true
 let rangeCalls = []
 let detailCalls = []
 const emptyCollection = { type: 'FeatureCollection', features: [] }
@@ -67,12 +68,16 @@ const deps = {
   '@/styles/land-supervision.scss': {},
 }
 
-deps['@/composables/useTaskWorkbenchAccess'] = { useTaskWorkbenchAccess: () => Vue.computed(() => true) }
+deps['@/composables/useTaskWorkbenchAccess'] = {
+  useTaskWorkbenchAccess: () => Vue.computed(() => true),
+  useMonitorSceneWorkbenchAccess: () => Vue.computed(() => true),
+  canManageMonitorTask: async id => allowEntry && id !== 'denied',
+}
 deps['@/utils/monitor-scene'] = loadTs('src/utils/monitor-scene.ts')
 deps['@/utils/reclamation-monitor-status'] = loadTs('src/utils/reclamation-monitor-status.ts')
 
 const source = readFileSync('src/views/SceneTaskMapView.vue', 'utf8')
-  .replace('</script>', 'defineExpose({ tasks, error, geometryWarning, choose, selected, focus, openTask, comparison, beforeId, afterId, compareChosen })\n</script>')
+  .replace('</script>', 'defineExpose({ tasks, error, entryError, openingTaskId, geometryWarning, choose, selected, focus, openTask, comparison, beforeId, afterId, compareChosen })\n</script>')
 const code = ts.transpileModule(compileScript(parse(source).descriptor, { id: 'map-test' }).content, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 const mod = { exports: {} }
 new Function('require', 'module', 'exports', code)(id => { if (!(id in deps)) throw Error(id); return deps[id] }, mod, mod.exports)
@@ -94,10 +99,14 @@ for (const [scene, id] of [['FOREST_LAW_ENFORCE', '1'], ['LAND_SUPPLY_POST_SUPER
   const firstFocus = vm.focus
   vm.choose(id)
   assert.notEqual(vm.focus, firstFocus, 'reselecting a task requests map zoom again')
-  vm.openTask(vm.selected)
+  await vm.openTask(vm.selected)
   assert.equal(calls.at(-1).params.taskId, id)
   app.unmount()
 }
+
+assert.match(source, /<div v-for="item in visible" :key="item\.id" class="land-task-item"[\s\S]*?class="land-task-select"[\s\S]*?v-if="supply&&canEnterTasks"[\s\S]*?class="land-task-enter"[\s\S]*?进入工作台/, '监测任务把进入工作台放在每条任务信息行内')
+assert.match(source, /<footer v-if="!supply">/, '复垦和供后不再在选中卡片中保留工作台按钮')
+assert.match(source, /await canManageMonitorTask\(id,String\(user\.currentUser\?\.id\|\|''\),user\.currentUser\?\.role,user\.activeDeptId,scene,user\.isActiveDepartmentAdmin\)/, '点击行内入口时仍逐任务校验权限')
 
 const pages = []
 monitorRead = async page => {
@@ -138,6 +147,14 @@ assert.equal(fallbackVm.tasks[0].statusName, '待执行', '状态由监测详情
 assert.equal(fallbackVm.tasks[0].topicObjectId, 'range-9', '关联对象由监测详情回填')
 fallbackVm.choose('9')
 assert.ok(fallbackVm.focus, '选中后应能定位到回退得到的范围')
+allowEntry = false
+const beforeDenied = calls.length
+await fallbackVm.openTask(fallbackVm.tasks[0])
+assert.equal(calls.length, beforeDenied, '入口复核不通过时不能进入工作台')
+assert.match(fallbackVm.entryError, /无权进入/)
+allowEntry = true
+await fallbackVm.openTask(fallbackVm.tasks[0])
+assert.equal(calls.at(-1).params.taskId, '9', '入口复核通过后进入对应任务的工作台')
 fallbackApp.unmount()
 
 console.log('PASS: forestry and supply scene task maps load ranges and open the selected workbench')

@@ -5,6 +5,7 @@ import { getDepartmentList } from '@/api/account-management'
 import { useUserStore } from '@/stores/user'
 import { formatBeijingDateTime } from '@/utils/date-time'
 import { getMetadataOptions, type MetadataOption } from '@/api/metadata'
+import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
 import {
   addMapService,
   deleteMapService,
@@ -112,6 +113,8 @@ const editorOpen = ref(false)
 const editorMode = ref<EditorMode>('add')
 const originalTopicCode = ref('')
 const statusConfirm = ref<{ service: MapServiceItem; nextStatus: 0 | 1; kind: 'home' | 'master' }>()
+const deleteTarget = ref<MapServiceItem>()
+const deleteBusy = ref(false)
 const editorTitle = computed(() => ({ add: '新增地图服务', edit: '编辑地图服务', view: '地图服务详情' })[editorMode.value])
 const form = reactive({ id: '' as string | number, name: '', serviceUrl: '', type: '', dataType: '', topicCode: '', regionCode: '', mapPeriod: '', originalPeriod: '', sort: 0, serviceTime: '', dateOnly: true, status: 1, masterStatus: 1, preset: 0, remark: '', createTime: '', updateTime: '', departmentScope: 'all' as DepartmentScope, deptIds: [] as string[], deptNames: [] as string[] })
 function findRegionPath(options: RegionOption[], code: string): RegionOption[] | undefined {
@@ -490,17 +493,28 @@ async function confirmToggleService() {
   }
 }
 
-async function removeService(row: MapServiceItem) {
-  if (!window.confirm(`确认删除地图服务“${row.name}”吗？已被业务关联时后端可能拒绝删除。`)) return
-  busy.value = true
+function removeService(row: MapServiceItem) {
+  if (busy.value || deleteBusy.value) return
+  errorMessage.value = ''
+  notice.value = ''
+  deleteTarget.value = row
+}
+async function confirmDeleteService() {
+  const row = deleteTarget.value
+  if (!row || deleteBusy.value || busy.value) return
+  deleteBusy.value = true
+  errorMessage.value = ''
+  notice.value = ''
   try {
     await deleteMapService(row.id)
+    deleteTarget.value = undefined
     showSuccess('地图服务已删除')
     await loadServices(true)
   } catch (error) {
+    deleteTarget.value = undefined
     showError(error)
   } finally {
-    busy.value = false
+    deleteBusy.value = false
   }
 }
 
@@ -508,6 +522,7 @@ onMounted(async () => { void loadPeriods(); await Promise.all([loadDepartments()
 watch(() => user.activeDeptId, () => {
   services.value = []
   editorOpen.value = false
+  deleteTarget.value = undefined
   void loadServices()
 })
 </script>
@@ -516,6 +531,9 @@ watch(() => user.activeDeptId, () => {
   <div class="map-service-panel">
     <OperationToast v-model="notice" type="success" />
     <OperationToast v-model="errorMessage" type="error" />
+    <StatusConfirmDialog :open="!!deleteTarget" action="delete" subject="地图服务" :target="deleteTarget?.name || ''"
+      description="删除后该地图服务将不再可用；若仍被业务关联，后端可能拒绝删除，请先解除关联。" :busy="deleteBusy"
+      @cancel="deleteTarget = undefined" @confirm="confirmDeleteService" />
     <div v-if="metadataError" class="service-enum-warning" role="status">{{ metadataError }} <button type="button" @click="loadMapEnums">重试</button></div>
     <div v-if="topicError" class="service-enum-warning" role="status">{{ topicError }} <button type="button" @click="loadTopics">重试</button></div>
 
