@@ -47,3 +47,35 @@ export function useTaskWorkbenchAccess(taskId: ComputedRef<string | undefined>, 
   }, { immediate: true })
   return computed(() => allowed.value)
 }
+
+/**
+ * 监测专题总览把入口放在每条任务上：同一部门、同一场景内的任务由同一负责人办理，
+ * 因此按部门与场景判定一次入口权限。点击进入时仍会逐任务校验，路由守卫也会兜底。
+ */
+export function useMonitorSceneWorkbenchAccess(sceneCode: ComputedRef<string | undefined>) {
+  const user = useUserStore()
+  const allowed = ref(false)
+  let version = 0
+  watch([
+    () => user.currentUser?.id,
+    () => user.currentUser?.role,
+    () => user.activeDeptId,
+    () => user.isActiveDepartmentAdmin,
+    () => sceneCode?.value,
+  ], async ([userId, role, deptId, departmentAdmin, scene], _old, onCleanup) => {
+    const request = ++version
+    allowed.value = false
+    onCleanup(() => { version++ })
+    if (!userId || !isMonitorScene(scene)) return
+    if (role === 'ADMIN' || (deptId && departmentAdmin)) { allowed.value = true; return }
+    if (!deptId) return
+    const code = String(scene).trim().toUpperCase()
+    try {
+      const assignees = await getBizSceneAssignees(String(deptId), code)
+      if (request === version) allowed.value = assignees.some(item => String(item.sceneCode || '').trim().toUpperCase() === code
+        && (!item.deptId || String(item.deptId) === String(deptId))
+        && String(item.assigneeId || '') === String(userId))
+    } catch { /* 负责人校验失败时保持不可进入 */ }
+  }, { immediate: true })
+  return computed(() => allowed.value)
+}

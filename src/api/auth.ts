@@ -33,6 +33,8 @@ export interface DepartmentOption {
   deptId: string
   deptName: string
   deptCode?: string
+  /** 部门层级信息。接口未提供时按平铺部门展示。 */
+  parentId?: string
 }
 
 export async function getLoginPublicKey() {
@@ -67,13 +69,34 @@ export async function getMyDepartments() {
  * ADMIN 可读取全部已启用部门，用于把前端的两个业务入口映射到真实部门 ID。
  * 不在前端写死部门 ID，避免测试、生产环境的主键不一致。
  */
+interface RawDepartmentOption {
+  id: string | number
+  name: string
+  code?: string | null
+  parentId?: string | number | null
+  children?: RawDepartmentOption[]
+}
+
+/** 兼容平铺 parentId 和嵌套 children 两种部门层级返回，并统一为字符串 ID。 */
+function normalizeDepartmentOptions(items: RawDepartmentOption[], inheritedParentId = ''): DepartmentOption[] {
+  return items.flatMap((item) => {
+    const deptId = String(item.id)
+    const rawParentId = item.parentId != null && String(item.parentId) !== '' && String(item.parentId) !== '0'
+      ? String(item.parentId)
+      : inheritedParentId
+    const normalized: DepartmentOption = {
+      deptId,
+      deptName: item.name,
+      deptCode: item.code ?? undefined,
+      ...(rawParentId && rawParentId !== '0' ? { parentId: rawParentId } : {}),
+    }
+    return [normalized, ...normalizeDepartmentOptions(item.children || [], deptId)]
+  })
+}
+
 export async function getDepartmentOptions(): Promise<DepartmentOption[]> {
-  const options = await apiClient.post<never, Array<{ id: string | number; name: string; code?: string }>>('/v1/dept/options', {})
-  return options.map((item) => ({
-    deptId: String(item.id),
-    deptName: item.name,
-    deptCode: item.code,
-  }))
+  const options = await apiClient.post<never, RawDepartmentOption[]>('/v1/dept/options', {})
+  return normalizeDepartmentOptions(Array.isArray(options) ? options : [])
 }
 
 export async function switchDepartment(targetDeptId?: string) {

@@ -12,7 +12,6 @@
 #app .general-review > .stat-grid { margin-bottom: 0; }
 
 #app .global-live-cruise:not(.is-fullscreen) { padding: 10px; gap: var(--ui-panel-gap); }
-#app .global-live-cruise .overview-main { gap: var(--ui-panel-gap); }
 
 #app :is(.collection-page, .algorithm-page .repository-main, .ledger, .facility-dashboard) { padding: 10px; }
 #app .algorithm-page .repository-main { gap: var(--ui-panel-gap); }

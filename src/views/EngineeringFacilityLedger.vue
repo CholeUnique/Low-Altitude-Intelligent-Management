@@ -7,6 +7,7 @@ import FacilityEditDialog from '@/components/FacilityEditDialog.vue'
 import FacilityReportDialog from '@/components/FacilityReportDialog.vue'
 import FacilityQrcodeDialog from '@/components/FacilityQrcodeDialog.vue'
 import FacilityDetailDialog from '@/components/FacilityDetailDialog.vue'
+import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
 import { useRouter } from 'vue-router'
 import { facilityStatisticDestination } from '@/utils/facility-navigation'
 import { FACILITIES_TOPIC_ID } from '@/stores/geographic-topics'
@@ -67,7 +68,11 @@ function afterSaved() { editOpen.value = false; editRecord.value = undefined; vo
 function openReport(record: FacilityRecord) { reportRecord.value = record }
 function openQrcode(record: FacilityRecord) { qrcodeRecord.value = record }
 function afterReported() { void loadContext(); void loadPage() }
-function askDelete(record: FacilityRecord) { deleteError.value = ''; pendingDelete.value = record }
+function askDelete(record: FacilityRecord) {
+  if (deleteBusy.value) return
+  deleteError.value = ''
+  pendingDelete.value = record
+}
 async function confirmDelete() {
   const record = pendingDelete.value, deptId = user.activeDeptId
   if (!record || !deptId || deleteBusy.value) return
@@ -77,7 +82,7 @@ async function confirmDelete() {
     if ((page.value?.records.length || 0) === 1 && pageNum.value > 1) pageNum.value--
     pendingDelete.value = undefined
     await Promise.all([loadContext(), loadPage()])
-  } catch (e) { deleteError.value = message(e) }
+  } catch (e) { pendingDelete.value = undefined; deleteError.value = message(e) }
   finally { deleteBusy.value = false }
 }
 const tableWrap = ref<HTMLElement>()
@@ -88,6 +93,7 @@ watch(() => user.activeDeptId, () => { detailRecord.value = undefined; keyword.v
 <template>
   <section class="ledger">
     <div v-if="statsError" class="notice" role="alert">统计加载失败：{{ statsError }} <button @click="loadContext">重试</button></div>
+    <OperationToast v-model="deleteError" type="error" />
     <div class="stats">
       <button v-for="item in [{name:'设施总数',value:statistics?.totalCount},{name:'正常',value:statistics?.normalCount},{name:'异常',value:statistics?.abnormalCount},{name:'核查中',value:statistics?.checkingCount},{name:'废弃',value:statistics?.discardedCount}]" :key="item.name" type="button" :aria-label="`${item.name}，查看${facilityStatisticDestination(item.name)?.name}`" @click="openStatistic(item.name)"><span>{{ item.name }}</span><strong>{{ statsLoading ? '—' : item.value ?? '—' }}</strong></button>
     </div>
@@ -103,7 +109,7 @@ watch(() => user.activeDeptId, () => { detailRecord.value = undefined; keyword.v
     <FacilityReportDialog v-if="reportRecord && user.activeDeptId" :key="`report-${reportRecord.id}`" :record="reportRecord" :dept-id="user.activeDeptId" @close="reportRecord = undefined" @reported="afterReported" />
     <FacilityQrcodeDialog v-if="qrcodeRecord && user.activeDeptId" :key="`qrcode-${qrcodeRecord.id}`" :record="qrcodeRecord" :dept-id="user.activeDeptId" @close="qrcodeRecord = undefined" />
     <FacilityEditDialog v-if="editOpen && user.activeDeptId" :key="editRecord ? `edit-${editRecord.id}` : 'add'" :dept-id="user.activeDeptId" :record="editRecord" :type-options="typeOptions" @close="editOpen = false; editRecord = undefined" @saved="afterSaved" />
-    <div v-if="pendingDelete" class="delete-backdrop" @click.self="!deleteBusy && (pendingDelete = undefined)"><section class="delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-facility-title"><h2 id="delete-facility-title">确认删除设施</h2><p>确定删除“{{ pendingDelete.name || pendingDelete.facilityNo || '未命名设施' }}”吗？此操作无法恢复。</p><p v-if="deleteError" class="delete-error" role="alert">{{ deleteError }}</p><footer><button type="button" :disabled="deleteBusy" @click="pendingDelete = undefined">取消</button><button type="button" class="danger-button" :disabled="deleteBusy" @click="confirmDelete">{{ deleteBusy ? '正在删除…' : '确认删除' }}</button></footer></section></div>
+    <StatusConfirmDialog :open="!!pendingDelete" action="delete" subject="设施" :target="pendingDelete ? pendingDelete.name || pendingDelete.facilityNo || '未命名设施' : ''" description="确认后该设施将被删除，此操作无法恢复；如存在未完结的问题处置任务，需先处理后再删除。" :busy="deleteBusy" @cancel="pendingDelete = undefined" @confirm="confirmDelete" />
   </section>
 </template>
 
@@ -114,7 +120,7 @@ watch(() => user.activeDeptId, () => { detailRecord.value = undefined; keyword.v
 .facility-map-link:hover, .facility-map-link:focus-visible { color: #65e7f5; border-bottom-color: currentColor; outline-offset: 3px; }
 .ledger .stats button { display: grid; gap: 12px; padding: 18px; text-align: left; font: inherit; border: 1px solid #285468; border-radius: 6px; background: #123447; }
 .ledger .stats button:hover { border-color: #558ba9; }
-.ledger{height:100%;overflow:hidden;display:flex;flex-direction:column;box-sizing:border-box;padding:24px;background:#0c2334;color:#d7edf3}.ledger header{flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px}.actions{display:flex;gap:8px;flex-wrap:wrap}.eyebrow{font-size:12px;color:#7ba9bb}.ledger h1{margin:8px 0;font-size:23px}.ledger p{margin:0;color:#8cb1c1;font-size:12px}.ledger button{cursor:pointer;border:1px solid #2384a2;border-radius:4px;background:#168eb2;color:#effcff;padding:8px 14px}.ledger button:disabled{opacity:.45;cursor:default}.ledger button.secondary{background:#123548;color:#bfe1ed;border-color:#346579}.stats{flex:none;display:grid;grid-template-columns:repeat(5,minmax(100px,1fr));gap:12px;margin-bottom:18px}.stats article{display:grid;gap:12px;padding:18px;border:1px solid #285468;border-radius:6px;background:#123447}.stats span{color:#95bdc9;font-size:12px}.stats strong{font-size:24px;color:#62d6df}.card{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid #285468;border-radius:6px;background:#102d40;overflow:hidden}.filters{flex:none;display:flex;gap:8px;padding:14px;border-bottom:1px solid #285468}.filters input,.filters select{min-width:0;border:1px solid #315a6e;border-radius:4px;background:#0a2231;color:#d7edf3;padding:8px;font:inherit;font-size:12px}.filters input{flex:1}.filters select{width:150px}.notice{padding:10px 14px!important;color:#ffb9a8!important;font-size:12px}.notice button,.empty button{padding:2px 6px;background:transparent;border:0;color:#6ed8e8}.table-wrap{flex:1;min-height:0;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}th,td{padding:13px 14px;text-align:left;border-bottom:1px solid #234557}th{color:#8cb9c7;font-weight:500;background:#0c2637}td{color:#d2e8ec}.row-actions{display:flex;gap:6px;flex-wrap:wrap}.ledger .row-actions .text-action{padding:4px 7px;border-color:#39768c;background:#123b4c;color:#9ce4ed;font-size:12px}.ledger .row-actions .text-action.danger{border-color:#8a4d48;background:#482d31;color:#ffb6ad}.empty{text-align:center;padding:48px 16px;color:#98b8c5;font-size:13px}footer{flex:none;display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:12px 14px;color:#9abdc9;font-size:12px}footer button{padding:5px 10px!important}.delete-backdrop{position:fixed;z-index:1000;inset:0;display:grid;place-items:center;padding:24px;background:#00131bbd}.delete-dialog{width:min(430px,95vw);border:1px solid #6c5554;border-radius:8px;background:#123242;box-shadow:0 18px 52px #000a}.delete-dialog h2{margin:0;padding:18px 20px;border-bottom:1px solid #456170;font-size:20px}.delete-dialog p{margin:0;padding:17px 20px;color:#c4dde3;font-size:14px;line-height:1.7}.delete-dialog .delete-error{padding-top:0;color:#ffafa4}.delete-dialog footer{padding:14px 20px;border-top:1px solid #456170}.delete-dialog .danger-button{border-color:#a45048;background:#9a3d37;color:#fff}@media(max-width:800px){.stats{grid-template-columns:repeat(2,1fr)}.filters{flex-wrap:wrap}.filters input{flex-basis:100%}}
+.ledger{height:100%;overflow:hidden;display:flex;flex-direction:column;box-sizing:border-box;padding:24px;background:#0c2334;color:#d7edf3}.ledger header{flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px}.actions{display:flex;gap:8px;flex-wrap:wrap}.eyebrow{font-size:12px;color:#7ba9bb}.ledger h1{margin:8px 0;font-size:23px}.ledger p{margin:0;color:#8cb1c1;font-size:12px}.ledger button{cursor:pointer;border:1px solid #2384a2;border-radius:4px;background:#168eb2;color:#effcff;padding:8px 14px}.ledger button:disabled{opacity:.45;cursor:default}.ledger button.secondary{background:#123548;color:#bfe1ed;border-color:#346579}.stats{flex:none;display:grid;grid-template-columns:repeat(5,minmax(100px,1fr));gap:12px;margin-bottom:18px}.stats article{display:grid;gap:12px;padding:18px;border:1px solid #285468;border-radius:6px;background:#123447}.stats span{color:#95bdc9;font-size:12px}.stats strong{font-size:24px;color:#62d6df}.card{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid #285468;border-radius:6px;background:#102d40;overflow:hidden}.filters{flex:none;display:flex;gap:8px;padding:14px;border-bottom:1px solid #285468}.filters input,.filters select{min-width:0;border:1px solid #315a6e;border-radius:4px;background:#0a2231;color:#d7edf3;padding:8px;font:inherit;font-size:12px}.filters input{flex:1}.filters select{width:150px}.notice{padding:10px 14px!important;color:#ffb9a8!important;font-size:12px}.notice button,.empty button{padding:2px 6px;background:transparent;border:0;color:#6ed8e8}.table-wrap{flex:1;min-height:0;overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}th,td{padding:13px 14px;text-align:left;border-bottom:1px solid #234557}th{color:#8cb9c7;font-weight:500;background:#0c2637}td{color:#d2e8ec}.row-actions{display:flex;gap:6px;flex-wrap:wrap}.ledger .row-actions .text-action{padding:4px 7px;border-color:#39768c;background:#123b4c;color:#9ce4ed;font-size:12px}.ledger .row-actions .text-action.danger{border-color:#8a4d48;background:#482d31;color:#ffb6ad}.empty{text-align:center;padding:48px 16px;color:#98b8c5;font-size:13px}footer{flex:none;display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:12px 14px;color:#9abdc9;font-size:12px}footer button{padding:5px 10px!important}@media(max-width:800px){.stats{grid-template-columns:repeat(2,1fr)}.filters{flex-wrap:wrap}.filters input{flex-basis:100%}}
 </style>
 <style scoped>
 .filters{display:grid;grid-template-columns:minmax(150px,1.5fr) minmax(110px,1fr) minmax(110px,1fr) auto auto auto;align-items:center;gap:10px}

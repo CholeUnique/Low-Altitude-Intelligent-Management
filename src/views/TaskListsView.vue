@@ -6,6 +6,9 @@ import TaskCenterLayout from '@/layouts/TaskCenterLayout.vue'
 import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
 import TaskRangeThumbnail from '@/components/TaskRangeThumbnail.vue'
 import TaskWorkflowProgress from '@/components/task-center/TaskWorkflowProgress.vue'
+import OperationToast from '@/components/OperationToast.vue'
+import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
+import { deleteAdminResource } from '@/api/admin-resources'
 import { collectPages } from '@/api/pagination'
 import { getTaskWorkflow } from '@/api/task-workflow'
 import { monitorDetail } from '@/api/monitor'
@@ -24,6 +27,12 @@ import { facilityTaskGeometry, isFacilityTask } from '@/utils/facility-task'
 const router = useRouter()
 const route = useRoute()
 const user = useUserStore()
+const actionNotice = ref('')
+const actionError = ref('')
+const deleteTarget = ref<GovernanceTask>()
+const deleteBusy = ref(false)
+/** 任务列表允许系统管理员和当前部门管理员删除任务；普通用户不显示删除入口。 */
+const canDeleteTasks = computed(() => user.currentUser?.role === 'ADMIN' || user.isActiveDepartmentAdmin)
 const keyword = ref('')
 const status = ref<GovernanceTaskStatus | ''>('')
 const priority = ref<number | ''>('')
@@ -366,6 +375,34 @@ async function loadHandlers(deptId?: string) {
 function openTask(task: GovernanceTask) {
   router.push(`/tasks/${task.id}`)
 }
+function requestDeleteTask(task: GovernanceTask) {
+  if (!canDeleteTasks.value || deleteBusy.value || taskLoading.value) return
+  actionNotice.value = ''
+  actionError.value = ''
+  deleteTarget.value = task
+}
+function cancelDeleteTask() {
+  if (!deleteBusy.value) deleteTarget.value = undefined
+}
+async function confirmDeleteTask() {
+  const task = deleteTarget.value
+  if (!task || deleteBusy.value || !canDeleteTasks.value) return
+  deleteBusy.value = true
+  actionNotice.value = ''
+  actionError.value = ''
+  try {
+    // 走管理后台的删除接口：逻辑删除并写入删除人/删除时间，任务才会进入可恢复的回收站。
+    await deleteAdminResource('task', String(task.id), String(task.deptId || selectedDeptId.value || user.activeDeptId || ''))
+    deleteTarget.value = undefined
+    actionNotice.value = `任务“${task.name}”已移入回收站`
+    await loadTasks()
+  } catch (reason) {
+    deleteTarget.value = undefined
+    actionError.value = reason instanceof Error ? reason.message : '删除任务失败，请稍后重试。'
+  } finally {
+    deleteBusy.value = false
+  }
+}
 function applyFilters() {
   keyword.value = draftFilters.keyword; status.value = draftFilters.status; priority.value = draftFilters.priority
   sceneFilter.value = draftFilters.sceneFilter; parentDeptId.value = draftFilters.parentDeptId; childDeptId.value = draftFilters.childDeptId; handlerFilter.value = draftFilters.handlerFilter
@@ -418,6 +455,8 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
 
 <template>
   <TaskCenterLayout hide-heading class="task-list-page" title="任务列表" :subtitle="`${user.organization.name} · ${sceneFilter ? selectedScene?.name || '已选场景' : '全部场景'}`">
+    <OperationToast v-model="actionNotice" type="success" />
+    <OperationToast v-model="actionError" type="error" />
     <section class="task-filters">
       <label class="search-filter">
         <span class="search-box"><i class="search-box__icon" aria-hidden="true"></i><input aria-label="搜索任务" class="ui-filter-search" v-model="draftFilters.keyword" placeholder="任务名称、编号" @keyup.enter="applyFilters" /></span>
@@ -458,7 +497,7 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
             <i v-else class="range-thumb range-thumb--empty" :title="taskRangePreviewLoading ? '正在读取真实任务范围' : '暂无任务范围'">{{ taskRangePreviewLoading ? '…' : '—' }}</i>
           </span>
           <span><template v-if="isMonitorScene(task.sceneCode)"><TaskWorkflowProgress v-if="monitorStates[task.id] && monitorStates[task.id] !== 'unavailable' && monitorStates[task.id] !== 'error'" :task="monitorProgressTask(task)" compact /><span v-else>{{ monitorStateLabel(task) }}</span></template><TaskWorkflowProgress v-else :task="listDisplayTask(task)" compact /></span>
-          <span class="task-actions"><button @click="openTask(task)">查看</button></span>
+          <span class="task-actions"><button type="button" @click="openTask(task)">查看</button><button v-if="canDeleteTasks" type="button" class="task-action-delete" :disabled="deleteBusy || taskLoading" title="移入回收站" :aria-label="`删除任务 ${task.name}`" @click="requestDeleteTask(task)">删除</button></span>
         </div>
         <div v-if="taskLoading" class="empty-tasks">正在加载真实任务数据…</div>
         <div v-if="taskError" class="empty-tasks task-load-error">{{ taskError }}</div>
@@ -466,6 +505,7 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
       </div>
     </section>
     <footer class="task-pagination"><span class="page-record-count">共 <b>{{ taskTotal }}</b> 条记录　每页显示 <b>{{ requestPageSize }}</b> 条</span><div class="page-controls"><button :disabled="currentPage === 1" @click="setPage(currentPage - 1)">‹</button><template v-for="(item, index) in paginationItems" :key="`${item}-${index}`"><span v-if="item === 'ellipsis'">…</span><button v-else :class="{ active: currentPage === item }" @click="setPage(item)">{{ item }}</button></template><button :disabled="currentPage === pageCount" @click="setPage(currentPage + 1)">›</button><label>前往 <input v-model="gotoPage" inputmode="numeric" @keyup.enter="applyGoToPage" @blur="applyGoToPage" /> 页</label></div></footer>
+    <StatusConfirmDialog :open="!!deleteTarget" action="delete" subject="任务" :target="deleteTarget ? `${deleteTarget.name}（${deleteTarget.taskNo}）` : ''" description="确认后该任务将移入回收站，可在后台「任务管理」中恢复；若任务已有成果数据，需先清理成果后才能删除。" :busy="deleteBusy" @cancel="cancelDeleteTask" @confirm="confirmDeleteTask" />
   </TaskCenterLayout>
 </template>
 

@@ -110,8 +110,10 @@ onBeforeUnmount(() => { requestVersion++; optionsVersion++ })
         <FilterDateRange :model-value="[filters.startTime, filters.endTime]" @update:model-value="([start = '', end = '']) => { filters.startTime = start; filters.endTime = end }" with-time />
         <button type="submit">查询</button><button type="button" @click="reset">重置</button>
       </form>
-      <p v-if="optionsLoading" class="logs-options-hint" role="status">正在读取全部日志的筛选选项…</p>
-      <p v-else-if="optionsError" class="logs-error" role="alert">筛选选项读取不完整：{{ optionsError }} <button type="button" @click="loadAllOptions">重试</button></p>
+      <Transition name="logs-options-toast">
+        <div v-if="optionsLoading" class="logs-options-toast" role="status"><i aria-hidden="true"></i>正在读取全部日志的筛选选项…</div>
+      </Transition>
+      <p v-if="optionsError" class="logs-error" role="alert">筛选选项读取不完整：{{ optionsError }} <button type="button" @click="loadAllOptions">重试</button></p>
       <p v-if="error" class="logs-error" role="alert">{{ error }}</p>
       <div ref="tableWrap" :aria-busy="loading" class="logs-table-wrap logs-panel"><table data-record-table="logs"><thead><tr><th>操作时间</th><th>模块</th><th>操作类型</th><th>操作对象</th><th>操作人</th><th>IP</th><th>结果</th><th>详情</th></tr></thead>
         <tbody><tr v-for="row in records" :key="String(row.id)"><td>{{ row.createTime ? formatBeijingDateTime(row.createTime) : '—' }}</td><td :title="row.module">{{ moduleLabel(row) }}</td><td :title="row.operateType">{{ operationLabel(row) }}</td><td>{{ row.targetDesc || row.targetId || '—' }}</td><td>{{ row.operatorName || '—' }}</td><td>{{ row.operatorIp || '—' }}</td><td>{{ row.success === true || row.success === 1 ? '成功' : row.success === false || row.success === 0 ? '失败' : '—' }}</td><td><button class="logs-link" type="button" @click="selected = row">查看</button></td></tr></tbody>
@@ -122,7 +124,8 @@ onBeforeUnmount(() => { requestVersion++; optionsVersion++ })
 </template>
 
 <style scoped>
-.logs-options-hint{margin:8px 12px;color:#7896a6;font-size:12px}.logs-filters :deep(.el-select){flex:1 1 135px;min-width:110px}.logs-filters :deep(.el-select__wrapper){min-height:36px;background:#081e2d;box-shadow:0 0 0 1px #24516a inset}.logs-filters :deep(.el-select__selected-item),.logs-filters :deep(.el-select__placeholder){color:#b9d5e1}.logs-filters :deep(.el-select__input){color:#d6e8ef}
+.logs-filters :deep(.el-select){flex:1 1 135px;min-width:110px}.logs-filters :deep(.el-select__wrapper){min-height:36px;background:#081e2d;box-shadow:0 0 0 1px #24516a inset}.logs-filters :deep(.el-select__selected-item),.logs-filters :deep(.el-select__placeholder){color:#b9d5e1}.logs-filters :deep(.el-select__input){color:#d6e8ef}
+.logs-options-toast{position:fixed;z-index:950;left:50%;bottom:24px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px 16px;color:#c9e7f2;background:#0e2c40;border:1px solid #2a6d89;border-radius:999px;box-shadow:0 10px 26px #00101880;font-size:12px;line-height:1.4;white-space:nowrap;pointer-events:none}.logs-options-toast>i{width:12px;height:12px;flex:none;border:2px solid #45c6df;border-right-color:transparent;border-radius:50%;animation:logs-options-spin .8s linear infinite}.logs-options-toast-enter-active,.logs-options-toast-leave-active{transition:opacity .15s ease,transform .15s ease}.logs-options-toast-enter-from,.logs-options-toast-leave-to{opacity:0;transform:translate(-50%,8px)}@keyframes logs-options-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.logs-options-toast>i{animation:none}}
 .logs-page {
   display: flex;
   flex-direction: column;

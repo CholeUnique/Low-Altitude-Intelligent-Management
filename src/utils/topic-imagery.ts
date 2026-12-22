@@ -25,6 +25,16 @@ export function topicImageIds(image: TopicImage) {
   return (image.periodServices || [image]).map(item => String(item.id))
 }
 
+/** 叠加影像列表统一显示：分组只看所属期和幅数，单幅仍显示服务名。 */
+export function topicImageLabel(image: TopicImage) {
+  if (!image.periodServices?.length) return image.name
+  return `${image.mapPeriod?.trim() || '影像组'} · 共${image.periodServices.length}幅`
+}
+
+export function topicImageSearchText(image: TopicImage) {
+  return [topicImageLabel(image), image.name, ...(image.periodServices || []).map(item => item.name)].join(' ').toLowerCase()
+}
+
 export function selectedPeriods(options: TopicImage[], ids: Array<string | number>) {
   const byId = new Map<string, string>()
   for (const option of options) {

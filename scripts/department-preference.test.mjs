@@ -27,7 +27,7 @@ const compiled=compileScript(parse(readFileSync('src/views/LoginView.vue','utf8'
 const component=load(compiled,{
   vue:Vue,'vue-router':{useRouter:()=>({replace:async()=>{}}),useRoute:()=>({query:{}})},'@/stores/user':{useUserStore:()=>user},
   '@/api/auth':{loginWithPassword:async()=>({accessToken:'login-token',expiresIn:3600,activeDeptId:'agri',userInfo:profile}),getCurrentUser:async()=>profile,getMyDepartments:async()=>profile.deptList,getDepartmentOptions:async()=>{if(rejectOptions)throw Error('unknown error');return departments},switchDepartment:async id=>{switches.push(id);if(rejectSwitch)throw Error('暂不可用');return {accessToken:'scoped-token',expiresIn:3600,activeDeptId:id}}},
-  '@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/access-control':{firstAccessiblePath:()=>'/dashboard'},'@/utils/user-role':roles,'@/utils/department-preference':preference,
+  '@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/access-control':{firstAccessiblePath:()=>'/dashboard'},'@/utils/user-role':roles,'@/utils/department-preference':preference,'@/utils/department-options':load(readFileSync('src/utils/department-options.ts','utf8')),
 }).default
 component.render=()=>null
 const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null})

@@ -11,6 +11,8 @@ import { readDatasetImages } from '@/api/land-shp-upload'
 import { selectedPeriods, topicImages } from '@/utils/topic-imagery'
 import LandShpUploadDialog from '@/components/land-supervision/LandShpUploadDialog.vue'
 import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
+import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
+import PanelCollapseToggle from '@/components/PanelCollapseToggle.vue'
 import TopicImageryDialog from '@/workspace-components/spot-identification/TopicImageryDialog.vue'
 import ManualSpotCreatePanel from '@/workspace-components/spot-identification/ManualSpotCreatePanel.vue'
 import RecognitionMapWindow from '@/components/land-supervision/RecognitionMapWindow.vue'
@@ -36,6 +38,7 @@ const user=useUserStore(),store=useLandSupervisionStore(),router=useRouter()
 const imageryRoot = ref<HTMLElement>()
 const imageryGroup = { root: imageryRoot, ...useMapFullscreen(imageryRoot) }
 const uploadOpen=ref(false),deleteOpen=ref(false)
+const listCollapsed=ref(false),detailCollapsed=ref(false)
 const warning=computed(()=>props.sceneCode===LAND_WARNING_SCENE)
 const services=ref<MapServiceItem[]>([]),types=ref<RecognitionAbnormalTypeOption[]>([])
 const records=ref<LandRecognitionItem[]>([]),active=ref<LandRecognitionItem>(),keyword=ref(''),status=ref<number|''>(''),pageNum=ref(1),total=ref(0)
@@ -137,6 +140,7 @@ function confirmImagery(before:string,after:string){
   if(!imageryDialog.value||busy.value||!warning.value||!canWrite.value||uncertain.value)return
   if(before===after||![before,after].every(id=>id&&services.value.some(service=>String(service.id)===id)))return
   imageryDialog.value=false
+  detailCollapsed.value=false
   beforeId.value=before
   afterId.value=after
   detailVersion++;active.value=undefined;taskSource.value=undefined;taskNameSource.value='';focus.value=undefined;editingId.value='';editingSource.value=undefined;draft.value=undefined;title.value='';description.value='';abnormalType.value='';foundTime.value='';drawing.value=false;view.value=undefined
@@ -169,6 +173,7 @@ function drawn(kind:'region'|'plot',polygon:GeoJSON.Polygon){
 }
 async function choose(item:LandRecognitionItem){
   if(busy.value||draft.value||drawing.value||creatingSpot.value)return
+  detailCollapsed.value=false
   const request=++detailVersion;active.value=item;error.value='';message.value=''
   try{const detail=await getLandRecognitionDetail({deptId:user.activeDeptId,id:item.id});if(request!==detailVersion||!alive)return;if(detail.sceneCode!==props.sceneCode)throw new Error('图斑所属场景不一致');active.value={...detail,area:detail.area??item.area};const shape=landPolygons(detail.boundaryGeoJson);if(shape)focus.value=shape;
     beforeId.value=afterId.value=''
@@ -221,7 +226,7 @@ async function deleteObject(){
   if(!active.value||busy.value||!canWrite.value)return
   busy.value=true;error.value=''
   try{await deleteUploadedLandObject(user.activeDeptId||'',props.sceneCode,active.value.id);active.value=undefined;focus.value=undefined;deleteOpen.value=false;await afterImport();message.value='上传图斑已删除，上传数据集可在上传窗口中单独删除。'}
-  catch(reason){error.value=reason instanceof Error?reason.message:'删除失败'}finally{busy.value=false}
+  catch(reason){deleteOpen.value=false;error.value=reason instanceof Error?reason.message:'删除失败'}finally{busy.value=false}
 }
 
 function discard(){const edited=!!editingId.value;creatingSpot.value=false;creationCoordinates.value=[];drawingPeriod.value=undefined;drawing.value=false;map.value?.stop();draft.value=undefined;editingId.value='';editingSource.value=undefined;uncertain.value=false;error.value='';message.value='';if(edited&&active.value)void choose(active.value);else if(!active.value&&records.value[0])void choose(records.value[0])}
@@ -238,12 +243,12 @@ onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
     <p v-if="!canWrite" class="land-error">{{ store.demo?'请退出交互演示后使用真实识别与创建功能。':'当前账号可查看；保存、审核及生成任务需专题分析权限。' }}</p>
     <TopicImageryDialog v-if="imageryDialog" :services="services" :before="beforeId" :after="afterId"
       @cancel="imageryDialog=false" @confirm="confirmImagery" />
-    <div class="land-recognition-layout">
-      <aside class="land-panel land-recognition-list"><header><h2>识别图斑</h2><span>{{ total }} 个</span></header><form class="land-recognition-search" @submit.prevent="search"><input v-model="keyword" placeholder="图斑名称、编号" aria-label="搜索识别图斑" /><button>搜索</button></form><ElSelect v-model="status" :loading="statusLoading" :disabled="loading||busy||!!draft||drawing||creatingSpot" @visible-change="prepareStatuses" :empty-values="[null,undefined]" class="system-select" popper-class="system-select-options" aria-label="图斑状态"><ElOption value="" label="全部状态"/><ElOption v-for="item in statuses" :key="item.value" :value="item.value" :label="item.label"/></ElSelect><div ref="recordPanel" class="land-recognition-records" :aria-busy="loading"><p v-if="loading">正在读取图斑…</p><p v-else-if="!records.length">{{ status!==''?'没有符合该状态的图斑。':warning?'暂无识别图斑，请选择影像并人工圈定。':'暂无已确认图斑，请上传已确认图斑 SHP。' }}</p><button v-for="item in records" :key="item.id" :class="{selected:active?.id===item.id}" :disabled="busy||creatingSpot||Boolean(draft)||drawing" @click="choose(item)"><b>{{ item.title }}</b><small>{{ sourceLabel(item) }} · {{ item.spotNo }}</small><span>{{ statusLabel(item) }} · {{ item.abnormalTypeDesc }}</span></button></div><footer class="land-pagination"><span class="page-record-count">共 <b>{{ total }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span><button :disabled="pageNum===1||loading" @click="pageNum--;loadPage(true)">上一页</button><span>{{ pageNum }}/{{ Math.max(1,Math.ceil(total/pageSize)) }}</span><button :disabled="pageNum*pageSize>=total||loading" @click="pageNum++;loadPage(true)">下一页</button></footer></aside>
+  <div class="land-recognition-layout" :class="{ 'is-list-collapsed': listCollapsed, 'is-detail-collapsed': detailCollapsed && !creatingSpot }">
+      <aside class="land-panel land-recognition-list"><header><h2>识别图斑</h2><div class="land-recognition-header-tools"><span>{{ total }} 个</span><PanelCollapseToggle side="left" label="识别图斑" :collapsed="listCollapsed" @toggle="listCollapsed = !listCollapsed" /></div></header><form class="land-recognition-search" @submit.prevent="search"><input v-model="keyword" placeholder="图斑名称、编号" aria-label="搜索识别图斑" /><button>搜索</button></form><ElSelect v-model="status" :loading="statusLoading" :disabled="loading||busy||!!draft||drawing||creatingSpot" @visible-change="prepareStatuses" :empty-values="[null,undefined]" class="system-select" popper-class="system-select-options" aria-label="图斑状态"><ElOption value="" label="全部状态"/><ElOption v-for="item in statuses" :key="item.value" :value="item.value" :label="item.label"/></ElSelect><div ref="recordPanel" class="land-recognition-records" :aria-busy="loading"><p v-if="loading">正在读取图斑…</p><p v-else-if="!records.length">{{ status!==''?'没有符合该状态的图斑。':warning?'暂无识别图斑，请选择影像并人工圈定。':'暂无已确认图斑，请上传已确认图斑 SHP。' }}</p><button v-for="item in records" :key="item.id" :class="{selected:active?.id===item.id}" :disabled="busy||creatingSpot||Boolean(draft)||drawing" @click="choose(item)"><b>{{ item.title }}</b><small>{{ sourceLabel(item) }} · {{ item.spotNo }}</small><span>{{ statusLabel(item) }} · {{ item.abnormalTypeDesc }}</span></button></div><footer class="land-pagination"><span class="page-record-count">共 <b>{{ total }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span><button :disabled="pageNum===1||loading" @click="pageNum--;loadPage(true)">上一页</button><span>{{ pageNum }}/{{ Math.max(1,Math.ceil(total/pageSize)) }}</span><button :disabled="pageNum*pageSize>=total||loading" @click="pageNum++;loadPage(true)">下一页</button></footer></aside>
       <main class="land-recognition-main">
         <nav class="land-recognition-tools" aria-label="违法用地识别操作">
           <button v-if="warning" class="primary" :disabled="busy||creatingSpot||drawing||Boolean(draft)||!canWrite||uncertain" @click="start('plot')"><Plus/>新增违法违规用地任务</button>
-          <button :disabled="busy||creatingSpot||drawing||Boolean(draft)||!canWrite" @click="uploadOpen=true"><Upload/>上传{{ warning?'疑似':'已确认' }}图斑 SHP</button>
+          <button :disabled="busy||creatingSpot||drawing||Boolean(draft)||!canWrite" @click="uploadOpen=true"><Upload/>上传{{ warning?'疑似':'已确认' }}图斑</button>
           <button :disabled="loading||busy||!!draft||drawing||creatingSpot" @click="loadPage()"><Refresh/>刷新</button>
           <button v-if="warning" disabled title="AI识别将在算法接入后开放">AI识别 · 待接入</button>
         </nav>
@@ -260,13 +265,16 @@ onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
         </div>
 
       </main>
-      <aside class="land-panel land-recognition-details"><ManualSpotCreatePanel v-if="creatingSpot" topic-mode :scene-code="sceneCode" fixed-scene :scenes="creationScenes" :dept-id="user.activeDeptId" :map-services="services" :initial-map-service-ids="creationMapServiceIds" :min-map-services="2" :drawing-available="!!beforeId&&!!afterId&&beforeId!==afterId" :drawing="drawing" :drawing-period="drawingPeriod" :coordinates="creationCoordinates" :submit-handler="persistNewSpot" :disabled="uncertain" @cancel-drawing="discard" @finish-drawing="finishCreationDrawing" @undo-point="undoCreationPoint" @clear-drawing="clearCreationDrawing" @created="newSpotCreated"/><template v-else><header><h2>{{ editingId?'编辑图斑边界':draft?'新建识别图斑':'图斑详情' }}</h2><button v-if="draft||uncertain" :disabled="busy" @click="discard">{{ uncertain?'结束本次保存':editingId?'取消编辑':'取消新增' }}</button><button v-else-if="active?.taskId" type="button" @click="openTaskDetail">任务详情</button></header>
+      <aside class="land-panel land-recognition-details"><ManualSpotCreatePanel v-if="creatingSpot" topic-mode :scene-code="sceneCode" fixed-scene :scenes="creationScenes" :dept-id="user.activeDeptId" :map-services="services" :initial-map-service-ids="creationMapServiceIds" :min-map-services="2" :drawing-available="!!beforeId&&!!afterId&&beforeId!==afterId" :drawing="drawing" :drawing-period="drawingPeriod" :coordinates="creationCoordinates" :submit-handler="persistNewSpot" :disabled="uncertain" @cancel-drawing="discard" @finish-drawing="finishCreationDrawing" @undo-point="undoCreationPoint" @clear-drawing="clearCreationDrawing" @created="newSpotCreated"/><template v-else><header><div class="land-recognition-detail-heading"><PanelCollapseToggle side="right" label="图斑详情" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><h2>{{ editingId?'编辑图斑边界':draft?'新建识别图斑':'图斑详情' }}</h2></div><button v-if="draft||uncertain" :disabled="busy" @click="discard">{{ uncertain?'结束本次保存':editingId?'取消编辑':'取消新增' }}</button><button v-else-if="active?.taskId" type="button" @click="openTaskDetail">任务详情</button></header>
         <button v-if="editingId" type="button" :disabled="drawing" @click="drawing=true">重新绘制边界</button><form v-if="draft" class="land-recognition-form" @submit.prevent="save"><label><span>图斑名称 <em>*</em></span><input v-model="title" maxlength="200" required :disabled="busy||uncertain"/></label><label><span>违法类型 <em>*</em></span><ElSelect v-model="abnormalType" class="system-select" popper-class="system-select-options" placeholder="请选择违法类型" :disabled="busy||uncertain" aria-label="违法类型"><ElOption v-for="item in types" :key="item.code" :value="item.code" :label="item.name"/></ElSelect></label><label>发现时间<SpotDateTimePicker v-if="!busy&&!uncertain" v-model="foundTime"/><input v-else :value="foundTime" disabled/></label><label><span>{{ warning?'疑似问题描述':'确认违法情况及依据' }} <em>*</em></span><textarea v-model="description" rows="4" maxlength="1000" required :disabled="busy||uncertain"/></label><p>{{ editingId?'保存后更新原图斑，关联任务按新范围显示。':warning?'保存后可直接生成核查任务，疑似问题由工作台核查确认。':'此处录入已确认的违规用地对象，保存后生成整改任务。' }}</p><button class="primary" :disabled="!canSave"><Plus/>{{ busy?'正在保存…':editingId?'保存图斑修改':'保存识别图斑' }}</button></form>
         <template v-else-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area==null?'—':(active.area/(2000/3)).toFixed(2)+' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatLandTime(active.foundTime) }}</dd></div></dl><p>{{ active.description||'暂无描述' }}</p><p v-if="active.geometryIssue" class="land-error" role="alert">{{ active.geometryIssue }}</p><div class="land-recognition-buttons"><button v-if="warning&&canWrite&&!active.taskId" :disabled="busy||!!active.geometryIssue" @click="editBoundary">编辑</button><button v-if="active.sourceType==='UPLOAD'&&!active.taskId" :disabled="busy||!canWrite" @click="deleteOpen=true">删除该上传图斑</button><button v-if="canOpenTask" class="primary" @click="openTask">进入工作台 →</button><button v-else-if="!active.taskId&&[-1,0].includes(active.handleStatus)&&canCreateActive" class="primary" :disabled="busy||!canWrite||!!active.geometryIssue" @click="openTaskDialog()">生成{{ warning?'核查':'整改' }}任务</button></div></template><TaskLocationPreview v-if="featureCollection" :geo-json="featureCollection" title="图斑位置" :destination-name="active?.title" header-navigation hide-zoom-controls/></template>
       </aside>
     </div>
     <LandShpUploadDialog :services="services" :open="uploadOpen" :scene-code="sceneCode" @close="uploadOpen=false" @imported="afterImport" />
-    <Teleport to="body"><div v-if="deleteOpen&&active" class="land-dialog-mask"><section class="land-dialog" role="dialog" aria-modal="true" aria-label="删除上传图斑"><header><h2>删除上传图斑</h2></header><p>确认删除“{{ active.title }}”（{{ active.spotNo }}）？该专题对象将被逻辑删除，上传数据集保留；已有任务的图斑不能直接删除。</p><footer><button type="button" :disabled="busy" @click="deleteOpen=false">取消</button><button type="button" :disabled="busy" @click="deleteObject">确认删除图斑</button></footer></section></div></Teleport>
+    <StatusConfirmDialog :open="deleteOpen && !!active" action="delete" subject="图斑"
+      :target="active ? `${active.title}（${active.spotNo}）` : ''"
+      description="确认后该上传图斑将被逻辑删除，上传数据集保留；已有任务的图斑不能直接删除。"
+      :busy="busy" @cancel="deleteOpen=false" @confirm="deleteObject" />
     <Teleport to="body"><div v-if="dispatchOpen&&taskSource" class="land-dialog-mask">
       <form class="land-dialog land-task-create-dialog" role="dialog" aria-modal="true" :aria-label="warning?'创建核查任务':'创建整改任务'" @submit.prevent="createTask">
         <header><div><h2>生成{{ warning?'核查':'整改' }}任务</h2><p>系统将按“一图斑一任务”生成 1 个任务</p></div><button type="button" :disabled="busy" aria-label="关闭生成任务" @click="dispatchOpen=false">×</button></header>

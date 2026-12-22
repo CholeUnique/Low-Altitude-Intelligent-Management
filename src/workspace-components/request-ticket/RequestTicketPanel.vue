@@ -18,6 +18,7 @@ import { getDepartmentOptions, getMyDepartments, type DepartmentOption } from '@
 import { useUserStore } from '@/stores/user'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
 import TaskSchedulePicker from '@/components/TaskSchedulePicker.vue'
+import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
 
 const user = useUserStore()
 const records = ref<RequestTicket[]>([])
@@ -33,6 +34,8 @@ const loading = ref(false)
 const error = ref('')
 const message = ref('')
 const messageType = ref<'success' | 'error'>('error')
+const deleteTarget = ref<RequestTicket>()
+const deleteBusy = ref(false)
 function notify(text: string, type: 'success' | 'error' = 'error') {
   messageType.value = type
   message.value = text
@@ -208,14 +211,26 @@ async function openDetail(id: string) {
   catch (reason) { notify(reason instanceof Error ? reason.message : '工单详情加载失败') }
 }
 
-async function removeTicket(ticket: RequestTicket) {
-  if (!window.confirm(`确定删除需求工单“${ticket.name}”吗？`)) return
+function removeTicket(ticket: RequestTicket) {
+  if (deleteBusy.value) return
+  deleteTarget.value = ticket
+}
+async function confirmDeleteTicket() {
+  const ticket = deleteTarget.value
+  if (!ticket || deleteBusy.value) return
+  deleteBusy.value = true
   try {
     await deleteRequestTicket(ticket.id)
+    deleteTarget.value = undefined
     notify('需求工单已删除', 'success')
     if (records.value.length === 1 && pageNum.value > 1) pageNum.value -= 1
     await Promise.all([loadPage(), loadSummary()])
-  } catch (reason) { notify(reason instanceof Error ? reason.message : '删除需求工单失败') }
+  } catch (reason) {
+    deleteTarget.value = undefined
+    notify(reason instanceof Error ? reason.message : '删除需求工单失败')
+  } finally {
+    deleteBusy.value = false
+  }
 }
 
 onMounted(() => void loadInitial())
@@ -232,6 +247,9 @@ onMounted(() => void loadInitial())
     <section class="ticket-card filters-card" aria-label="筛选工单"><div class="filter-grid"><label><input aria-label="工单名称" class="ui-filter-search" v-model="filters.name" placeholder="搜索工单名称" @keyup.enter="applyFilters" /></label><label><ElSelect aria-label="工单类型" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.type"><ElOption value="" label="全部类型" /><ElOption v-for="item in types" :key="item.id" :value="item.name" :label="String(item.name)" /></ElSelect></label><label><ElSelect aria-label="优先级" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.priority"><ElOption value="" label="全部优先级" /><ElOption value="0" label="高" /><ElOption value="1" label="中" /><ElOption value="2" label="低" /></ElSelect></label><label><ElSelect aria-label="工单状态" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="filters.status"><ElOption value="" label="全部状态" /><ElOption value="0" label="待执行" /><ElOption value="1" label="执行中" /><ElOption value="2" label="已完成" /><ElOption value="3" label="已关闭" /></ElSelect></label><FilterActions @query="applyFilters" @reset="resetFilters" /><button class="create-ticket-button" type="button" @click="openCreate"><span aria-hidden="true">＋</span> 新建工单</button></div></section>
     <section class="ticket-card table-card"><header><div><b>工单列表</b><span>共 {{ total }} 条结果</span></div></header><div ref="ticketTable" :aria-busy="loading" class="table-wrap"><table data-record-table="tickets"><thead><tr><th>工单编号</th><th>工单名称</th><th>工单描述</th><th>工单类型</th><th>优先级</th><th>状态</th><th>工单期限</th><th>操作</th></tr></thead><tbody><tr v-for="ticket in records" :key="ticket.id"><td><b class="number">{{ ticket.number || ticket.id }}</b></td><td><b>{{ ticket.name }}</b><small>{{ ticket.createByName || '--' }}</small></td><td class="description">{{ ticket.description || '--' }}</td><td><span class="type-tag">{{ typeLabel(ticket.type) }}</span></td><td><span class="priority" :class="`p-${ticket.priority}`">{{ priorityLabel(ticket.priority) }}</span></td><td><span class="status" :class="`s-${ticket.status}`">{{ statusLabel(ticket.status) }}</span></td><td>{{ formatTime(ticket.startTime) }}<br />至 {{ formatTime(ticket.endTime) }}</td><td><button type="button" @click="openDetail(ticket.id)">查看</button><button type="button" class="danger" @click="removeTicket(ticket)">删除</button></td></tr><tr v-if="loading"><td colspan="8" class="empty-row">正在加载需求工单…</td></tr><tr v-else-if="error"><td colspan="8" class="empty-row error">{{ error }}</td></tr><tr v-else-if="!records.length"><td colspan="8" class="empty-row">暂无符合条件的需求工单</td></tr></tbody></table></div><footer><span class="page-record-count">共 <b>{{ total }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span><div><span>第 {{ pageNum }} / {{ pageCount }} 页</span><button :disabled="pageNum <= 1" @click="changePage(pageNum - 1)">‹</button><b>{{ pageNum }}</b><button :disabled="pageNum >= pageCount" @click="changePage(pageNum + 1)">›</button></div></footer></section>
     <OperationToast v-model="message" :type="messageType" />
+    <StatusConfirmDialog :open="!!deleteTarget" action="delete" subject="需求工单" :target="deleteTarget?.name || ''"
+      description="确认后该需求工单将被删除，并从当前工单列表移除。"
+      :busy="deleteBusy" @cancel="deleteTarget = undefined" @confirm="confirmDeleteTicket" />
 
     <div v-if="showCreate" class="modal-mask" @click.self="showCreate = false">
       <form class="ticket-modal create-modal" @submit.prevent="submitTicket">

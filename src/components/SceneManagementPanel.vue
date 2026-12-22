@@ -301,14 +301,26 @@ async function confirmToggleScene() {
   }
 }
 
-async function removeScene(row: BizSceneDto) {
-  if (!window.confirm(`确认删除场景“${row.sceneName}”吗？该操作不可撤销。`)) return
+const deleteTarget = ref<{ row: BizSceneDto; deptId?: string } | null>(null)
+const deleteBusy = ref(false)
+function removeScene(row: BizSceneDto) {
+  if (busy.value || statusBusy.value || deleteBusy.value) return
+  deleteTarget.value = { row, deptId: selectedDeptId.value || undefined }
+}
+async function confirmDeleteScene() {
+  const target = deleteTarget.value
+  if (!target || deleteBusy.value) return
+  deleteBusy.value = true
   try {
-    await deleteBizScene(String(row.id), selectedDeptId.value || undefined)
+    await deleteBizScene(String(target.row.id), target.deptId)
+    deleteTarget.value = null
     showResult('场景已删除')
     await loadScenes()
   } catch (error) {
+    deleteTarget.value = null
     showError(error)
+  } finally {
+    deleteBusy.value = false
   }
 }
 
@@ -457,6 +469,7 @@ watch(() => props.abnormalSceneId, () => void syncAbnormalSceneFromRoute())
     </div>
 
     <StatusConfirmDialog :open="!!statusTarget" :action="statusTarget?.nextStatus === 1 ? 'enable' : 'disable'" subject="场景" :target="statusTarget?.row.sceneName || ''" :description="statusTarget?.nextStatus === 1 ? '启用后，该场景可重新用于相关业务任务。' : '停用后，该场景将不再用于新任务；已有场景配置和历史数据不会删除。'" :busy="statusBusy" @cancel="statusTarget = null" @confirm="confirmToggleScene" />
+    <StatusConfirmDialog :open="!!deleteTarget" action="delete" subject="场景" :target="deleteTarget?.row.sceneName || ''" description="该操作不可撤销；若该场景下仍存在业务任务，后端将拒绝删除，请先处理相关任务。" :busy="deleteBusy" @cancel="deleteTarget = null" @confirm="confirmDeleteScene" />
 
     <div v-if="assigneeOpen" class="scene-mask" @mousedown.self="assigneeOpen = false">
       <section class="scene-modal assignee-modal" role="dialog" aria-modal="true">

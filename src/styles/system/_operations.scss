@@ -87,6 +87,7 @@ html[data-ui-theme='light'] #app .recognition-content .governance-page .create-s
   .review-button:not(:disabled) { color: #087a58; }
   .detail-action--revoke:not(:disabled) { color: #b83f48; }
   .detail-action--ignore:not(:disabled) { color: #956000; }
+  .detail-action--delete:not(:disabled) { color: #b83f48; }
   .create-spot-button:not(:disabled) { color: #0879aa; }
 }
 #app .general-review .stat-grid article strong { color: var(--ui-text); font-size: 28px; }
@@ -111,14 +112,16 @@ html[data-ui-theme='light'] #app .recognition-content .governance-page .create-s
   .map-header-actions button:hover, .periods button:hover:not(:disabled), .period-bar button:hover:not(:disabled),
   .spot-action-button:hover:not(:disabled), .detail-action:hover:not(:disabled), .review-button:hover:not(:disabled),
   .image-card--add:hover:not(:disabled) { color: var(--ui-accent); background: var(--ui-hover); border-color: var(--ui-accent); }
+  .spot-action-button--delete { color: #ff9b9f; border-color: #a6656a; }
+  .spot-action-button--delete:hover:not(:disabled) { color: #fff; background: var(--ui-danger); border-color: var(--ui-danger); }
   .periods button.active, .period-bar button.active { color: var(--ui-accent); background: var(--ui-selected); border-color: var(--ui-accent); }
   .periods button:disabled, .period-bar button:disabled { color: var(--ui-muted); background: var(--ui-input); border-color: var(--ui-border); }
   .periods span, .period-bar > span, .image-card--add small { color: var(--ui-muted); }
   .map-compare, .map-grid { background: var(--ui-divider); }
   .map-empty, .spot-map--empty, .imagery-empty { color: var(--ui-muted); background: var(--ui-input); border-color: var(--ui-border); }
   .empty-imagery { color: var(--ui-body); background: var(--ui-surface-raised); border-color: var(--ui-border); }
-  .detail > p, .spot-detail > p { color: var(--ui-body); background: var(--ui-input); }
-  .detail > p.review-feedback--error, .spot-detail > .detail-load-error,
+  .detail-body > p, .spot-detail-body > p { color: var(--ui-body); background: var(--ui-input); }
+  .detail-body > p.review-feedback--error, .spot-detail-body > .detail-load-error,
   .operation-message.error, .dialog-error, .submit-message--error, .spot-action-dialog__error {
     color: #ffaaaa; background: rgb(245 108 108 / 12%);
   }
@@ -128,6 +131,8 @@ html[data-ui-theme='light'] #app .recognition-content .governance-page .create-s
   .create-spot-bar .review-button:not(:disabled) { color: #63dfb7; }
   .create-spot-bar .detail-action--revoke:not(:disabled) { color: #ff9b9f; }
   .create-spot-bar .detail-action--ignore:not(:disabled) { color: #ffc875; }
+  .create-spot-bar .detail-action--delete:not(:disabled) { color: #ff9b9f; }
+  .create-spot-bar .detail-action--delete:hover:not(:disabled) { color: #fff; background: var(--ui-danger); border-color: var(--ui-danger); }
   .create-spot-bar .create-spot-button:not(:disabled) { color: #72caff; }
   .create-spot-bar button:hover:not(:disabled) { background: var(--ui-hover); border-color: var(--ui-accent); }
   .create-spot-bar button:disabled { color: var(--ui-muted); background: var(--ui-input); border-color: var(--ui-border); }
@@ -308,10 +313,10 @@ html[data-ui-theme='light'] #app .flight-plan-calendar {
 #app .workspace-body :is(.backend-task-panel, .dispatch-page, .review-page) :is(h2, h3, .panel-title) { color: #21354c; font-size: 18px; }
 
 @media (max-width: 1350px) {
-  #app .general-review .review-layout { grid-template-columns: 260px minmax(0, 1fr); }
+  #app .general-review .review-layout { grid-template-columns: var(--spot-list-width, 260px) minmax(0, 1fr); }
   #app .general-review .right-column { grid-column: 1 / -1; }
   #app .general-review .spot-detail { display: block; }
   #app .general-review { overflow: auto; }
-  #app .governance-page { grid-template-columns: 260px minmax(0, 1fr); overflow: auto; }
+  #app .governance-page { grid-template-columns: var(--spot-list-width, 260px) minmax(0, 1fr); overflow: auto; }
   #app .governance-page .right-column { grid-column: 1 / -1; }
 }

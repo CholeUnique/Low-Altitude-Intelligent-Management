@@ -4,6 +4,10 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import {parse,compileScript} from '@vue/compiler-sfc'
 
+const recognitionSource=readFileSync('src/views/LandRecognitionView.vue','utf8')
+assert.doesNotMatch(recognitionSource, /<Upload\/>上传\{\{ warning\?'疑似':'已确认' \}\}图斑 SHP<\/button>/, '识别图斑上传按钮不再显示 SHP 字样')
+assert.match(recognitionSource, /<Upload\/>上传\{\{ warning\?'疑似':'已确认' \}\}图斑<\/button>/, '识别图斑上传按钮保留图斑含义')
+
 function load(code,deps){const module={exports:{}};new Function('require','module','exports',ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert(name in deps,`Missing dependency ${name}`);return deps[name]},module,module.exports);return module.exports}
 const types=load(readFileSync('src/types/land-supervision.ts','utf8'),{})
 const landUtils=load(readFileSync('src/utils/land-supervision.ts','utf8'),{'@/types/land-supervision':types})
@@ -13,7 +17,7 @@ const shape={type:'Polygon',coordinates:[[[119.9,32.5],[119.91,32.5],[119.91,32.
 const rows=Array.from({length:25},(_,i)=>({id:String(i+1),sceneCode:scene,name:`任务 ${i+1}`,geometry:shape,history:[],stage:'DISPATCH'}))
 const routes=[],pages=[]
 const store={demo:false,objects:()=>assert.fail('The regulatory page must not load scope objects'),page:async(_,regions,keyword,stage,pageNum=1)=>{pages.push({keyword,stage,pageNum});return {records:rows.slice((pageNum-1)*10,pageNum*10),total:rows.length}},detail:async id=>({...rows.find(item=>item.id===id),beforeImageId:`before-${id}`,afterImageId:`after-${id}`})}
-const base={'@/composables/useMapFullscreen':{useMapFullscreen:()=>({fullscreen:Vue.ref(false)})},'@/api/land-shp-upload':{},'@/utils/topic-imagery':load(readFileSync('src/utils/topic-imagery.ts','utf8'),{}),'@/composables/useFillPage':{useFillPage(){}},'@/workspace-components/spot-identification/TopicImageryDialog.vue':{},'@/workspace-components/spot-identification/ManualSpotCreatePanel.vue':{},'@/components/land-supervision/RecognitionMapWindow.vue': {}, '@/workspace-components/spot-identification/SpotDistributionMap.vue':{},'@/utils/task-workflow-state':workflowState,'@/api/task-workflow':{getTaskWorkflow:async()=>({timeline:[{assigneeId:'viewer',status:'COMPLETED'}]})},vue:Vue,'vue-router':{useRouter:()=>({push:route=>routes.push(route),currentRoute:{value:{fullPath:'/recognition/topics?topic=ILLEGAL_LAND_EARLY_WARN&view=recognition'}}})},'@element-plus/icons-vue':{},'@/components/land-supervision/LandOverviewFrame.vue':{},
+const base={'@/composables/useMapFullscreen':{useMapFullscreen:()=>({fullscreen:Vue.ref(false)})},'@/api/land-shp-upload':{},'@/utils/topic-imagery':load(readFileSync('src/utils/topic-imagery.ts','utf8'),{}),'@/composables/useFillPage':{useFillPage(){}},'@/workspace-components/spot-identification/TopicImageryDialog.vue':{},'@/workspace-components/spot-identification/ManualSpotCreatePanel.vue':{},'@/components/land-supervision/RecognitionMapWindow.vue': {}, '@/workspace-components/spot-identification/SpotDistributionMap.vue':{},'@/utils/task-workflow-state':workflowState,'@/api/task-workflow':{getTaskWorkflow:async()=>({timeline:[{assigneeId:'viewer',status:'COMPLETED'}]})},vue:Vue,'vue-router':{useRouter:()=>({push:route=>routes.push(route),currentRoute:{value:{fullPath:'/recognition/topics?topic=ILLEGAL_LAND_EARLY_WARN&view=recognition'}}})},'@element-plus/icons-vue':{},'@/components/land-supervision/LandOverviewFrame.vue':{},'@/components/StatusConfirmDialog.vue':{},'@/components/PanelCollapseToggle.vue':{},
   '@/components/collection/CollectionBasemapControl.vue':{},'@/components/land-supervision/LandSceneMap.vue':{},'@/components/land-supervision/LandShpUploadDialog.vue':{},'@/stores/land-supervision':{useLandSupervisionStore:()=>store},'@/stores/user':{useUserStore:()=>({currentUser:{id:'viewer'},activeDeptId:'2',hasPermission:()=>true})},'@/api/map-service':{listEnabledMapServices:async()=>[]},'@/utils/geographic-topic':{},'@/types/land-supervision':types,'@/utils/land-supervision':landUtils,'@/styles/land-supervision.scss':{}}
 const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null})
 function mount(file,deps,expose,props,surface){
@@ -94,7 +98,7 @@ delete globalThis.document
 
 const edited=[];const patch={version:0,description:'判读说明',abnormalType:'ILLEGAL_OCCUPY',boundaryGeoJson:shape,id:'patch',title:'疑似图斑',sceneCode:scene,spotNo:'TO-1',mapServices:[],regionIds:[],handleStatus:0,auditStatus:1,taskId:'new-task'}
 const statusFixtures=[patch,{...patch,id:'pending',taskId:undefined,handleStatus:-1},{...patch,id:'ready',taskId:undefined},{...patch,id:'rejected',taskId:undefined,handleStatus:4}]
-const recognition=mount('src/views/LandRecognitionView.vue',{...base,'@/components/TaskLocationPreview.vue':{},'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},'@/api/scene':{getBizSceneAssignees:async()=>[]},'@/api/recognition-spot':{getRecognitionSpotTypes:async()=>[]},'@/api/land-recognition':{LandSpotAlreadyLinkedError:class extends Error{},saveLandRecognition:async input=>({...patch,id:'saved-new',title:input.title,description:input.description,taskId:undefined}),updateLandRecognition:async input=>{edited.push(input);Object.assign(patch,{version:input.version+1,title:input.title});return {...patch}},getLandRecognitionDetail:async({id})=>statusFixtures.find(row=>row.id===id),getLandRecognitionPage:async query=>({records:query.allForStatus?statusFixtures:[patch],total:4}),createLandRecognitionTask:async(...args)=>{assert.equal(args[4],'自定义核查任务');return {id:'new-task'}}},'@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/land-supervision-adapter':{landPolygons:()=>shape},'@/styles/land-recognition.scss':{}},'status,statuses,total,records,prepareStatuses,statusLabel,active,taskName,createTask,openTask,openTaskDetail,message,start,drawing,draft,afterId,drawn,editBoundary,save,canSave,dispatchOpen,editingId,creatingSpot,creationCoordinates,drawingPeriod,imageryDialog,confirmImagery,addCreationPoint,finishCreationDrawing,undoCreationPoint,persistNewSpot,newSpotCreated,services,beforeId,taskSource,title,description,abnormalType',{sceneCode:scene})
+const recognition=mount('src/views/LandRecognitionView.vue',{...base,'@/components/TaskLocationPreview.vue':{},'@/workspace-components/spot-identification/SpotDateTimePicker.vue':{},'@/api/scene':{getBizSceneAssignees:async()=>[]},'@/api/recognition-spot':{getRecognitionSpotTypes:async()=>[]},'@/api/land-recognition':{LandSpotAlreadyLinkedError:class extends Error{},saveLandRecognition:async input=>({...patch,id:'saved-new',title:input.title,description:input.description,taskId:undefined}),updateLandRecognition:async input=>{edited.push(input);Object.assign(patch,{version:input.version+1,title:input.title});return {...patch}},getLandRecognitionDetail:async({id})=>statusFixtures.find(row=>row.id===id),getLandRecognitionPage:async query=>({records:query.allForStatus?statusFixtures:[patch],total:4}),createLandRecognitionTask:async(...args)=>{assert.equal(args[4],'自定义核查任务');return {id:'new-task'}}},'@/api/client':{ApiBusinessError:class extends Error{}},'@/utils/land-supervision-adapter':{landPolygons:()=>shape},'@/styles/land-recognition.scss':{}},'status,statuses,total,records,listCollapsed,detailCollapsed,choose,prepareStatuses,statusLabel,active,taskName,createTask,openTask,openTaskDetail,message,start,drawing,draft,afterId,drawn,editBoundary,save,canSave,dispatchOpen,editingId,creatingSpot,creationCoordinates,drawingPeriod,imageryDialog,confirmImagery,addCreationPoint,finishCreationDrawing,undoCreationPoint,persistNewSpot,newSpotCreated,services,beforeId,taskSource,title,description,abnormalType',{sceneCode:scene})
 await flush()
 await recognition.vm.prepareStatuses(true)
 assert.deepEqual(recognition.vm.statuses.map(option=>option.label),['待生成任务','可生成任务','已生成任务','审核驳回'])
@@ -108,6 +112,11 @@ for(const option of recognition.vm.statuses){
 recognition.vm.status=''
 await flush()
 assert.equal(recognition.vm.total,4)
+assert.equal(recognition.vm.listCollapsed,false,'专题分析的识别图斑面板默认展开')
+assert.equal(recognition.vm.detailCollapsed,false,'专题分析的图斑详情面板默认展开')
+recognition.vm.listCollapsed=true;recognition.vm.detailCollapsed=true
+await recognition.vm.choose(patch);await flush()
+assert.equal(recognition.vm.active.id,'patch');assert.equal(recognition.vm.detailCollapsed,false,'选择识别图斑后自动展开图斑详情');assert.equal(recognition.vm.listCollapsed,true,'展开详情不改变列表的收起状态')
 recognition.vm.active=patch;recognition.vm.taskName='自定义核查任务'
 await recognition.vm.createTask()
 assert.equal(routes.length,0,'Successful task creation must stay on the recognition page')
@@ -124,7 +133,9 @@ recognition.vm.services=[{id:'old'},{id:'new'}]
 recognition.vm.confirmImagery('old','old')
 recognition.vm.confirmImagery('old','missing')
 assert.equal(recognition.vm.drawing,false)
+recognition.vm.detailCollapsed=true
 recognition.vm.confirmImagery('old','new')
+assert.equal(recognition.vm.detailCollapsed,false,'确认新增图斑时自动展开详情表单')
 assert.equal(recognition.vm.imageryDialog,false)
 assert.equal(recognition.vm.active,undefined)
 assert.equal(recognition.vm.creatingSpot,true)

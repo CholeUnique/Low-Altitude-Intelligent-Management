@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { getCurrentUser, getDepartmentOptions, getMyDepartments, loginWithPassword, registerUser, switchDepartment, type DepartmentOption } from '@/api/auth'
@@ -7,6 +7,7 @@ import { ApiBusinessError } from '@/api/client'
 import { firstAccessiblePath } from '@/utils/access-control'
 import { departmentAdminFlag } from '@/utils/user-role'
 import { departmentPreferenceKey, resolveLoginDepartment } from '@/utils/department-preference'
+import { flattenDepartmentOptions, type DepartmentOptionRow } from '@/utils/department-options'
 
 const router = useRouter()
 const route = useRoute()
@@ -18,6 +19,16 @@ const loginError = ref('')
 const registering=ref(false),registerBusy=ref(false),registerError=ref(''),registerSuccess=ref('')
 const registerDepartments=ref<DepartmentOption[]>([]),departmentOptionsBusy=ref(false),departmentOptionsError=ref('')
 const registerForm=ref({username:'',password:'',confirmPassword:'',realName:'',phone:'',deptId:''})
+const registerDepartmentOptions=computed(()=>flattenDepartmentOptions(registerDepartments.value))
+function registrationDepartmentName(dept:DepartmentOption){
+  return `${dept.deptName}${dept.deptCode?`（${dept.deptCode}）`:''}`
+}
+function registrationDepartmentLabel(dept:DepartmentOptionRow){
+  const indent=dept.depth>0?'　'.repeat(dept.depth)+'└─ ':''
+  return `${indent}${registrationDepartmentName(dept)}`
+}
+const selectedRegistrationDepartment=computed(()=>registerDepartments.value.find(dept=>dept.deptId===registerForm.value.deptId))
+const registrationDepartmentDisplay=computed(()=>selectedRegistrationDepartment.value?registrationDepartmentName(selectedRegistrationDepartment.value):'')
 async function loadRegistrationDepartments(){
   if(departmentOptionsBusy.value)return
   departmentOptionsBusy.value=true;departmentOptionsError.value=''
@@ -171,7 +182,12 @@ async function submitReal() {
         <form v-else @submit.prevent="submitRegistration">
           <span class="login-badge">账号注册</span><h2>注册平台账号</h2><p>选择所属部门，提交后由管理员审核激活。</p>
           <label class="identity-label" for="register-account">登录账号 *</label><input id="register-account" v-model.trim="registerForm.username" class="login-input" autocomplete="username" maxlength="50" placeholder="3 至 50 位字母、数字或下划线" />
-          <label class="identity-label" for="register-department">所属部门 *</label><select id="register-department" v-model="registerForm.deptId" class="login-input" :disabled="departmentOptionsBusy || !registerDepartments.length" required><option value="" disabled>{{ departmentOptionsBusy ? '正在加载部门…' : '请选择所属部门' }}</option><option v-for="dept in registerDepartments" :key="dept.deptId" :value="dept.deptId">{{ dept.deptName }}{{ dept.deptCode ? `（${dept.deptCode}）` : '' }}</option></select>
+          <label class="identity-label" for="register-department">所属部门 *</label>
+          <div class="login-input register-department-select" :class="{ 'is-disabled': departmentOptionsBusy || !registerDepartments.length }">
+            <span class="register-department-display" :class="{ 'is-placeholder': !registrationDepartmentDisplay }">{{ registrationDepartmentDisplay || (departmentOptionsBusy ? '正在加载部门…' : '请选择所属部门') }}</span>
+            <span class="register-department-arrow" aria-hidden="true"></span>
+            <select id="register-department" v-model="registerForm.deptId" class="register-department-native" :disabled="departmentOptionsBusy || !registerDepartments.length" required><option value="" disabled>{{ departmentOptionsBusy ? '正在加载部门…' : '请选择所属部门' }}</option><option v-for="dept in registerDepartmentOptions" :key="dept.deptId" :value="dept.deptId" :title="registrationDepartmentLabel(dept)">{{ registrationDepartmentLabel(dept) }}</option></select>
+          </div>
           <p v-if="departmentOptionsError" class="login-error department-options-error" role="alert">{{ departmentOptionsError }}<button type="button" :disabled="departmentOptionsBusy" @click="loadRegistrationDepartments">重试</button></p>
           <label class="identity-label" for="register-name">真实姓名</label><input id="register-name" v-model.trim="registerForm.realName" class="login-input" autocomplete="name" maxlength="50" />
           <label class="identity-label" for="register-phone">手机号</label><input id="register-phone" v-model.trim="registerForm.phone" class="login-input" autocomplete="tel" maxlength="11" />
@@ -192,6 +208,15 @@ async function submitReal() {
 .login-input { width: 100%; height: 44px; box-sizing: border-box; padding: 0 13px; color: #243e52; border: 1px solid #cddde7; border-radius: 6px; outline: 0; font-size: 14px; }
 .login-input:disabled { color: #91a5b3; background: #edf2f5; cursor: wait; }
 .login-input:focus { border-color: #1597b7; box-shadow: 0 0 0 3px #159bc015; }
+.register-department-select { position: relative; display: flex; align-items: center; padding-right: 40px; cursor: pointer; }
+.register-department-select:focus-within { border-color: #1597b7; box-shadow: 0 0 0 3px #159bc015; }
+.register-department-select.is-disabled { color: #91a5b3; background: #edf2f5; cursor: wait; }
+.register-department-display { display: block; min-width: 0; width: 100%; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.register-department-display.is-placeholder { color: #728598; }
+.register-department-arrow { position: absolute; top: 50%; right: 17px; width: 8px; height: 8px; margin-top: -4px; border-right: 1.6px solid #6e879b; border-bottom: 1.6px solid #6e879b; transform: rotate(45deg); pointer-events: none; }
+.register-department-select.is-disabled .register-department-arrow { opacity: .5; }
+.register-department-native { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 14px; }
+.register-department-select.is-disabled .register-department-native { cursor: wait; }
 .login-error { margin: 10px 0 0!important; color: #d94b5d!important; font-size: 12px!important; }
 .department-options-error { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .department-options-error button { border:0; color:#1386aa; background:transparent; cursor:pointer; }

@@ -336,6 +336,7 @@ onMounted(() => void loadTaskContext())
     :task-name="task.name"
     :dept-id="backendTask?.deptId"
     :scene-code="backendTask?.sceneCode || sceneId"
+    @location="landLocation=$event"
   />
 
   <FarmlandFacilitiesWorkspace
@@ -400,7 +401,7 @@ onMounted(() => void loadTaskContext())
       </div>
     </main>
   </div>
-</div><WorkspaceToolBall v-if="route.params.taskId&&!taskError&&!isMonitorWorkspace&&!isSupplyWorkspace" :key="`${user.activeDeptId}:${route.params.taskId}`" :task-name="task?.name||landLocation?.taskName" :geometry="landLocation?.taskId===String(route.params.taskId)?landLocation.geometry:undefined" :task-id="String(route.params.taskId)" :dept-id="backendTask?.deptId||user.activeDeptId" /></div>
+</div><WorkspaceToolBall v-if="task&&route.params.taskId&&!taskError&&(!isMonitorWorkspace||reclamationWorkbenchAccess)" :key="`${user.activeDeptId}:${route.params.taskId}`" :task-name="task?.name||landLocation?.taskName" :geometry="landLocation?.taskId===String(route.params.taskId)?landLocation.geometry:undefined" :task-id="String(route.params.taskId)" :dept-id="backendTask?.deptId||user.activeDeptId" /></div>
 </template>
 
 <style scoped lang="scss">
