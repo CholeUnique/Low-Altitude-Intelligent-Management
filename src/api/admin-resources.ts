@@ -54,6 +54,13 @@ export function purgeAdminResource(kind: AdminResourceKind, id: string, deptId: 
   if (kind === 'scope') throw new Error('监测范围暂不支持彻底删除。')
   return apiClient.post(`${endpoint(kind)}/purge`, { id, deptId })
 }
+/** 批量彻底删除仅接受回收站数据；后端 fail-fast，整批成功或全部回滚。 */
+export function batchPurgeAdminResources(kind: AdminResourceKind, ids: Array<string | number>, deptId: string) {
+  if (kind === 'scope') throw new Error('监测范围暂不支持彻底删除。')
+  if (!ids.length) throw new Error('请选择需要彻底删除的记录。')
+  if (ids.length > 200) throw new Error('单次最多彻底删除 200 条记录，请分批操作。')
+  return apiClient.post<never, number>(`${endpoint(kind)}/batch-purge`, { deptId, ids })
+}
 export async function restoreAdminResource(kind: AdminResourceKind, id: string, deptId: string) {
   if (kind !== 'scope') return apiClient.post(`${endpoint(kind)}/restore`, { id, deptId })
   const result = await apiClient.post(scopeEndpoint + '/restore', { id, deptId })

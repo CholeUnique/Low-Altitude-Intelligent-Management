@@ -65,7 +65,12 @@ await api.createLandRecognitionTask('2',scene,saved.id,1,'无需额外人工审�
 assert.equal(calls.filter(call=>call.path.endsWith('/audit')).length,previousAuditCount,'A pending suspect may create a verification task without confirming a legal violation')
 
 const beforeUpdateDraws=calls.filter(call=>call.path.endsWith('/draw')).length
-raw={...raw,version:0,remark:JSON.stringify({other:{keep:true},landRecognition:{legacyField:'keep'}})}
+const structuredRemark=JSON.stringify({other:{keep:true},landRecognition:{legacyField:'keep'}})
+raw={...raw,version:0,remark:structuredRemark}
+assert.equal((await api.getLandRecognitionDetail({id:raw.id,deptId:'2'})).description,'','Structured remark must not be shown as a patch description')
+raw={...raw,remark:'历史手工备注'}
+assert.equal((await api.getLandRecognitionDetail({id:raw.id,deptId:'2'})).description,'历史手工备注','Legacy plain-text remarks remain readable')
+raw={...raw,remark:structuredRemark}
 const updateInput={...input,id:String(raw.id),version:0,rawRemark:raw.remark,title:'编辑后的图斑',description:'新的说明',beforeImageId:'6',afterImageId:'1'}
 const updated=await api.updateLandRecognition(updateInput)
 assert.equal(updated.id,raw.id);assert.equal(updated.version,1);assert.equal(updated.area,500)

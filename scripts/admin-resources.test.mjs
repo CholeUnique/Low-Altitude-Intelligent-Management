@@ -6,7 +6,7 @@ import {parse,compileScript} from '@vue/compiler-sfc'
 function compile(file,deps,expose){const module={exports:{}};const source=readFileSync(file,'utf8').replace('</script>',`defineExpose({${expose}})\n</script>`);const code=compileScript(parse(source).descriptor,{id:file}).content;new Function('require','module','exports',ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert(name in deps,name);return deps[name]},module,module.exports);return module.exports.default}
 const user=Vue.reactive({activeDeptId:'2',currentUser:{id:'u',role:'USER',deptList:[{deptId:'2',deptName:'本部门'}]}}),calls=[]
 const resource={id:'123',deptId:'2',title:'图斑',deleted:0,handleStatus:0}
-const deps={vue:Vue,'@/api/forestry-scopes':{FORESTRY_TOPIC:'FOREST_LAW_ENFORCE'},'@/composables/useFillPage':{useFillPage(){}},'@/stores/user':{useUserStore:()=>user},'@/api/account-management':{getDepartmentList:async()=>[{id:'2',name:'本部门'},{id:'3',name:'其他部门',status:0}]},'@/api/admin-resources':{adminResourcePage:async(kind,input)=>{calls.push({kind,input});return {records:[resource],total:22}},adminResourceDetail:async(kind,id,dept)=>({id,deptId:dept,title:'图斑'}),deleteAdminResource:async(kind,id,dept)=>calls.push({action:'delete',kind,id,dept}),restoreAdminResource:async(kind,id,dept)=>calls.push({action:'restore',kind,id,dept}),forceAdminTaskStatus:async(id,dept,status,reason)=>calls.push({action:'status',id,dept,status,reason})}}
+const deps={vue:Vue,'@/api/forestry-scopes':{FORESTRY_TOPIC:'FOREST_LAW_ENFORCE'},'@/composables/useFillPage':{useFillPage(){}},'@/stores/user':{useUserStore:()=>user},'@/api/account-management':{getDepartmentList:async()=>[{id:'2',name:'本部门'},{id:'3',name:'其他部门',status:0}]},'@/api/admin-resources':{adminResourcePage:async(kind,input)=>{calls.push({kind,input});return {records:[resource],total:22}},adminResourceDetail:async(kind,id,dept)=>({id,deptId:dept,title:'图斑'}),deleteAdminResource:async(kind,id,dept)=>calls.push({action:'delete',kind,id,dept}),restoreAdminResource:async(kind,id,dept)=>calls.push({action:'restore',kind,id,dept}),batchDeleteAdminResources:async(kind,ids,dept)=>{calls.push({action:'batchDelete',kind,ids,dept});return ids.length},batchPurgeAdminResources:async(kind,ids,dept)=>{calls.push({action:'batchPurge',kind,ids,dept});return ids.length},forceAdminTaskStatus:async(id,dept,status,reason)=>calls.push({action:'status',id,dept,status,reason})}}
 deps['@/components/StatusConfirmDialog.vue']={default:{}}
 Object.assign(deps, {
   '@/api/client': { ApiBusinessError: class extends Error {} },
@@ -22,7 +22,7 @@ const adapter={exports:{}}
 const code=ts.transpileModule(readFileSync('src/api/admin-resources.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
 new Function('require','exports',code)(()=>({apiClient:{post:async(path,body)=>{purgeCalls.push({path,body})}}}),adapter.exports)
 deps['@/api/admin-resources'].purgeAdminResource=adapter.exports.purgeAdminResource
-const component=compile('src/components/AdminResourceManagementPanel.vue',deps,'category,switchCategory,sceneCode,changeDept,resetFilters,statusFilter,deletedFilter,selectedIds,keyword,purgeTarget,confirmPurge,notice,deptId,rows,load,mutate,openStatus,saveStatus,targetStatus,reason,statusTarget,departments,error,page,changePage');component.render=()=>null
+const component=compile('src/components/AdminResourceManagementPanel.vue',deps,'category,switchCategory,sceneCode,changeDept,resetFilters,statusFilter,deletedFilter,selectedIds,selectedResourceIds,recycleMode,canBatchPurge,batchPurgeOpen,confirmBatchPurge,keyword,purgeTarget,confirmPurge,notice,deptId,rows,load,mutate,openStatus,saveStatus,targetStatus,reason,statusTarget,departments,error,page,changePage');component.render=()=>null
 const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null});let vm;const resourceKind=Vue.ref('abnormal');const app=renderer.createApp({render:()=>Vue.h(component,{kind:resourceKind.value,ref:x=>vm=x})});globalThis.window={confirm:()=>true};app.mount({});const flush=async()=>{for(let i=0;i<10;i++){await Promise.resolve();await Vue.nextTick()}};await flush()
 assert.equal(calls[0].input.deptId,'2');assert.equal(calls[0].input.pageSize,10);vm.changePage(1);await flush();assert.equal(calls.at(-1).input.pageNum,2);assert.equal(calls.at(-1).input.pageSize,10);vm.changePage(1);await flush();vm.changePage(1);await flush();assert.equal(vm.page,3,'不可超过最后一页');vm.changePage(-1);await flush();assert.equal(vm.page,2);await vm.mutate(resource,false);assert.deepEqual(calls.find(x=>x.action==='delete'),{action:'delete',kind:'abnormal',id:'123',dept:'2'})
 vm.deptId='3';await vm.load();assert.match(vm.error,/部门身份已变化/);assert(!calls.some(x=>x.input?.deptId==='3'))
@@ -85,7 +85,7 @@ new Function('require','exports',code)(id=>id==='./forestry-scopes'?{
   FORESTRY_TOPIC:scopeRow.topicCode,invalidateForestryScopes:dept=>invalidations.push(dept)
 }:{apiClient:{post:async(path,body)=>{
   scopeCalls.push({path,body})
-  return path.endsWith('/page')?{records:[scopeRow],total:1}:scopeRow
+  return path.endsWith('/batch-purge')?2:path.endsWith('/page')?{records:[scopeRow],total:1}:scopeRow
 }}},scopeApi)
 const input={deptId:'2',pageNum:1,pageSize:10,deletedFilter:1,keyword:'林',handleStatus:-1}
 const page=await scopeApi.adminResourcePage('scope',input)
@@ -106,10 +106,36 @@ assert.deepEqual(scopeCalls.slice(-2),[
 ])
 assert.deepEqual(invalidations,['2','2'])
 assert.throws(()=>scopeApi.purgeAdminResource('scope','55','2'),/不支持/)
+scopeCalls.length=0
+assert.equal(await scopeApi.batchPurgeAdminResources('abnormal',['11','12'],'2'),2,'批量彻底删除返回成功条数')
+assert.deepEqual(scopeCalls.at(-1),{path:'/v1/biz/abnormal/admin/batch-purge',body:{deptId:'2',ids:['11','12']}}, '批量彻底删除按后端契约提交部门与 ID 列表')
+await scopeApi.batchPurgeAdminResources('task',['21'],'2')
+assert.deepEqual(scopeCalls.at(-1),{path:'/v1/biz/task/admin/batch-purge',body:{deptId:'2',ids:['21']}}, '任务批量彻底删除使用任务管理后台接口')
+assert.throws(()=>scopeApi.batchPurgeAdminResources('abnormal',[],'2'),/请选择/)
+assert.throws(()=>scopeApi.batchPurgeAdminResources('abnormal',Array.from({length:201},(_,i)=>String(i)),'2'),/最多/)
+assert.throws(()=>scopeApi.batchPurgeAdminResources('scope',['55'],'2'),/不支持/)
 await assert.rejects(scopeApi.adminResourceDetail('scope','55','3'),/不一致/)
 scopeRow.objectType='PLOT'
 await assert.rejects(scopeApi.adminResourcePage('scope',input),/不一致/)
 const panelSource=readFileSync('src/components/AdminResourceManagementPanel.vue','utf8')
 assert.match(panelSource,/deletedFilter\.value = isScope\.value \? -1 : ''/,'监测范围重置后默认全部删除状态')
-assert.match(panelSource,/<option :value="isScope \? -1 : ''">全部删除状态<\/option>/,'监测范围需提供全部删除状态，普通图斑仍用空值表示全部')
+assert.match(panelSource,/<ElOption :value="isScope \? -1 : ''" label="全部删除状态" \/>/,'监测范围需提供全部删除状态，普通图斑仍用空值表示全部')
+assert.equal((panelSource.match(/class="system-select"/g)||[]).length,5,'筛选栏五个下拉统一使用公共下拉控件')
+assert.match(panelSource,/v-else-if="canBatchPurge"[^>]*@click="batchPurgeOpen=true">批量彻底删除/,'回收站中的图斑提供批量彻底删除入口')
+assert.match(panelSource,/:open="batchPurgeOpen" action="purge" :subject="kind==='task'\?'所选任务':'所选图斑'"/,'任务与图斑的批量彻底删除都使用不可恢复的 purge 确认框')
+assert.match(panelSource,/await batchPurgeAdminResources\(kind,ids,scopedDept\(\)\)/,'批量彻底删除按当前资源类型调用对应接口')
+resourceKind.value='abnormal';user.currentUser.role='ADMIN';user.activeDeptId='2';vm.deptId='2';vm.deletedFilter=1
+vm.rows=[{...resource,id:'r1',deleted:1,deletedTime:'2026-12-01T00:00:00'},{...resource,id:'r2',deleted:1,deletedTime:'2026-12-02T00:00:00'}]
+vm.selectedIds=['r1','r2'];await Vue.nextTick()
+assert.equal(vm.recycleMode,true);assert.equal(vm.canBatchPurge,true,'图斑回收站支持批量彻底删除')
+assert.deepEqual(vm.selectedResourceIds,['r1','r2'],'回收站图斑可以勾选')
+vm.batchPurgeOpen=true;await vm.confirmBatchPurge();await flush()
+assert.deepEqual(calls.find(item=>item.action==='batchPurge'),{action:'batchPurge',kind:'abnormal',ids:['r1','r2'],dept:'2'},'按当前部门批量提交图斑 ID')
+resourceKind.value='task';await flush()
+vm.deletedFilter=1
+vm.rows=[{...resource,id:'t1',deleted:1,deletedTime:'2026-12-03T00:00:00'}]
+vm.selectedIds=['t1'];await Vue.nextTick()
+assert.equal(vm.canBatchPurge,true,'任务回收站同样支持批量彻底删除')
+vm.batchPurgeOpen=true;await vm.confirmBatchPurge();await flush()
+assert.deepEqual(calls.filter(item=>item.action==='batchPurge').at(-1),{action:'batchPurge',kind:'task',ids:['t1'],dept:'2'},'任务批量彻底删除走任务后台接口')
 app.unmount();console.log('PASS: admin resource requests enforce department scope and recovery conditions; scope supports all deletion states')

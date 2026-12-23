@@ -10,6 +10,8 @@ assert.match(source, /class="task-actions"><button type="button" @click="openTas
 assert.match(source, /<StatusConfirmDialog :open="!!deleteTarget" action="delete" subject="任务"/, '删除前需弹出确认框')
 assert.match(source, /deleteAdminResource\('task'/, '删除需走管理后台的任务删除接口')
 assert.match(source, /await loadTasks\(\)/, '删除成功后需刷新任务列表')
+assert.match(source, /#app \.task-list-page \.task-table\{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden\}/, '任务表格外层固定高度并裁切溢出')
+assert.match(source, /#app \.task-list-page \.task-table-body\{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;/, '任务表格内容区是实际纵向滚动容器')
 
 const tasksCss = readFileSync('src/styles/system/_tasks.scss', 'utf8')
 assert.match(tasksCss, /minmax\(190px, 2\.3fr\) 92px;/, '操作列需加宽以容纳查看和删除两个按钮')

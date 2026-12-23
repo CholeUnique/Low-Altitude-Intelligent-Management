@@ -398,7 +398,6 @@ onMounted(async () => {
 .user-list>button{width:100%;min-height:65px;margin-bottom:6px;padding:9px 10px;display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:9px;align-items:center;color:var(--ui-body);background:transparent;border:1px solid transparent;border-radius:8px;text-align:left;cursor:pointer;transition:background var(--ui-motion),border-color var(--ui-motion)}
 .user-list>button:hover{background:var(--ui-hover)}
 .user-list>button.active{background:var(--ui-selected);border-color:var(--ui-accent)}
-.user-list>button.active{box-shadow:inset 3px 0 var(--ui-accent)}
 .user-avatar,.selected-avatar{display:grid;place-items:center;color:#eafcff;background:linear-gradient(145deg,#12708c,#1fabc9);border-radius:50%;font-weight:700}
 .user-avatar{width:36px;height:36px}
 .user-info strong,.user-info small{display:block}

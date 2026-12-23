@@ -19,6 +19,17 @@ html[data-ui-theme] .region-step-popover.el-popper { padding: 4px; background: v
 :is(#app, html[data-ui-theme]) .el-select.system-select .el-select__placeholder.is-transparent { color: var(--ui-muted); }
 :is(#app, html[data-ui-theme]) .el-select.system-select .el-select__caret { color: var(--ui-muted); }
 :is(#app, html[data-ui-theme]) .el-select.system-select .el-select__input { min-height: 0; height: auto; padding: 0; border: 0; outline: none; box-shadow: none; background: transparent; }
+// 操作日志筛选使用 filterable 下拉；浏览器会给内部 input 额外绘制聚焦轮廓，需彻底清掉。
+#app .logs-filters :is(.el-select__input, .el-select__input-wrapper, .el-select__selection) {
+  outline: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+}
+#app .logs-filters .el-select__input {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
 :is(#app, html[data-ui-theme]) .el-select.system-select .el-select__wrapper.is-focused { box-shadow: 0 0 0 1px var(--ui-accent) inset; }
 :is(#app, html[data-ui-theme]) .el-select.system-select .el-select__wrapper.is-disabled { background: var(--el-disabled-bg-color); cursor: not-allowed; }
 :is(#app, html[data-ui-theme]) .el-select.system-select .is-disabled .el-select__selected-item { color: var(--el-text-color-disabled); }

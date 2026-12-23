@@ -252,7 +252,6 @@ onBeforeUnmount(() => {
 .records-table-scroll td{padding:11px 10px;border-top:1px solid #edf2f5;color:#55768b;font-variant-numeric:tabular-nums}
 .records-table-scroll tr{cursor:pointer}
 .records-table-scroll tr:hover,.records-table-scroll tr.is-selected{background:#edf9fb}
-.records-table-scroll tr.is-selected td:first-child{box-shadow:inset 3px 0 #1da3b7}
 .records-table-scroll td small{display:block;margin-top:4px;color:#97aeba;font-size:12px}
 .records-table-scroll td em{color:#b9854c;font-style:normal}
 .gps-badge{padding:3px 6px;border-radius:4px;color:#249b8d;background:#e9f8f0;font-size:12px}

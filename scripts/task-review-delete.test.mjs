@@ -16,6 +16,10 @@ assert.match(source, /<header><b>多期影像 \/ 变化分析[\s\S]*?<\/b><\/hea
 assert.match(source, /deleteAdminResource\('abnormal'/, '删除调用管理后台图斑删除接口')
 assert.match(source, /<StatusConfirmDialog :open="!!pendingSpotDeletion" action="delete" subject="图斑"[\s\S]*?移入回收站[\s\S]*?图斑管理[\s\S]*?@cancel="closeSpotDeletion" @confirm="confirmSpotDeletion" \/>/, '确认弹窗需复用统一组件并说明移入回收站与恢复入口')
 
+assert.doesNotMatch(source, /勾选图斑创建任务|<input type="checkbox"/, '图斑列表不再通过勾选批量创建任务')
+assert.match(source, /class="spot-row-create"[^>]*@click\.stop="createTaskFor\(item\)">创建任务<\/button>/, '每条可创建图斑的信息行内提供创建任务按钮')
+assert.match(source, /grid-template-columns: repeat\(4, minmax\(135px, 1fr\)\);/, '右上角按钮删除后四条统计面板拉长占满整行')
+
 let recognitionSpots = []
 const deleteCalls = []
 let deleteFailure
@@ -71,7 +75,7 @@ const deps = {
   './SpotDistributionMap.vue': {},
 }
 
-const exposed = 'canDeleteSpot,records,active,activeId,pendingSpotDeletion,spotDeletionBusy,openSpotDeletion,closeSpotDeletion,confirmSpotDeletion,operationError,operationMessage,loadSpots'
+const exposed = 'canDeleteSpot,records,active,activeId,pendingSpotDeletion,spotDeletionBusy,openSpotDeletion,closeSpotDeletion,confirmSpotDeletion,operationError,operationMessage,loadSpots,canCreateTask,createTaskFor,selectedIds,taskCreateVisible'
 const compiled = compileScript(parse(source.replace('</script>', `defineExpose({ ${exposed} })\n</script>`)).descriptor, { id: 'task-review-delete-test' }).content
 const code = ts.transpileModule(compiled, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
 const module = { exports: {} }
@@ -91,6 +95,13 @@ await settle()
 assert.equal(vm.records.length, 1)
 assert.equal(vm.active?.fromRecognitionApi, true)
 assert.equal(vm.active?.handleStatus, 0)
+assert.equal(vm.canCreateTask(vm.active), true, '待核查且未派生任务的图斑可在行内创建任务')
+assert.equal(vm.canCreateTask({ ...vm.active, handleStatus: 1 }), false, '非待核查图斑不显示创建入口')
+vm.createTaskFor(vm.active)
+await Vue.nextTick()
+assert.deepEqual(vm.selectedIds, ['spot-1'], '行内创建只针对当前图斑')
+assert.equal(vm.taskCreateVisible, true, '点击行内创建按钮直接打开创建任务弹窗')
+vm.taskCreateVisible = false
 
 // 普通用户：不显示删除入口，也不能通过直接调用删除函数绕过。
 assert.equal(vm.canDeleteSpot, false)
