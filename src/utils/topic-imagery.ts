@@ -16,7 +16,7 @@ export function topicImages(services: MapServiceItem[]): TopicImage[] {
   return Array.from(groups.values(), members => {
     const first = members[0]!
     if (members.length === 1) return first
-    const name = [first.regionCode, first.mapPeriod, first.name, '共' + members.length + '幅'].join(' · ')
+    const name = [first.regionCode, first.mapPeriodName?.trim() || first.mapPeriod, first.name, '共' + members.length + '幅'].join(' · ')
     return { ...first, name, periodServices: members }
   })
 }
@@ -28,7 +28,7 @@ export function topicImageIds(image: TopicImage) {
 /** 叠加影像列表统一显示：分组只看所属期和幅数，单幅仍显示服务名。 */
 export function topicImageLabel(image: TopicImage) {
   if (!image.periodServices?.length) return image.name
-  return `${image.mapPeriod?.trim() || '影像组'} · 共${image.periodServices.length}幅`
+  return `${image.mapPeriodName?.trim() || image.mapPeriod?.trim() || '影像组'} · 共${image.periodServices.length}幅`
 }
 
 export function topicImageSearchText(image: TopicImage) {

@@ -43,6 +43,7 @@ const monitorScene = (() => {
 const deps = {
   './SpotDateTimePicker.vue': {},
   '@/utils/topic-imagery': imageModule.exports,
+  '@/utils/map-service-periods': { applyMapPeriodNames: items => items, loadMapPeriodNames: async () => new Map() },
   '@/components/PanelListPager.vue': {},
   '@/composables/usePanelList': { usePanelList: () => ({ reset() {}, reveal() {} }) },
   vue: Vue,
@@ -56,7 +57,7 @@ const deps = {
     getRecognitionSpotDetail: async ({ id }) => ({ ...(spotPageRecords.find(item => item.id === id) || spot(id, '2')) }),
     updateRecognitionSpotGeometry: async () => undefined,
   },
-  '@/api/admin-resources': { deleteAdminResource },
+  '@/api/admin-resources': { deleteAdminResource, updateAdminAbnormal: async () => ({}) },
   '@/api/monitor': { monitorDetail: async () => ({ taskStatus: 1, monitorNodes: [] }) },
   '@/utils/reclamation-monitor-status': { reclamationMonitorState: () => 'unavailable' },
   '@/api/client': { ApiBusinessError },
@@ -75,6 +76,7 @@ const deps = {
   './ManualSpotCreatePanel.vue': {},
   './SpotUploadDialog.vue': {},
   '@/components/StatusConfirmDialog.vue': {},
+  '@/components/SpotInfoEditDialog.vue': {},
   '@/components/PanelCollapseToggle.vue': {},
   '@/components/TaskLocationPreview.vue': {},
   '@/components/NewTaskDialog.vue': {},
@@ -83,7 +85,7 @@ const deps = {
   '@/workspace-components/shared/WorkbenchRequiredMark.vue': {},
   '@/workspace-components/land-supply/MonitorPhotos.vue': {},
 }
-for (const name of ['monitor-node-defaults', 'monitor-time']) {
+for (const name of ['monitor-node-defaults', 'monitor-time', 'api-error-message']) {
   const module = { exports: {} }
   const code = ts.transpileModule(readFileSync('src/utils/' + name + '.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   new Function('exports', code)(module.exports)

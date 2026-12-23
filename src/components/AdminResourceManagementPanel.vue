@@ -116,10 +116,10 @@ async function confirmBatchPurge(){
   const kind=resourceKind.value
   if(kind==='scope')return
   const version=deptVersion
-  const selected=new Set(ids.map(String))
-  const targets=rows.value.filter(item=>selected.has(String(item.id))&&Number(item.deleted)===1)
+  const selectedIdSet=new Set(ids.map(String))
+  const targets=rows.value.filter(item=>selectedIdSet.has(String(item.id))&&Number(item.deleted)===1)
   if(targets.length!==ids.length){
-    batchPurgeOpen.value=false;selectedIds.value=[];error.value='所选图斑已不在回收站，请刷新后重试。';return
+    batchPurgeOpen.value=false;selectedIds.value=[];error.value='所选记录已不在回收站，请刷新后重试。';return
   }
   busy.value=true;error.value=notice.value=''
   try{
@@ -161,6 +161,7 @@ function switchCategory() {
   total.value = 0
   resetFilters()
 }
+function setCategory(value:unknown){category.value=value==='scope'?'scope':'abnormal'}
 function search(){page.value=1;void load()}
 function changePage(delta:number){const next=page.value+delta;if(loading.value||busy.value||next<1||next>Math.max(1,Math.ceil(total.value/pageSize.value)))return;page.value=next;void load()}
 watch([()=>props.kind,()=>user.activeDeptId,()=>user.currentUser?.id,()=>user.currentUser?.role],()=>void init(),{immediate:true})
@@ -172,7 +173,7 @@ watch([()=>props.kind,()=>user.activeDeptId,()=>user.currentUser?.id,()=>user.cu
     <OperationToast v-model="workflowWarning" type="warning" />
     <form class="filters" @submit.prevent="search">
       <label class="category-field" v-if="kind==='abnormal'">
-        <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="图斑类别" :model-value="category" :disabled="busy" @update:model-value="value => category = value === 'scope' ? 'scope' : 'abnormal'" @change="switchCategory">
+        <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="图斑类别" :model-value="category" :disabled="busy" @update:model-value="setCategory" @change="switchCategory">
           <ElOption value="abnormal" label="异常图斑" />
           <ElOption value="scope" label="监测范围图斑" />
         </ElSelect>

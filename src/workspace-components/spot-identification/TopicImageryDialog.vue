@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { MapServiceItem } from '@/api/map-service'
+import { topicImageLabel, type TopicImage } from '@/utils/topic-imagery'
 
-const props = defineProps<{ services: MapServiceItem[]; before: string; after: string }>()
+const props = defineProps<{ services: TopicImage[]; before: string; after: string }>()
 const emit = defineEmits<{ cancel: []; confirm: [before: string, after: string] }>()
 const beforeId = ref(props.before)
 const afterId = ref(props.after)
@@ -22,12 +22,12 @@ function confirm() {
         <p>先选择前、后两期影像，再在任一侧绘制图斑。</p>
         <label>前期影像
           <ElSelect v-model="beforeId" :teleported="false" class="system-select" popper-class="system-select-options" placeholder="请选择前期影像" aria-label="前期影像">
-            <ElOption v-for="service in services" :key="String(service.id)" :value="String(service.id)" :label="service.name" />
+            <ElOption v-for="service in services" :key="String(service.id)" :value="String(service.id)" :label="topicImageLabel(service)" />
           </ElSelect>
         </label>
         <label>后期影像
           <ElSelect v-model="afterId" :teleported="false" class="system-select" popper-class="system-select-options" placeholder="请选择后期影像" aria-label="后期影像">
-            <ElOption v-for="service in services" :key="String(service.id)" :value="String(service.id)" :label="service.name" />
+            <ElOption v-for="service in services" :key="String(service.id)" :value="String(service.id)" :label="topicImageLabel(service)" />
           </ElSelect>
         </label>
         <p v-if="services.length < 2" role="status">需至少两期可用影像才能开始绘制。</p>

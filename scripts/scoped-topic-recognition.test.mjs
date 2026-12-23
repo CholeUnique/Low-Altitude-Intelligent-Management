@@ -18,6 +18,7 @@ new Function('exports',ts.transpileModule(readFileSync('src/utils/topic-imagery.
 const deps = {
   './SpotDateTimePicker.vue': {},
   '@/utils/topic-imagery':imageModule.exports,
+  '@/utils/map-service-periods': { applyMapPeriodNames: items => items, loadMapPeriodNames: async () => new Map() },
   '@/components/PanelListPager.vue': {},
   '@/composables/usePanelList': {
     usePanelList: () => ({ reset() {}, reveal() {} }),
@@ -29,7 +30,7 @@ const deps = {
   '@/api/governance-task': { getTaskAbnormalPage: async ({ bizTaskId }) => ({ records: [spot(`task-${bizTaskId}`, 'FOREST_LAW_ENFORCE')], total: 1 }), createTasksFromAbnormals:async input=>{createdCalls.push(input);return [{id:'new-task',deptId:'2',name:'森林核查',sourceAbnormalId:'forest'}]},updateGovernanceTask:async input=>createdCalls.push(input) },
   '@/api/recognition-spot': { getRecognitionSpotPage: async query => { requests.push(query); return { records: [spot('forest', 'FOREST_LAW_ENFORCE'), spot('other', 'LAND_SUPPLY_POST_SUPERVISE'), spot('reclamation', 'LAND_RECLAMATION_SUPERVISE')], total: 3, pageSize: 200 } }, getRecognitionSpotDetail: async ({ id }) => ({...spot(id, id === 'reclamation' ? 'LAND_RECLAMATION_SUPERVISE' : 'FOREST_LAW_ENFORCE'),taskId:latestTaskId,handleStatus:latestStatus}), updateRecognitionSpotGeometry:async()=>{boundaryWrites++;throw new Error('unexpected write')} },
   '@/api/monitor': { monitorDetail: async () => ({taskStatus:1,monitorNodes:[{fetchStatus:'FETCHED'}]}) },
-  '@/api/admin-resources': { deleteAdminResource: async () => undefined },
+  '@/api/admin-resources': { deleteAdminResource: async () => undefined, updateAdminAbnormal: async () => ({}) },
   '@/utils/reclamation-monitor-status': { reclamationMonitorState: (_task,nodes) => nodes.length ? 'monitoring' : 'unavailable' },
   '@/api/client': { ApiBusinessError: class extends Error {} },
   '@/api/map-service': { listAnalysisMapServices: async () => [] },
@@ -42,10 +43,11 @@ const deps = {
   '@/utils/monitor-scene': (() => { const code = ts.transpileModule(readFileSync('src/utils/monitor-scene.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText; const m = { exports: {} }; new Function('require', 'module', 'exports', code)(() => {}, m, m.exports); return m.exports })(),
   '@/composables/useMapFullscreen': { useMapFullscreen: () => ({ fullscreen: Vue.ref(false) }) },
   '@/components/StatusConfirmDialog.vue': {},
+  '@/components/SpotInfoEditDialog.vue': {},
   '@/components/PanelCollapseToggle.vue': {},
   '@/components/land-supervision/RecognitionMapWindow.vue': {}, './SpotDistributionMap.vue': {}, './TopicImageryDialog.vue': {}, './ManualSpotCreatePanel.vue': {}, './SpotUploadDialog.vue': {}, '@/components/TaskLocationPreview.vue': {}, '@/components/NewTaskDialog.vue': {}, '@/styles/land-supervision.scss': {}, '@/styles/land-recognition.scss': {}, '@/workspace-components/shared/WorkbenchRequiredMark.vue': {}, '@/workspace-components/land-supply/MonitorPhotos.vue': {}, '@element-plus/icons-vue': {},
 }
-for (const name of ['monitor-node-defaults', 'monitor-time']) {
+for (const name of ['monitor-node-defaults', 'monitor-time', 'api-error-message']) {
   const mod = {exports:{}}
   const code = ts.transpileModule(readFileSync('src/utils/'+name+'.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   new Function('exports',code)(mod.exports)
@@ -54,6 +56,17 @@ for (const name of ['monitor-node-defaults', 'monitor-time']) {
 const source = readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8').replace('</script>', 'defineExpose({ reviewNodes, openReview, confirmReview, reviewError, reviewMessage, scopedStatusOptions, handleStatus, records, filtered, listCollapsed, detailCollapsed, active, creatingSpot, creationMapServiceIds, startSpotDrawing, spotDrawing, scopedBeforeId, scopedAfterId, scopedSelectSpot, openForestTaskDialog, createForestTask, forestTaskDialog, forestTaskName, forestTaskError, scopedSpotLabel, selectScopedMonitorImage, openScopedTaskDetail, canEditBoundary, boundaryDraft, boundarySpotId, boundaryDeptId, boundaryError, saveBoundary, synchronizeMapServiceSelection, cancelSpotCreation, addSpotDrawingPoint, draftCoordinates, drawingPeriod, finishSpotDrawing })\n</script>')
 assert.doesNotMatch(source, /上传图斑 SHP/, '分析管理上传按钮不再显示 SHP 字样')
 assert.match(source, /上传图斑<\/button>/, '分析管理上传按钮保留明确的图斑含义')
+assert.match(source, /<button v-if="canEditSpotInfo && !detailLoading"[^>]*@click="openSpotInfoEditor">编辑信息<\/button>/, '专题分析图斑详情为管理员提供编辑信息入口')
+assert.match(source, /updateAdminAbnormal\(\{ id: spot\.id, deptId, title: value\.title, description: value\.description \}\)/, '编辑信息调用图斑管理后台修改接口')
+assert.match(source, /user\.currentUser\?\.role === 'ADMIN' \|\| user\.isActiveDepartmentAdmin/, '只有系统管理员和当前部门管理员可编辑图斑信息')
+assert.match(source, /\.detail-edit-button \{ flex:none; display:inline-flex; align-items:center; justify-content:center; height:36px; padding:0 15px; border:1px solid #b9d2dc; border-radius:6px; background:#fff; color:#3b6779;/, '场景异常识别的编辑信息按钮与核查任务研判保持一致')
+assert.match(source, /\.scoped-recognition \.land-recognition-details > header \{ margin-right:-10px; \}/, '编辑信息按钮更贴近详情面板右边界')
+assert.match(source, /\.detail-title-actions \{ display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; \}/, '编辑信息按钮固定在异常图斑详细信息面板右上角')
+assert.match(source, /#app \.governance-page \.detail > \.panel-title\.detail-title \{ padding-inline: 14px 4px; \}/, '详情标题右内边距收紧，按钮贴近面板右侧边界')
+const darkTheme = readFileSync('src/styles/system/_operations.scss', 'utf8')
+assert.match(darkTheme, /\.spot-action-button, \.detail-edit-button, \.detail-action, \.review-button, \.image-card--add \{ color: var\(--ui-link\); background: var\(--ui-input\); border-color: var\(--ui-border\); \}/, '深色页面上编辑信息与核查任务研判共用同一套按钮配色')
+assert.match(darkTheme, /\.spot-action-button:hover:not\(:disabled\), \.detail-edit-button:hover:not\(:disabled\)/, '深色页面上编辑信息与核查任务研判悬停态一致')
+assert.match(darkTheme, /#app \.recognition-content :is\(\.land-recognition, \.land-topic\) \.detail-edit-button \{\s*color: var\(--ui-link\);\s*background: var\(--ui-input\);\s*border-color: var\(--ui-border\);/, '专题分析分析管理的编辑信息按钮沿用深色按钮配色')
 const compiled = compileScript(parse(source).descriptor, { id: 'scoped-spot-test' }).content
 const code = ts.transpileModule(compiled, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
 const mod = { exports: {} }

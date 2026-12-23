@@ -11,14 +11,20 @@ class ApiBusinessError extends Error {
 }
 const source = readFileSync('src/workspace-components/spot-identification/GeneralSpotReviewPanel.vue', 'utf8')
 assert.doesNotMatch(source, /ignoreRecognitionSpots|ignoreSpotActionCopy|openSpotAction|spotActionTitle/, '原忽略图斑逻辑应从本页面移除')
-assert.match(source, /<header><div class="spot-detail-heading">[\s\S]*?<b>异常图斑详细信息<\/b><\/div><div class="spot-detail-actions">[\s\S]*?v-if="canDeleteSpot"[^>]*class="spot-action-button spot-action-button--delete"[\s\S]*?@click="openSpotDeletion">删除<\/button><\/div><\/header>/, '删除按钮应位于异常图斑详细信息标题栏右上角')
-assert.match(source, /<header><b>多期影像 \/ 变化分析[\s\S]*?<\/b><\/header>/, '多期影像 / 变化分析标题栏不再包含忽略按钮')
+assert.match(source, /<header><b>多期影像 \/ 变化分析[\s\S]*?<div class="analysis-actions"><button v-if="canDeleteSpot"[^>]*class="spot-action-button spot-action-button--delete"[\s\S]*?@click="openSpotDeletion">删除<\/button><\/div><\/header>/, '删除按钮位于多期影像 / 变化分析标题栏右上角')
+assert.doesNotMatch(source, /spot-detail-actions">[\s\S]{0,400}?openSpotDeletion/, '详情标题栏不再放删除按钮')
 assert.match(source, /deleteAdminResource\('abnormal'/, '删除调用管理后台图斑删除接口')
 assert.match(source, /<StatusConfirmDialog :open="!!pendingSpotDeletion" action="delete" subject="图斑"[\s\S]*?移入回收站[\s\S]*?图斑管理[\s\S]*?@cancel="closeSpotDeletion" @confirm="confirmSpotDeletion" \/>/, '确认弹窗需复用统一组件并说明移入回收站与恢复入口')
 
 assert.doesNotMatch(source, /勾选图斑创建任务|<input type="checkbox"/, '图斑列表不再通过勾选批量创建任务')
 assert.match(source, /class="spot-row-create"[^>]*@click\.stop="createTaskFor\(item\)">创建任务<\/button>/, '每条可创建图斑的信息行内提供创建任务按钮')
 assert.match(source, /grid-template-columns: repeat\(4, minmax\(135px, 1fr\)\);/, '右上角按钮删除后四条统计面板拉长占满整行')
+assert.match(source, /#app \.general-review \.spot-list > header \{ padding-inline: 8px; \}/, '列表标题栏控件贴近面板边界')
+assert.match(source, /#app \.general-review \.spot-detail > header \{ flex: 0 0 46px; height: 46px; min-height: 46px; padding: 0 4px 0 8px; color: var\(--ui-text\); \}/, '详情标题与编辑按钮贴近面板边界且标题使用主题文字色')
+assert.match(source, /#app \.general-review \.spot-detail > header \.spot-detail-heading b \{ color: var\(--ui-text\); \}/, '详情标题文字在深色主题下必须可见')
+assert.match(source, /<button v-if="canEditSpotInfo" class="spot-action-button"[^>]*@click="openSpotInfoEditor">编辑信息<\/button>/, '管理员可在图斑详情中编辑图斑名称和描述')
+assert.match(source, /spot\.sourceTaskId \|\| spot\.derivedTaskId \|\| !\[-1, 0, 1\]\.includes\(spot\.handleStatus\)/, '已派生任务或处置完成图斑不显示编辑入口')
+assert.match(source, /updateAdminAbnormal\(\{ id: spot\.id, deptId, title: value\.title, description: value\.description \}\)/, '编辑信息调用管理后台图斑修改接口')
 
 let recognitionSpots = []
 const deleteCalls = []
@@ -45,10 +51,17 @@ const monitorScene = (() => {
   new Function('require', 'module', 'exports', ts.transpileModule(readFileSync('src/utils/monitor-scene.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(() => {}, module, module.exports)
   return module.exports
 })()
+const apiErrorModule = (() => {
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', ts.transpileModule(readFileSync('src/utils/api-error-message.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(() => {}, module, module.exports)
+  return module.exports
+})()
 const deps = {
   vue: Vue,
+  '@/utils/api-error-message': apiErrorModule,
   '@/components/PanelListPager.vue': {},
   '@/components/StatusConfirmDialog.vue': {},
+  '@/components/SpotInfoEditDialog.vue': {},
   '@/components/PanelCollapseToggle.vue': {},
   '@/composables/usePanelList': { usePanelList: () => ({ page: Vue.ref(1), size: Vue.ref(10), rows: Vue.computed(() => []), offset: Vue.computed(() => 0), reset() {}, reveal() {} }) },
   '@/api/governance-task': {
@@ -64,7 +77,7 @@ const deps = {
     getRecognitionSpotDetail: async ({ id }) => ({ ...(recognitionSpots.find(item => item.id === id) || spot) }),
   },
   '@/api/client': { ApiBusinessError },
-  '@/api/admin-resources': { deleteAdminResource },
+  '@/api/admin-resources': { deleteAdminResource, updateAdminAbnormal: async () => ({}) },
   '@/utils/start-created-spot-task': { startCreatedSpotTask: async () => undefined },
   '@/api/auth': { getDepartmentOptions: async () => [] },
   '@/api/scene': { getSceneDictionary: async () => [] },
@@ -75,7 +88,7 @@ const deps = {
   './SpotDistributionMap.vue': {},
 }
 
-const exposed = 'canDeleteSpot,records,active,activeId,pendingSpotDeletion,spotDeletionBusy,openSpotDeletion,closeSpotDeletion,confirmSpotDeletion,operationError,operationMessage,loadSpots,canCreateTask,createTaskFor,selectedIds,taskCreateVisible'
+const exposed = 'canDeleteSpot,canEditSpotInfo,infoEditOpen,openSpotInfoEditor,saveSpotInfo,records,active,activeId,pendingSpotDeletion,spotDeletionBusy,openSpotDeletion,closeSpotDeletion,confirmSpotDeletion,operationError,operationMessage,loadSpots,canCreateTask,createTaskFor,selectedIds,taskCreateVisible'
 const compiled = compileScript(parse(source.replace('</script>', `defineExpose({ ${exposed} })\n</script>`)).descriptor, { id: 'task-review-delete-test' }).content
 const code = ts.transpileModule(compiled, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
 const module = { exports: {} }
@@ -95,6 +108,12 @@ await settle()
 assert.equal(vm.records.length, 1)
 assert.equal(vm.active?.fromRecognitionApi, true)
 assert.equal(vm.active?.handleStatus, 0)
+assert.equal(vm.canEditSpotInfo, false, '普通用户不能看到编辑信息入口')
+user.isActiveDepartmentAdmin = true
+await Vue.nextTick()
+assert.equal(vm.canEditSpotInfo, true, '部门管理员可编辑待核查且未派生任务的图斑')
+user.isActiveDepartmentAdmin = false
+await Vue.nextTick()
 assert.equal(vm.canCreateTask(vm.active), true, '待核查且未派生任务的图斑可在行内创建任务')
 assert.equal(vm.canCreateTask({ ...vm.active, handleStatus: 1 }), false, '非待核查图斑不显示创建入口')
 vm.createTaskFor(vm.active)
@@ -162,4 +181,11 @@ assert.equal(vm.pendingSpotDeletion, undefined)
 assert.equal(vm.spotDeletionBusy, false)
 
 app.unmount()
+// 图斑信息保存失败时不能把 axios 的英文状态码文案直接抛给用户。
+const { apiErrorMessage } = apiErrorModule
+assert.match(apiErrorMessage({ response: { status: 404 } }, '兜底'), /接口不存在（404）/, '404 需提示接口不存在而不是英文状态码')
+assert.match(apiErrorMessage({ response: { status: 500 } }, '兜底'), /服务暂不可用（500）/, '5xx 需给出可读提示')
+assert.match(apiErrorMessage({ code: 'ECONNABORTED' }, '兜底'), /请求超时/, '超时需给出可读提示')
+assert.equal(apiErrorMessage(new Error('图斑已派生未删除的核查任务'), '兜底'), '图斑已派生未删除的核查任务', '业务错误保留后端中文说明')
+assert.equal(apiErrorMessage(undefined, '兜底'), '兜底', '未知错误使用兜底文案')
 console.log('PASS: task review delete replaces ignore, sits in detail header, is admin-only, removes to recycle bin and refreshes')

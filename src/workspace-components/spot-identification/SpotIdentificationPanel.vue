@@ -3,6 +3,7 @@ import SpotDateTimePicker from './SpotDateTimePicker.vue'
 import PanelListPager from '@/components/PanelListPager.vue'
 import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
 import PanelCollapseToggle from '@/components/PanelCollapseToggle.vue'
+import SpotInfoEditDialog from '@/components/SpotInfoEditDialog.vue'
 import { usePanelList } from '@/composables/usePanelList'
 import { useMapFullscreen } from '@/composables/useMapFullscreen'
 import { useFillPage } from '@/composables/useFillPage'
@@ -16,14 +17,16 @@ import type { GovernanceTask, TaskAbnormal } from '@/api/governance-task'
 import { defaultMonitorNodes } from '@/utils/monitor-node-defaults'
 import { monitorNodeTime } from '@/utils/monitor-time'
 import { createMonitorForSpot, getRecognitionSpotDetail, getRecognitionSpotPage, ignoreRecognitionSpots, reviewRecognitionSpots, updateRecognitionSpotGeometry, type RecognitionSpotCreateResult } from '@/api/recognition-spot'
-import { deleteAdminResource } from '@/api/admin-resources'
+import { deleteAdminResource, updateAdminAbnormal } from '@/api/admin-resources'
 import { landPolygons } from '@/utils/land-supervision-adapter'
 import type { LandGeometry } from '@/types/land-supervision'
 import { ApiBusinessError } from '@/api/client'
+import { apiErrorMessage } from '@/utils/api-error-message'
 import { monitorDetail, type MonitorNode } from '@/api/monitor'
 import { reclamationMonitorState, type ReclamationMonitorState } from '@/utils/reclamation-monitor-status'
 import { Plus, Upload, Refresh } from '@element-plus/icons-vue'
 import { selectedPeriods, topicImages } from '@/utils/topic-imagery'
+import { applyMapPeriodNames, loadMapPeriodNames } from '@/utils/map-service-periods'
 import { isMonitorScene, isReclamationScene } from '@/utils/monitor-scene'
 import { listAnalysisMapServices, type MapServiceItem } from '@/api/map-service'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
@@ -80,6 +83,7 @@ const loadError = ref('')
 const taskSpotWarning = ref('')
 const detailLoading = ref(false)
 const detailError = ref('')
+const infoEditOpen = ref(false), infoEditBusy = ref(false), infoEditError = ref('')
 const records = ref<SceneSpot[]>([])
 const activeImageIndex = ref(0)
 const hiddenImageIdsBySpot = ref<Record<string, string[]>>({})
@@ -149,6 +153,39 @@ const canEditBoundary = computed(() => {
   const spot = active.value
   return Boolean(spot?.fromRecognitionApi && (!props.scopedSceneCode || (!spot.taskId && !spot.bizTaskId)) && [-1, 0, 1].includes(spot.handleStatus) && spot.boundaryGeoJson?.features.length === 1 && landPolygons(spot.boundaryGeoJson.features[0]) && (user.currentUser?.role === 'ADMIN' || !spot.deptId || String(spot.deptId) === String(user.activeDeptId)))
 })
+const canEditSpotInfo = computed(() => {
+  const spot = active.value
+  if (!spot || !spot.id || creatingSpot.value || detailLoading.value || infoEditBusy.value) return false
+  if (!(user.currentUser?.role === 'ADMIN' || user.isActiveDepartmentAdmin)) return false
+  if (spot.taskId || spot.bizTaskId || ![-1, 0, 1].includes(spot.handleStatus)) return false
+  return user.currentUser?.role === 'ADMIN' || !spot.deptId || String(spot.deptId) === String(user.activeDeptId)
+})
+function openSpotInfoEditor() {
+  if (!canEditSpotInfo.value) return
+  infoEditError.value = ''
+  infoEditOpen.value = true
+}
+async function saveSpotInfo(value: { title: string; description: string }) {
+  const spot = active.value
+  if (!spot || !canEditSpotInfo.value || infoEditBusy.value) return
+  const deptId = String(spot.deptId || user.activeDeptId || '')
+  if (!deptId) {
+    infoEditError.value = '当前图斑缺少处理部门，无法保存。'
+    return
+  }
+  infoEditBusy.value = true
+  infoEditError.value = ''
+  try {
+    await updateAdminAbnormal({ id: spot.id, deptId, title: value.title, description: value.description })
+    infoEditOpen.value = false
+    reviewMessage.value = '图斑信息已更新'
+    await loadSpots(spot.spotNo)
+  } catch (reason) {
+    infoEditError.value = apiErrorMessage(reason, '图斑信息更新失败，请稍后重试。')
+  } finally {
+    infoEditBusy.value = false
+  }
+}
 function openBoundaryEditor() {
   const spot = active.value
   if (!spot || !canEditBoundary.value || creatingSpot.value || detailLoading.value || !(props.scopedSceneCode ? scopedPeriods.value : comparisonPeriods.value).some(period => period.kind === 'map-service' || period.bounds)) return
@@ -554,15 +591,15 @@ function handleMapFullscreenKeydown(event: KeyboardEvent) {
 }
 async function loadImageryMapServices() {
   const requestVersion = ++imageryServiceRequestVersion
-  const services = await listAnalysisMapServices(user.activeDeptId)
+  const [services, periodNames] = await Promise.all([listAnalysisMapServices(user.activeDeptId), loadMapPeriodNames()])
   const inspections = await Promise.allSettled(services.map((service) => inspectMapService(service)))
   if (requestVersion !== imageryServiceRequestVersion) return
-  imageryMapServices.value = services.filter((service, index) => {
+  imageryMapServices.value = applyMapPeriodNames(services.filter((service, index) => {
     const inspection = inspections[index]
     if (inspection?.status === 'fulfilled') return inspection.value.isImagery
     const type = String(service.type || '').toUpperCase()
     return /IMAGE_SERVER|IMAGESERVER|WMTS|WMS|XYZ|TMS/.test(type)
-  })
+  }), periodNames)
 }
 async function loadSceneOptions() {
   const requestVersion = ++sceneRequestVersion
@@ -1099,7 +1136,7 @@ onBeforeUnmount(() => {
       </main>
       <aside class="land-panel land-recognition-details">
         <ManualSpotCreatePanel v-if="creatingSpot" :reclamation-monitor="singleMonitorImagery" :single-map-service="singleMonitorImagery" :topic-mode="scopedSceneCode === 'FOREST_LAW_ENFORCE'" :scene-code="scopedSceneCode" fixed-scene :scenes="scenes" :dept-id="user.activeDeptId" :map-services="formMapServices" :initial-map-service-ids="creationMapServiceIds" :drawing-available="Boolean(scopedAfterId)" :drawing="spotDrawing" :drawing-period="drawingPeriod" :coordinates="draftCoordinates" @start-drawing="startSpotDrawing" @cancel-drawing="cancelSpotCreation" @finish-drawing="finishSpotDrawing" @undo-point="undoSpotDrawingPoint" @clear-drawing="clearSpotDrawing" @map-service-selection-change="synchronizeMapServiceSelection" @submission-lock-change="creationSubmissionLocked = $event" @created="handleSpotCreated" />
-        <template v-else><header><div class="land-recognition-detail-heading"><PanelCollapseToggle side="right" label="图斑详情" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><h2>图斑详情</h2></div><span v-if="detailLoading">正在读取…</span><button v-else-if="active && (active.bizTaskId || active.taskId)" type="button" :disabled="!!boundaryDraft || boundaryBusy" @click="openScopedTaskDetail">任务详情</button></header><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><p v-if="boundaryError" class="land-error" role="alert">{{ boundaryError }}</p><template v-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo || active.id }}</p><dl><div><dt>图斑状态</dt><dd>{{ scopedSpotLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area == null ? '—' : (active.area / (2000 / 3)).toFixed(2) + ' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatTime(active.foundTime) }}</dd></div></dl><p>{{ active.description || '暂无描述' }}</p><div class="land-recognition-buttons"><template v-if="boundaryDraft"><button type="button" :disabled="boundaryBusy" @click="cancelBoundaryEditor">取消</button><button type="button" :disabled="boundaryBusy || boundaryUncertain" @click="saveBoundary">{{ boundaryBusy ? '保存中…' : '保存修改' }}</button></template><button v-else-if="!active.bizTaskId && !active.taskId" type="button" :disabled="detailLoading || !canEditBoundary || !scopedPeriods.some(period => period.kind === 'map-service' || period.bounds)" @click="openBoundaryEditor">编辑边界</button><button v-if="scopedSceneCode === 'FOREST_LAW_ENFORCE' && active.fromRecognitionApi && active.handleStatus === 0 && !active.taskId && !active.bizTaskId" type="button" class="primary" :disabled="!!boundaryDraft || boundaryBusy || detailLoading" @click="openForestTaskDialog">创建任务</button><button v-if="canOpenScopedWorkbench" class="primary" @click="openScopedWorkbench">进入工作台 →</button><button v-else-if="isMonitorScene(active.sceneCode) && canCreateMonitor && active.handleStatus === 0 && !active.taskId && !active.bizTaskId && active.fromRecognitionApi" class="primary" :disabled="!!boundaryDraft || reviewBusy" @click="openReview">创建监测任务</button><button v-else-if="!active.bizTaskId && !active.taskId && active.handleStatus === -1 && active.fromRecognitionApi" class="primary" :disabled="!!boundaryDraft || reviewBusy" @click="openReview">人工审核通过</button><button v-if="canOperateSpot(active)" :disabled="!!boundaryDraft || spotActionBusy" @click="openSpotAction">忽略图斑</button></div><TaskLocationPreview v-if="active.boundaryGeoJson" :geo-json="active.boundaryGeoJson" title="图斑位置" :destination-name="active.title" header-navigation hide-zoom-controls />
+        <template v-else><header><div class="land-recognition-detail-heading"><PanelCollapseToggle side="right" label="图斑详情" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><h2>图斑详情</h2></div><span v-if="detailLoading">正在读取…</span><button v-else-if="active && (active.bizTaskId || active.taskId)" type="button" :disabled="!!boundaryDraft || boundaryBusy" @click="openScopedTaskDetail">任务详情</button><button v-if="canEditSpotInfo && !detailLoading" type="button" class="detail-edit-button" :disabled="!!boundaryDraft || creatingSpot || infoEditBusy" @click="openSpotInfoEditor">编辑信息</button></header><p v-if="detailError" class="land-error" role="alert">{{ detailError }}</p><p v-if="boundaryError" class="land-error" role="alert">{{ boundaryError }}</p><template v-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo || active.id }}</p><dl><div><dt>图斑状态</dt><dd>{{ scopedSpotLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area == null ? '—' : (active.area / (2000 / 3)).toFixed(2) + ' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatTime(active.foundTime) }}</dd></div></dl><p>{{ active.description || '暂无描述' }}</p><div class="land-recognition-buttons"><template v-if="boundaryDraft"><button type="button" :disabled="boundaryBusy" @click="cancelBoundaryEditor">取消</button><button type="button" :disabled="boundaryBusy || boundaryUncertain" @click="saveBoundary">{{ boundaryBusy ? '保存中…' : '保存修改' }}</button></template><button v-else-if="!active.bizTaskId && !active.taskId" type="button" :disabled="detailLoading || !canEditBoundary || !scopedPeriods.some(period => period.kind === 'map-service' || period.bounds)" @click="openBoundaryEditor">编辑边界</button><button v-if="scopedSceneCode === 'FOREST_LAW_ENFORCE' && active.fromRecognitionApi && active.handleStatus === 0 && !active.taskId && !active.bizTaskId" type="button" class="primary" :disabled="!!boundaryDraft || boundaryBusy || detailLoading" @click="openForestTaskDialog">创建任务</button><button v-if="canOpenScopedWorkbench" class="primary" @click="openScopedWorkbench">进入工作台 →</button><button v-else-if="isMonitorScene(active.sceneCode) && canCreateMonitor && active.handleStatus === 0 && !active.taskId && !active.bizTaskId && active.fromRecognitionApi" class="primary" :disabled="!!boundaryDraft || reviewBusy" @click="openReview">创建监测任务</button><button v-else-if="!active.bizTaskId && !active.taskId && active.handleStatus === -1 && active.fromRecognitionApi" class="primary" :disabled="!!boundaryDraft || reviewBusy" @click="openReview">人工审核通过</button><button v-if="canOperateSpot(active)" :disabled="!!boundaryDraft || spotActionBusy" @click="openSpotAction">忽略图斑</button></div><TaskLocationPreview v-if="active.boundaryGeoJson" :geo-json="active.boundaryGeoJson" title="图斑位置" :destination-name="active.title" header-navigation hide-zoom-controls />
           <section v-if="singleMonitorImagery" class="reclamation-photo-panel" aria-label="监测节点照片">
             <header><h3>监测节点照片</h3><button v-if="activeReclamationError && activeReclamationTaskId" type="button" :disabled="activeReclamationLoading" @click="loadReclamationMonitorTask(activeReclamationTaskId)">重试</button></header>
             <p v-if="!activeReclamationTaskId" class="reclamation-photo-state">当前图斑尚未关联监测任务。</p>
@@ -1213,7 +1250,7 @@ onBeforeUnmount(() => {
         @created="handleSpotCreated"
       />
       <section v-else class="panel detail">
-        <div class="panel-title detail-title"><PanelCollapseToggle side="right" label="异常图斑详细信息" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><span>异常图斑详细信息<small v-if="detailLoading">正在读取…</small></span></div>
+        <div class="panel-title detail-title"><PanelCollapseToggle side="right" label="异常图斑详细信息" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><span>异常图斑详细信息<small v-if="detailLoading">正在读取…</small></span><div class="detail-title-actions"><button v-if="canEditSpotInfo" type="button" class="detail-edit-button" :disabled="!!boundaryDraft || creatingSpot || infoEditBusy" @click="openSpotInfoEditor">编辑信息</button></div></div>
         <div class="detail-body">
         <p v-if="boundaryError" class="review-feedback review-feedback--error" role="alert">{{ boundaryError }}</p>
         <p v-if="detailError" class="review-feedback review-feedback--error" role="alert">{{ detailError }}</p>
@@ -1284,6 +1321,8 @@ onBeforeUnmount(() => {
       :target="pendingSpotDeletion ? `${pendingSpotDeletion.title}（${pendingSpotDeletion.spotNo}）` : ''"
       description="确认后该图斑将移入回收站，可在后台「图斑管理」中恢复；若图斑已派生未删除的核查任务，需先删除任务后再删除图斑。"
       :busy="spotDeletionBusy" @cancel="closeSpotDeletion" @confirm="confirmSpotDeletion" />
+    <SpotInfoEditDialog :open="infoEditOpen" :title="active?.title || ''" :description="active?.description || ''"
+      :busy="infoEditBusy" :error="infoEditError" @cancel="infoEditOpen = false" @save="saveSpotInfo" />
     <div v-if="pendingDeleteImage" class="image-delete-mask" @click.self="pendingDeleteImage = undefined">
       <section class="image-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="image-delete-title">
         <h3 id="image-delete-title">确认从当前图斑移除</h3>
@@ -1427,6 +1466,14 @@ onBeforeUnmount(() => {
 .review-button:disabled { color: #91a7b2; background: #edf3f5; border-color: #d6e2e8; cursor: not-allowed; }
 .analysis .panel-title { height: 48px; }
 .analysis .panel-title > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-title-actions { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+#app .governance-page .detail > .panel-title.detail-title { padding-inline: 14px 4px; }
+/* 图斑信息的“编辑信息”与核查任务研判共用同一按钮外观，避免两个页面两套样式。 */
+.detail-edit-button { flex:none; display:inline-flex; align-items:center; justify-content:center; height:36px; padding:0 15px; border:1px solid #b9d2dc; border-radius:6px; background:#fff; color:#3b6779; font:inherit; font-size:14px; font-weight:700; white-space:nowrap; cursor:pointer; transition:background .18s, border-color .18s, box-shadow .18s, transform .18s; }
+.detail-edit-button:hover:not(:disabled) { transform:translateY(-1px); box-shadow:0 3px 9px #18465b1c; }
+.detail-edit-button:focus-visible { outline:2px solid #63c4db; outline-offset:2px; }
+.detail-edit-button:disabled { opacity:.55; cursor:not-allowed; box-shadow:none; transform:none; }
+.scoped-recognition .land-recognition-details > header { margin-right:-10px; }
 .analysis .panel-title .analysis-actions { display: flex; flex-direction: row; flex: none; align-items: center; gap: 8px; width: auto; padding: 0; background: transparent; }
 .analysis-actions .spot-primary-actions, .analysis-actions .spot-boundary-actions { display: contents; }
 .analysis-actions button { flex: 0 0 auto; height: 36px; min-height: 36px; padding: 0 14px; border-radius: 6px; font-size: 13px; font-weight: 700; transition: background .16s ease, border-color .16s ease, box-shadow .16s ease; }
@@ -1527,6 +1574,7 @@ onBeforeUnmount(() => {
 #app .governance-page.spot-detail-collapsed .detail > .detail-body {
   display: none;
 }
+#app .governance-page.spot-detail-collapsed .detail-title-actions { display: none; }
 @media (min-width: 1351px) {
   #app .governance-page.spot-detail-collapsed .right-column {
     grid-template-rows: minmax(0, 1fr);

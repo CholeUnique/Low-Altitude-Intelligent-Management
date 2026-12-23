@@ -78,6 +78,13 @@ assert.equal(updated.beforeImageId,'6');assert.equal(updated.afterImageId,'1')
 assert.equal(JSON.parse(raw.remark).other.keep,true);assert.equal(JSON.parse(raw.remark).landRecognition.legacyField,'keep')
 await assert.rejects(api.updateLandRecognition(updateInput),/版本冲突/,'Never refresh the version and overwrite a concurrent edit automatically')
 assert.equal(calls.filter(call=>call.path.endsWith('/draw')).length,beforeUpdateDraws,'Editing must never create a replacement object')
+raw={...raw,version:7,remark:structuredRemark}
+const infoUpdated=await api.updateLandRecognitionInfo({id:String(raw.id),deptId:'2',sceneCode:scene,version:7,rawRemark:structuredRemark,geometryGeojson:JSON.stringify(polygon),title:'仅修改名称',description:''})
+assert.equal(infoUpdated.title,'仅修改名称','仅修改名称时复用对象覆盖更新')
+assert.equal(infoUpdated.version,8,'对象版本随更新递增')
+assert.equal(JSON.parse(raw.remark).other.keep,true,'编辑信息须保留备注中的其他业务扩展')
+assert.equal(JSON.parse(raw.remark).landRecognition.legacyField,'keep','编辑信息须保留图斑扩展字段')
+assert.equal(JSON.parse(raw.remark).landRecognition.description,'','空描述应显式清空')
 linked=[{id:'rectified',sceneCode:scene,sourceTopicObjectId:raw.id,description:'no legacy marker',geometryAvailable:true}]
 assert.equal((await api.getLandRecognitionPage({deptId:'2',sceneCode:scene,pageNum:1,pageSize:10})).records[0].taskId,'rectified','Structured source IDs recover associations without parsing descriptions')
 const updatesBefore=calls.filter(c=>c.path.endsWith('/object/update')).length

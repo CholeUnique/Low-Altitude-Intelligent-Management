@@ -9,10 +9,12 @@ import { Refresh, Plus, Upload } from '@element-plus/icons-vue'
 import LandSceneMap from '@/components/land-supervision/LandSceneMap.vue'
 import { readDatasetImages } from '@/api/land-shp-upload'
 import { selectedPeriods, topicImages } from '@/utils/topic-imagery'
+import { applyMapPeriodNames, loadMapPeriodNames } from '@/utils/map-service-periods'
 import LandShpUploadDialog from '@/components/land-supervision/LandShpUploadDialog.vue'
 import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
 import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
 import PanelCollapseToggle from '@/components/PanelCollapseToggle.vue'
+import SpotInfoEditDialog from '@/components/SpotInfoEditDialog.vue'
 import TopicImageryDialog from '@/workspace-components/spot-identification/TopicImageryDialog.vue'
 import ManualSpotCreatePanel from '@/workspace-components/spot-identification/ManualSpotCreatePanel.vue'
 import RecognitionMapWindow from '@/components/land-supervision/RecognitionMapWindow.vue'
@@ -24,8 +26,9 @@ import { useUserStore } from '@/stores/user'
 import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
 import { getBizSceneAssignees } from '@/api/scene'
 import { getRecognitionSpotTypes, type RecognitionAbnormalTypeOption } from '@/api/recognition-spot'
-import { updateLandRecognition, saveLandRecognition, deleteUploadedLandObject, createLandRecognitionTask, getLandRecognitionPage, getLandRecognitionDetail, LandSpotAlreadyLinkedError, type LandRecognitionItem } from '@/api/land-recognition'
+import { updateLandRecognition, updateLandRecognitionInfo, saveLandRecognition, deleteUploadedLandObject, createLandRecognitionTask, getLandRecognitionPage, getLandRecognitionDetail, LandSpotAlreadyLinkedError, type LandRecognitionItem } from '@/api/land-recognition'
 import { ApiBusinessError } from '@/api/client'
+import { apiErrorMessage } from '@/utils/api-error-message'
 import { landPolygons } from '@/utils/land-supervision-adapter'
 import { formatLandTime } from '@/utils/land-supervision'
 import { topicRole } from '@/utils/geographic-topic'
@@ -39,6 +42,7 @@ const imageryRoot = ref<HTMLElement>()
 const imageryGroup = { root: imageryRoot, ...useMapFullscreen(imageryRoot) }
 const uploadOpen=ref(false),deleteOpen=ref(false)
 const listCollapsed=ref(false),detailCollapsed=ref(false)
+const infoEditOpen=ref(false), infoEditBusy=ref(false), infoEditError=ref('')
 const warning=computed(()=>props.sceneCode===LAND_WARNING_SCENE)
 const services=ref<MapServiceItem[]>([]),types=ref<RecognitionAbnormalTypeOption[]>([])
 const records=ref<LandRecognitionItem[]>([]),active=ref<LandRecognitionItem>(),keyword=ref(''),status=ref<number|''>(''),pageNum=ref(1),total=ref(0)
@@ -75,6 +79,29 @@ const canSave=computed(()=>warning.value&&(!editingId.value||Number.isInteger(ed
 const statusOptions=[{value:-1,label:'待生成任务'},{value:0,label:'可生成任务'},{value:1,label:'已生成任务'},{value:4,label:'审核驳回'}]
 const spotStatus=(spot:LandRecognitionItem)=>spot.taskId?1:spot.handleStatus
 const statusLabel=(spot:LandRecognitionItem)=>statusOptions.find(item=>item.value===spotStatus(spot))?.label||'未知状态'
+const canEditSpotInfo=computed(()=>{
+  const spot=active.value
+  if(!spot||busy.value||detailCollapsed.value||infoEditBusy.value)return false
+  if(!(user.currentUser?.role==='ADMIN'||user.isActiveDepartmentAdmin))return false
+  if(!Number.isInteger(spot.version)||!spot.boundaryGeoJson)return false
+  return true
+})
+function openSpotInfoEditor(){if(!canEditSpotInfo.value)return;infoEditError.value='';infoEditOpen.value=true}
+async function saveSpotInfo(value:{title:string;description:string}){
+  const spot=active.value
+  if(!spot||!canEditSpotInfo.value||infoEditBusy.value)return
+  const deptId=String(user.activeDeptId||'')
+  if(!deptId){infoEditError.value='当前图斑缺少处理部门，无法保存。';return}
+  infoEditBusy.value=true;infoEditError.value=''
+  try{
+    const updated=await updateLandRecognitionInfo({deptId,id:spot.id,sceneCode:props.sceneCode,version:spot.version!,rawRemark:spot.rawRemark,geometryGeojson:JSON.stringify(spot.boundaryGeoJson),title:value.title,description:value.description})
+    active.value={...spot,...updated}
+    const index=records.value.findIndex(item=>item.id===spot.id)
+    if(index>=0)records.value[index]={...records.value[index]!,...updated}
+    infoEditOpen.value=false;message.value='图斑信息已更新'
+  }catch(reason){infoEditError.value=apiErrorMessage(reason,'图斑信息更新失败，请稍后重试。')}
+  finally{infoEditBusy.value=false}
+}
 const statusRows=ref<LandRecognitionItem[]>()
 const statuses=computed(()=>statusOptions.filter(option=>option.value===status.value||statusRows.value?.some(item=>spotStatus(item)===option.value)))
 let appliedKeyword=''
@@ -120,10 +147,13 @@ async function loadPage(reuse=false){
 }
 async function initialize(){
   contextError.value=''
-  const results=await Promise.allSettled([listEnabledMapServices(user.activeDeptId),getRecognitionSpotTypes(props.sceneCode),getBizSceneAssignees(user.activeDeptId,props.sceneCode)])
+    const results=await Promise.allSettled([listEnabledMapServices(user.activeDeptId),getRecognitionSpotTypes(props.sceneCode),getBizSceneAssignees(user.activeDeptId,props.sceneCode),loadMapPeriodNames()])
   if(!alive)return
-  const [imageResult,typeResult,ownerResult]=results,issues:string[]=[]
-  if(imageResult.status==='fulfilled')services.value=topicImages(imageResult.value.filter(item=>topicRole(item,[])==='imagery'));else issues.push('影像目录读取失败')
+    const [imageResult,typeResult,ownerResult,periodResult]=results,issues:string[]=[]
+    if(imageResult.status==='fulfilled'){
+      const periodNames=periodResult.status==='fulfilled'?periodResult.value:new Map<string,string>()
+      services.value=topicImages(applyMapPeriodNames(imageResult.value.filter(item=>topicRole(item,[])==='imagery'),periodNames))
+    }else issues.push('影像目录读取失败')
   if(typeResult.status==='fulfilled')types.value=typeResult.value;else issues.push('异常类型读取失败')
   if(ownerResult.status==='fulfilled')owner.value=ownerResult.value.find(item=>item.sceneCode===props.sceneCode)?.assigneeName||'';else issues.push('场景负责人读取失败')
   contextError.value=issues.join('；');await loadPage()
@@ -264,7 +294,7 @@ onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
         </div>
 
       </main>
-      <aside class="land-panel land-recognition-details"><ManualSpotCreatePanel v-if="creatingSpot" topic-mode :scene-code="sceneCode" fixed-scene :scenes="creationScenes" :dept-id="user.activeDeptId" :map-services="services" :initial-map-service-ids="creationMapServiceIds" :min-map-services="2" :drawing-available="!!beforeId&&!!afterId&&beforeId!==afterId" :drawing="drawing" :drawing-period="drawingPeriod" :coordinates="creationCoordinates" :submit-handler="persistNewSpot" :disabled="uncertain" @cancel-drawing="discard" @finish-drawing="finishCreationDrawing" @undo-point="undoCreationPoint" @clear-drawing="clearCreationDrawing" @created="newSpotCreated"/><template v-else><header><div class="land-recognition-detail-heading"><PanelCollapseToggle side="right" label="图斑详情" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><h2>{{ editingId?'编辑图斑边界':draft?'新建识别图斑':'图斑详情' }}</h2></div><button v-if="draft||uncertain" :disabled="busy" @click="discard">{{ uncertain?'结束本次保存':editingId?'取消编辑':'取消新增' }}</button><button v-else-if="active?.taskId" type="button" @click="openTaskDetail">任务详情</button></header>
+      <aside class="land-panel land-recognition-details"><ManualSpotCreatePanel v-if="creatingSpot" topic-mode :scene-code="sceneCode" fixed-scene :scenes="creationScenes" :dept-id="user.activeDeptId" :map-services="services" :initial-map-service-ids="creationMapServiceIds" :min-map-services="2" :drawing-available="!!beforeId&&!!afterId&&beforeId!==afterId" :drawing="drawing" :drawing-period="drawingPeriod" :coordinates="creationCoordinates" :submit-handler="persistNewSpot" :disabled="uncertain" @cancel-drawing="discard" @finish-drawing="finishCreationDrawing" @undo-point="undoCreationPoint" @clear-drawing="clearCreationDrawing" @created="newSpotCreated"/><template v-else><header><div class="land-recognition-detail-heading"><PanelCollapseToggle side="right" label="图斑详情" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><h2>{{ editingId?'编辑图斑边界':draft?'新建识别图斑':'图斑详情' }}</h2></div><button v-if="canEditSpotInfo && !editingId && !draft" type="button" class="detail-edit-button" :disabled="busy||infoEditBusy" @click="openSpotInfoEditor">编辑信息</button><button v-if="draft||uncertain" :disabled="busy" @click="discard">{{ uncertain?'结束本次保存':editingId?'取消编辑':'取消新增' }}</button><button v-else-if="active?.taskId" type="button" @click="openTaskDetail">任务详情</button></header>
         <button v-if="editingId" type="button" :disabled="drawing" @click="drawing=true">重新绘制边界</button><form v-if="draft" class="land-recognition-form" @submit.prevent="save"><label><span>图斑名称 <em>*</em></span><input v-model="title" maxlength="200" required :disabled="busy||uncertain"/></label><label><span>违法类型 <em>*</em></span><ElSelect v-model="abnormalType" class="system-select" popper-class="system-select-options" placeholder="请选择违法类型" :disabled="busy||uncertain" aria-label="违法类型"><ElOption v-for="item in types" :key="item.code" :value="item.code" :label="item.name"/></ElSelect></label><label>发现时间<SpotDateTimePicker v-if="!busy&&!uncertain" v-model="foundTime"/><input v-else :value="foundTime" disabled/></label><label><span>{{ warning?'疑似问题描述':'确认违法情况及依据' }} <em>*</em></span><textarea v-model="description" rows="4" maxlength="1000" required :disabled="busy||uncertain"/></label><p>{{ editingId?'保存后更新原图斑，关联任务按新范围显示。':warning?'保存后可直接生成核查任务，疑似问题由工作台核查确认。':'此处录入已确认的违规用地对象，保存后生成整改任务。' }}</p><button class="primary" :disabled="!canSave"><Plus/>{{ busy?'正在保存…':editingId?'保存图斑修改':'保存识别图斑' }}</button></form>
         <template v-else-if="active"><h3>{{ active.title }}</h3><p>{{ active.spotNo }}</p><dl><div><dt>图斑状态</dt><dd>{{ statusLabel(active) }}</dd></div><div><dt>违法类型</dt><dd>{{ active.abnormalTypeDesc }}</dd></div><div><dt>图斑面积</dt><dd>{{ active.area==null?'—':(active.area/(2000/3)).toFixed(2)+' 亩' }}</dd></div><div><dt>发现时间</dt><dd>{{ formatLandTime(active.foundTime) }}</dd></div></dl><p>{{ active.description||'暂无描述' }}</p><p v-if="active.geometryIssue" class="land-error" role="alert">{{ active.geometryIssue }}</p><div class="land-recognition-buttons"><button v-if="warning&&canWrite&&!active.taskId" :disabled="busy||!!active.geometryIssue" @click="editBoundary">编辑</button><button v-if="active.sourceType==='UPLOAD'&&!active.taskId" :disabled="busy||!canWrite" @click="deleteOpen=true">删除该上传图斑</button><button v-if="canOpenTask" class="primary" @click="openTask">进入工作台 →</button><button v-else-if="!active.taskId&&[-1,0].includes(active.handleStatus)&&canCreateActive" class="primary" :disabled="busy||!canWrite||!!active.geometryIssue" @click="openTaskDialog()">生成{{ warning?'核查':'整改' }}任务</button></div></template><TaskLocationPreview v-if="featureCollection" :geo-json="featureCollection" title="图斑位置" :destination-name="active?.title" header-navigation hide-zoom-controls/></template>
       </aside>
@@ -274,6 +304,8 @@ onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
       :target="active ? `${active.title}（${active.spotNo}）` : ''"
       description="确认后该上传图斑将被逻辑删除，上传数据集保留；已有任务的图斑不能直接删除。"
       :busy="busy" @cancel="deleteOpen=false" @confirm="deleteObject" />
+    <SpotInfoEditDialog :open="infoEditOpen" :title="active?.title || ''" :description="active?.description || ''"
+      :busy="infoEditBusy" :error="infoEditError" @cancel="infoEditOpen=false" @save="saveSpotInfo" />
     <Teleport to="body"><div v-if="dispatchOpen&&taskSource" class="land-dialog-mask">
       <form class="land-dialog land-task-create-dialog" role="dialog" aria-modal="true" :aria-label="warning?'创建核查任务':'创建整改任务'" @submit.prevent="createTask">
         <header><div><h2>生成{{ warning?'核查':'整改' }}任务</h2><p>系统将按“一图斑一任务”生成 1 个任务</p></div><button type="button" :disabled="busy" aria-label="关闭生成任务" @click="dispatchOpen=false">×</button></header>
