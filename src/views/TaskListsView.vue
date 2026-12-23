@@ -635,7 +635,8 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
    所以不要在这里改 grid-template-columns，改了也不会生效。 */
 .task-list-page .task-filters{grid-template-columns:minmax(130px,1.1fr) minmax(100px,.9fr) minmax(90px,.8fr) minmax(170px,1.4fr) minmax(100px,.9fr) minmax(76px,.65fr)}
 .task-list-page .task-filters select{min-width:0;width:100%}
-.task-list-page .task-table{overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
+#app .task-list-page .task-table{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
+#app .task-list-page .task-table-body{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 /* 九列：名称/场景/单位按内容弹性，状态/处理人/时间/范围/操作给足最小宽，进度拿走剩余空间。 */
 .task-list-page .task-table-head{flex:0 0 36px;height:36px;min-height:36px;max-height:36px}
 .task-list-page .task-table-row>span{padding:4px 5px;font-size:12px;line-height:16px;white-space:normal;overflow-wrap:anywhere}

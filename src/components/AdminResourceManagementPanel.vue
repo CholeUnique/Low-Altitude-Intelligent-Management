@@ -6,7 +6,7 @@ import type { DepartmentOption } from '@/api/auth'
 import { getDepartmentList } from '@/api/account-management'
 import { FORESTRY_TOPIC } from '@/api/forestry-scopes'
 import { getBizSceneList } from '@/api/scene'
-import { adminResourcePage, adminResourceDetail, deleteAdminResource, purgeAdminResource, batchDeleteAdminResources, restoreAdminResource, forceAdminTaskStatus, type AdminResource, type AdminResourceKind } from '@/api/admin-resources'
+import { adminResourcePage, adminResourceDetail, deleteAdminResource, purgeAdminResource, batchPurgeAdminResources, batchDeleteAdminResources, restoreAdminResource, forceAdminTaskStatus, type AdminResource, type AdminResourceKind } from '@/api/admin-resources'
 import { getTaskWorkflow } from '@/api/task-workflow'
 import { monitorDetail } from '@/api/monitor'
 import type { GovernanceTask, GovernanceTaskStatus } from '@/api/governance-task'
@@ -29,6 +29,7 @@ const statusTarget=ref<AdminResourceRow>(),targetStatus=ref<number|''>(''),reaso
 const purgeTarget = ref<AdminResourceRow>()
 const deleteTarget=ref<AdminResourceRow>(),restoreTarget=ref<AdminResourceRow>()
 const selectedIds=ref<string[]>([]),batchDeleteOpen=ref(false)
+const batchPurgeOpen=ref(false)
 let requestVersion=0,detailVersion=0,deptVersion=0
 const pageSize=ref(10), resourceTable=ref<HTMLElement>()
 useFillPage(resourceTable, page, pageSize, () => total.value, load)
@@ -40,13 +41,16 @@ const abnormalStatusOptions=[{value:-1,label:'待人工审核'},{value:0,label:'
 const resourceStatusOptions=computed(()=>props.kind==='task'?statusNames.map((label,value)=>({value,label})):abnormalStatusOptions)
 async function loadSceneOptions(){const request=++sceneRequestVersion;const scope=deptId.value;sceneOptions.value=[];if(!scope)return;try{const result=await getBizSceneList({deptId:scope});if(request!==sceneRequestVersion)return;sceneOptions.value=[...new Map(result.filter(item=>item.sceneCode).map(item=>[item.sceneCode,{code:item.sceneCode,name:item.sceneName||item.sceneCode}])).values()]}catch{if(request===sceneRequestVersion)sceneOptions.value=[]}}
 const selectedDeptName=computed(()=>departments.value.find(d=>d.deptId===deptId.value)?.deptName||user.currentUser?.deptList?.find(d=>String(d.deptId)===deptId.value)?.deptName|| (deptId.value?`部门 ${deptId.value}`:'未选择部门'))
-const selectableRows=computed(()=>rows.value.filter(item=>Number(item.deleted)!==1))
+const recycleMode=computed(()=>Number(deletedFilter.value)===1)
+const canBatchPurge=computed(()=>resourceKind.value!=='scope'&&recycleMode.value)
+const selectableRows=computed(()=>rows.value.filter(item=>canBatchPurge.value?Number(item.deleted)===1:Number(item.deleted)!==1))
 const selectedResourceIds=computed(()=>selectableRows.value.filter(item=>selectedIds.value.includes(String(item.id))).map(item=>item.id))
+function isSelectableRow(item:AdminResource){return canBatchPurge.value?Number(item.deleted)===1:Number(item.deleted)!==1}
 function itemName(item:AdminResource){return item.name||item.title||'未命名'}
 function itemStatus(item:AdminResourceRow){if(isScope.value)return item.handleStatusName||'—';if(props.kind==='task'){const status=Number(item.taskStatus);return (Number.isInteger(status)&&statusNames[status])||item.taskStatusDesc||'未知'}const status=Number(item.handleStatus);return (Number.isInteger(status)&&abnormalStatuses[status])||item.handleStatusName||'未知'}
 function taskStatusProjectionLabel(item:AdminResourceRow){return item.displayTaskStatusDesc&&item.displayTaskStatusDesc!==itemStatus(item)?isMonitorScene(item.sceneCode)?'监测状态':'流程状态':''}
 function toggleRowSelection(id:string,event:Event){const checked=(event.target as HTMLInputElement).checked;selectedIds.value=checked?[...new Set([...selectedIds.value,id])]:selectedIds.value.filter(value=>value!==id)}
-function toggleRowSelectionFromRow(item:AdminResourceRow,event:MouseEvent){if(Number(item.deleted)===1||busy.value||loading.value)return;const target=event.target;if(target instanceof Element&&target.closest('button,input,select,textarea,a,[role="button"]'))return;const id=String(item.id);selectedIds.value=selectedIds.value.includes(id)?selectedIds.value.filter(value=>value!==id):[...selectedIds.value,id]}
+function toggleRowSelectionFromRow(item:AdminResourceRow,event:MouseEvent){if(!isSelectableRow(item)||busy.value||loading.value)return;const target=event.target;if(target instanceof Element&&target.closest('button,input,select,textarea,a,[role="button"]'))return;const id=String(item.id);selectedIds.value=selectedIds.value.includes(id)?selectedIds.value.filter(value=>value!==id):[...selectedIds.value,id]}
 function toGovernanceTask(item:AdminResource):GovernanceTask{
   const status=Number(item.taskStatus)
   const hasKnownStatus=Number.isInteger(status)&&status>=0&&status<statusNames.length
@@ -106,10 +110,41 @@ async function confirmPurge() {
   }
 }
 async function confirmBatchDelete(){const ids=selectedResourceIds.value;if(!ids.length||busy.value)return;const label=props.kind==='task'?'任务':'图斑';busy.value=true;error.value='';notice.value='';try{await batchDeleteAdminResources(resourceKind.value,ids,scopedDept());batchDeleteOpen.value=false;selected.value=undefined;notice.value=`已批量删除 ${ids.length} 个${label}`;await load()}catch(e){batchDeleteOpen.value=false;error.value=e instanceof Error?e.message:'批量删除失败'}finally{busy.value=false}}
+async function confirmBatchPurge(){
+  const ids=[...selectedResourceIds.value]
+  if(!canBatchPurge.value||!ids.length||busy.value||loading.value)return
+  const kind=resourceKind.value
+  if(kind==='scope')return
+  const version=deptVersion
+  const selected=new Set(ids.map(String))
+  const targets=rows.value.filter(item=>selected.has(String(item.id))&&Number(item.deleted)===1)
+  if(targets.length!==ids.length){
+    batchPurgeOpen.value=false;selectedIds.value=[];error.value='所选图斑已不在回收站，请刷新后重试。';return
+  }
+  busy.value=true;error.value=notice.value=''
+  try{
+    await batchPurgeAdminResources(kind,ids,scopedDept())
+    if(version!==deptVersion)return
+    batchPurgeOpen.value=false;selected.value=undefined;selectedIds.value=[]
+    notice.value=`已彻底删除 ${ids.length} 个${kind==='task'?'任务':'图斑'}`
+    await load()
+  }catch(reason){
+    if(version!==deptVersion)return
+    batchPurgeOpen.value=false
+    const message=reason instanceof Error?reason.message:'批量彻底删除失败，请刷新回收站核对。'
+    // 失败时后端整批回滚，不删除任何记录；状态类错误刷新列表后保留可读失败原因。
+    if(reason instanceof ApiBusinessError&&['10201','10230','10220','10107'].includes(reason.code)){
+      await load()
+      if(version===deptVersion)error.value=message
+    }else error.value=message
+  }finally{
+    busy.value=false
+  }
+}
 function openStatus(item:AdminResource){statusTarget.value=item;targetStatus.value='';reason.value='';error.value=''}
 async function saveStatus(){const item=statusTarget.value;if(!item||busy.value||targetStatus.value===''||!reason.value.trim()||targetStatus.value===item.taskStatus)return;busy.value=true;error.value='';try{await forceAdminTaskStatus(String(item.id),scopedDept(item),targetStatus.value,reason.value.trim());statusTarget.value=undefined;selected.value=undefined;notice.value='任务状态已变更';await load()}catch(e){error.value=e instanceof Error?e.message:'状态变更失败'}finally{busy.value=false}}
-async function init(){category.value='abnormal';purgeTarget.value=undefined;const v=++deptVersion;requestVersion++;detailVersion++;rows.value=[];selectedIds.value=[];batchDeleteOpen.value=false;selected.value=undefined;statusTarget.value=undefined;deleteTarget.value=undefined;restoreTarget.value=undefined;page.value=1;keyword.value='';deletedFilter.value='';sceneCode.value='';statusFilter.value='';error.value='';deptId.value=String(user.activeDeptId||'');departments.value=[];if(isAdmin.value){try{const items=await getDepartmentList();if(v!==deptVersion)return;departments.value=items.map(item=>({deptId:String(item.id),deptName:item.name,deptCode:item.code}))}catch(e){if(v===deptVersion)error.value=e instanceof Error?e.message:'部门列表读取失败'}}if(v===deptVersion){void loadSceneOptions();await load()}}
-function changeDept(){purgeTarget.value=undefined;requestVersion++;detailVersion++;selectedIds.value=[];batchDeleteOpen.value=false;rows.value=[];selected.value=undefined;page.value=1;sceneCode.value=isScope.value ? FORESTRY_TOPIC : '';void loadSceneOptions();void load()}
+async function init(){category.value='abnormal';purgeTarget.value=undefined;const v=++deptVersion;requestVersion++;detailVersion++;rows.value=[];selectedIds.value=[];batchDeleteOpen.value=false;batchPurgeOpen.value=false;selected.value=undefined;statusTarget.value=undefined;deleteTarget.value=undefined;restoreTarget.value=undefined;page.value=1;keyword.value='';deletedFilter.value='';sceneCode.value='';statusFilter.value='';error.value='';deptId.value=String(user.activeDeptId||'');departments.value=[];if(isAdmin.value){try{const items=await getDepartmentList();if(v!==deptVersion)return;departments.value=items.map(item=>({deptId:String(item.id),deptName:item.name,deptCode:item.code}))}catch(e){if(v===deptVersion)error.value=e instanceof Error?e.message:'部门列表读取失败'}}if(v===deptVersion){void loadSceneOptions();await load()}}
+function changeDept(){purgeTarget.value=undefined;requestVersion++;detailVersion++;selectedIds.value=[];batchDeleteOpen.value=false;batchPurgeOpen.value=false;rows.value=[];selected.value=undefined;page.value=1;sceneCode.value=isScope.value ? FORESTRY_TOPIC : '';void loadSceneOptions();void load()}
 function resetFilters(){
   keyword.value = ''
   sceneCode.value = isScope.value ? FORESTRY_TOPIC : ''
@@ -121,6 +156,7 @@ function switchCategory() {
   detailVersion++
   detailLoading.value = batchDeleteOpen.value = false
   selected.value = purgeTarget.value = deleteTarget.value = restoreTarget.value = undefined
+  batchPurgeOpen.value = false
   rows.value = []
   total.value = 0
   resetFilters()
@@ -136,36 +172,45 @@ watch([()=>props.kind,()=>user.activeDeptId,()=>user.currentUser?.id,()=>user.cu
     <OperationToast v-model="workflowWarning" type="warning" />
     <form class="filters" @submit.prevent="search">
       <label class="category-field" v-if="kind==='abnormal'">
-        <select aria-label="图斑类别" v-model="category" :disabled="busy" @change="switchCategory">
-          <option value="abnormal">异常图斑</option>
-          <option value="scope">监测范围图斑</option>
-        </select>
+        <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="图斑类别" :model-value="category" :disabled="busy" @update:model-value="value => category = value === 'scope' ? 'scope' : 'abnormal'" @change="switchCategory">
+          <ElOption value="abnormal" label="异常图斑" />
+          <ElOption value="scope" label="监测范围图斑" />
+        </ElSelect>
       </label>
-      <label><select aria-label="所属部门" v-if="isAdmin" v-model="deptId" :disabled="busy" @change="changeDept"><option v-if="!deptId" value="">请选择部门</option><option v-for="d in departments" :key="d.deptId" :value="d.deptId">{{ d.deptName }}</option></select><span v-else class="locked">{{ selectedDeptName }}</span></label><label><input class="ui-filter-search" aria-label="关键词" v-model.trim="keyword" :disabled="busy" :placeholder="kind==='task'?'任务名称、编号':isScope?'范围名称、编号':'图斑标题、编号、描述'" /></label>
       <label>
-        <select aria-label="所属场景" v-model="sceneCode" :disabled="isScope || loading || busy">
-          <option v-if="isScope" :value="FORESTRY_TOPIC">林业执法监管</option>
+        <ElSelect v-if="isAdmin" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="所属部门" v-model="deptId" :disabled="busy" @change="changeDept">
+          <ElOption v-if="!deptId" value="" label="请选择部门" />
+          <ElOption v-for="d in departments" :key="d.deptId" :value="d.deptId" :label="d.deptName" />
+        </ElSelect>
+        <span v-else class="locked">{{ selectedDeptName }}</span>
+      </label>
+      <label><input class="ui-filter-search" aria-label="关键词" v-model.trim="keyword" :disabled="busy" :placeholder="kind==='task'?'任务名称、编号':isScope?'范围名称、编号':'图斑标题、编号、描述'" /></label>
+      <label>
+        <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="所属场景" v-model="sceneCode" :disabled="isScope || loading || busy">
+          <ElOption v-if="isScope" :value="FORESTRY_TOPIC" label="林业执法监管" />
           <template v-else>
-            <option value="">全部场景</option>
-            <option v-for="option in sceneOptions" :key="option.code" :value="option.code">{{ option.name }}</option>
+            <ElOption value="" label="全部场景" />
+            <ElOption v-for="option in sceneOptions" :key="option.code" :value="option.code" :label="option.name" />
           </template>
-        </select>
+        </ElSelect>
       </label>
       <label>
-        <select :aria-label="kind==='task'?'任务状态':'图斑状态'" v-model="statusFilter" :disabled="isScope || loading || busy">
-          <option value="">全部状态</option>
+        <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" :aria-label="kind==='task'?'任务状态':'图斑状态'" v-model="statusFilter" :disabled="isScope || loading || busy">
+          <ElOption value="" label="全部状态" />
           <template v-if="!isScope">
-            <option v-for="option in resourceStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            <ElOption v-for="option in resourceStatusOptions" :key="option.value" :value="option.value" :label="option.label" />
           </template>
-        </select>
+        </ElSelect>
       </label>
-      <label><select aria-label="删除状态" v-model="deletedFilter" :disabled="busy"><option :value="isScope ? -1 : ''">全部删除状态</option><option :value="0">正常</option><option :value="1">回收站</option></select></label>
+      <label><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" aria-label="删除状态" v-model="deletedFilter" :disabled="busy"><ElOption :value="isScope ? -1 : ''" label="全部删除状态" /><ElOption :value="0" label="正常" /><ElOption :value="1" label="回收站" /></ElSelect></label>
       <div class="header-actions">
         <button class="service-button service-button--primary" type="submit" :disabled="loading||busy">查询</button>
         <button class="service-button" type="button" @click="resetFilters" :disabled="loading||busy">重置</button>
-        <button class="service-button batch-delete" type="button" :disabled="loading||busy||!selectedResourceIds.length" @click="batchDeleteOpen=true">批量删除<span v-if="selectedResourceIds.length">（{{ selectedResourceIds.length }}）</span></button><button class="service-button" type="button" @click="load" :disabled="loading||busy">刷新</button></div>
+        <button v-if="!recycleMode" class="service-button batch-delete" type="button" :disabled="loading||busy||!selectedResourceIds.length" @click="batchDeleteOpen=true">批量删除<span v-if="selectedResourceIds.length">（{{ selectedResourceIds.length }}）</span></button>
+        <button v-else-if="canBatchPurge" class="service-button batch-delete" type="button" :disabled="loading||busy||!selectedResourceIds.length" @click="batchPurgeOpen=true">批量彻底删除<span v-if="selectedResourceIds.length">（{{ selectedResourceIds.length }}）</span></button>
+        <button class="service-button" type="button" @click="load" :disabled="loading||busy">刷新</button></div>
     </form>
-    <div ref="resourceTable" :aria-busy="loading" class="table-wrap" tabindex="0" :aria-label="`${title}列表，可滚动查看`"><table data-record-table="resources"><thead><tr><th class="selection-cell"></th><th>{{ kind==='task'?'任务名称 / 编号':'图斑名称 / 编号' }}</th><th>所属部门</th><th>业务场景</th><th>{{ kind=='task'?'任务状态':'状态' }}</th><th>删除状态</th><th>操作</th></tr></thead><tbody><tr v-if="loading"><td colspan="7">正在读取…</td></tr><tr v-else-if="!rows.length"><td colspan="7">暂无数据</td></tr><tr v-for="item in rows" v-else :key="String(item.id)" :class="{'is-selectable':Number(item.deleted)!==1,'is-selected':selectedIds.includes(String(item.id))}" :aria-selected="selectedIds.includes(String(item.id))" @click="toggleRowSelectionFromRow(item,$event)"><td class="selection-cell"><input v-if="Number(item.deleted)!==1" type="checkbox" :checked="selectedIds.includes(String(item.id))" :disabled="busy||loading" :aria-label="`选择${itemName(item)}`" @change="toggleRowSelection(String(item.id),$event)" /></td><td><b>{{ itemName(item) }}</b><small>{{ item.taskNo||item.spotNo||item.id }}</small></td><td>{{ item.deptName||selectedDeptName }}</td><td>{{ item.sceneName||item.sceneCode||'—' }}</td><td>{{ itemStatus(item) }}<small v-if="kind=='task' && taskStatusProjectionLabel(item)">{{ taskStatusProjectionLabel(item) }}：{{ item.displayTaskStatusDesc }}</small></td><td><span class="deletion-status" :class="{ 'is-deleted': Number(item.deleted)===1 }">{{ Number(item.deleted)===1?'回收站':'正常' }}</span><small v-if="item.deletedTime">{{ item.deletedTime.replace('T',' ') }}</small></td><td class="actions"><button type="button" @click="showDetail(item)">详情</button><button v-if="Number(item.deleted)!==1 && kind==='task'" :disabled="true" title="暂不支持变更任务状态" @click="openStatus(item)">变更状态</button><button v-if="Number(item.deleted)!==1" class="danger" :disabled="busy" @click="deleteTarget=item">删除</button><button v-else :disabled="busy||!item.deletedTime||item.recoverable===false" :title="!item.deletedTime||item.recoverable===false?'历史删除数据不可恢复':''" @click="kind==='task' || isScope ? restoreTarget=item : mutate(item,true)">恢复</button><button v-if="!isScope && Number(item.deleted)===1" type="button" class="danger" :disabled="busy||loading" @click="purgeTarget=item">彻底删除</button></td></tr></tbody></table></div>
+    <div ref="resourceTable" :aria-busy="loading" class="table-wrap" tabindex="0" :aria-label="`${title}列表，可滚动查看`"><table data-record-table="resources"><thead><tr><th class="selection-cell"></th><th>{{ kind==='task'?'任务名称 / 编号':'图斑名称 / 编号' }}</th><th>所属部门</th><th>业务场景</th><th>{{ kind=='task'?'任务状态':'状态' }}</th><th>删除状态</th><th>操作</th></tr></thead><tbody><tr v-if="loading"><td colspan="7">正在读取…</td></tr><tr v-else-if="!rows.length"><td colspan="7">暂无数据</td></tr><tr v-for="item in rows" v-else :key="String(item.id)" :class="{'is-selectable':isSelectableRow(item),'is-selected':selectedIds.includes(String(item.id))}" :aria-selected="selectedIds.includes(String(item.id))" @click="toggleRowSelectionFromRow(item,$event)"><td class="selection-cell"><input v-if="isSelectableRow(item)" type="checkbox" :checked="selectedIds.includes(String(item.id))" :disabled="busy||loading" :aria-label="`选择${itemName(item)}`" @change="toggleRowSelection(String(item.id),$event)" /></td><td><b>{{ itemName(item) }}</b><small>{{ item.taskNo||item.spotNo||item.id }}</small></td><td>{{ item.deptName||selectedDeptName }}</td><td>{{ item.sceneName||item.sceneCode||'—' }}</td><td>{{ itemStatus(item) }}<small v-if="kind=='task' && taskStatusProjectionLabel(item)">{{ taskStatusProjectionLabel(item) }}：{{ item.displayTaskStatusDesc }}</small></td><td><span class="deletion-status" :class="{ 'is-deleted': Number(item.deleted)===1 }">{{ Number(item.deleted)===1?'回收站':'正常' }}</span><small v-if="item.deletedTime">{{ item.deletedTime.replace('T',' ') }}</small></td><td class="actions"><button type="button" @click="showDetail(item)">详情</button><button v-if="Number(item.deleted)!==1 && kind==='task'" :disabled="true" title="暂不支持变更任务状态" @click="openStatus(item)">变更状态</button><button v-if="Number(item.deleted)!==1" class="danger" :disabled="busy" @click="deleteTarget=item">删除</button><button v-else :disabled="busy||!item.deletedTime||item.recoverable===false" :title="!item.deletedTime||item.recoverable===false?'历史删除数据不可恢复':''" @click="kind==='task' || isScope ? restoreTarget=item : mutate(item,true)">恢复</button><button v-if="!isScope && Number(item.deleted)===1" type="button" class="danger" :disabled="busy||loading" @click="purgeTarget=item">彻底删除</button></td></tr></tbody></table></div>
     <footer><span class="page-record-count">共 <b>{{ total }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span><button :disabled="page<=1||loading" @click="changePage(-1)">上一页</button><span>第 {{ page }} / {{ Math.max(1,Math.ceil(total/pageSize)) }} 页</span><button :disabled="page*pageSize>=total||loading" @click="changePage(1)">下一页</button></footer>
     <div v-if="selected||detailLoading" class="mask" @click.self="selected=undefined;detailVersion++"><section class="dialog" role="dialog" aria-modal="true" :aria-label="`${title}详情`"><header><h3>详情</h3><button @click="selected=undefined;detailVersion++;detailLoading=false">关闭</button></header><p v-if="detailLoading">正在读取…</p><dl v-else-if="selected"><dt>名称</dt><dd>{{ itemName(selected) }}</dd><dt>编号</dt><dd>{{ selected.taskNo||selected.spotNo||selected.id }}</dd><dt>所属部门</dt><dd>{{ selected.deptName||selectedDeptName }}</dd><dt>所属场景</dt><dd>{{ selected.sceneName||selected.sceneCode||'—' }}</dd><dt>{{ kind=='task'?'任务状态':'状态' }}</dt><dd>{{ itemStatus(selected) }}</dd><dt v-if="kind=='task' && taskStatusProjectionLabel(selected)">{{ taskStatusProjectionLabel(selected) }}</dt><dd v-if="kind=='task' && taskStatusProjectionLabel(selected)">{{ selected.displayTaskStatusDesc }}</dd><dt v-if="selected.taskId">关联任务</dt><dd v-if="selected.taskId">{{ selected.taskId }}</dd><template v-if="isScope"><dt>所属区划</dt><dd>{{ selected.regionCode || '—' }}</dd><dt>面积</dt><dd>{{ selected.area == null ? '—' : (selected.area / (2000/3)).toFixed(2) + ' 亩' }}</dd><dt>数据来源</dt><dd>{{ selected.sourceDesc || '—' }}</dd></template><dt>描述</dt><dd>{{ selected.description||'—' }}</dd><dt>删除状态</dt><dd><span class="deletion-status" :class="{ 'is-deleted': Number(selected.deleted)===1 }">{{ Number(selected.deleted)===1?'回收站':'正常' }}</span> {{ selected.deletedTime?.replace('T',' ')||'' }}</dd></dl></section></div>
     <div v-if="statusTarget" class="mask" @click.self="!busy && (statusTarget=undefined)"><section class="dialog" role="dialog" aria-modal="true" aria-label="强制变更任务状态"><header><h3>强制变更任务状态</h3><button :disabled="busy" @click="statusTarget=undefined">关闭</button></header><p>此操作只修改任务状态，不改变工作流或图斑状态。</p><label>目标状态<select v-model="targetStatus"><option value="">请选择</option><option v-for="(name,index) in statusNames" :key="index" :value="index" :disabled="index===statusTarget.taskStatus">{{ name }}</option></select></label><label>变更原因<textarea v-model.trim="reason" maxlength="500" rows="3" /></label><button :disabled="busy||targetStatus===''||!reason.trim()||targetStatus===statusTarget.taskStatus" @click="saveStatus">{{ busy?'正在提交…':'确认变更' }}</button></section></div>
@@ -176,6 +221,7 @@ watch([()=>props.kind,()=>user.activeDeptId,()=>user.currentUser?.id,()=>user.cu
     <StatusConfirmDialog :open="!!restoreTarget" action="restore" :subject="isScope?'监测范围':'任务'" :target="restoreTarget ? itemName(restoreTarget) : ''" :description="isScope?'确认恢复该监测范围？':'确认恢复该任务？'" :busy="busy" @cancel="restoreTarget=undefined" @confirm="restoreTarget && mutate(restoreTarget,true)" />
     <StatusConfirmDialog :open="!!deleteTarget" action="delete" :subject="kind==='task'?'任务':'图斑'" :target="deleteTarget ? itemName(deleteTarget) : ''" :description="kind==='task'?'任务影像关联和范围将随之删除，关联图斑状态可能变化。':isScope?'该监测范围将移入回收站。':'删除会清除参考影像关联，恢复时不会自动补回。'" :busy="busy" @cancel="deleteTarget=undefined" @confirm="deleteTarget && mutate(deleteTarget,false)" />
     <StatusConfirmDialog :open="batchDeleteOpen" action="delete" :subject="kind==='task'?'所选任务':'所选图斑'" :target="`${selectedResourceIds.length} 条记录`" description="所选记录将批量移入回收站；任一条不符合删除条件时，本次批量删除将整体回滚。" :busy="busy" @cancel="batchDeleteOpen=false" @confirm="confirmBatchDelete" />
+    <StatusConfirmDialog :open="batchPurgeOpen" action="purge" :subject="kind==='task'?'所选任务':'所选图斑'" :target="`${selectedResourceIds.length} 条回收站${kind==='task'?'任务':'图斑'}`" :description="kind==='task'?'任务及关联的成果文件、工作流记录和附件、影像关联、几何与留痕将永久删除，并同步删除磁盘附件；关联图斑仅解绑不删除。任一条不满足彻底删除条件时整批回滚，删除后无法恢复。':'所选图斑及其边界几何、参考影像关联将永久删除，原始影像文件保留。任一条不满足彻底删除条件时整批回滚，删除后无法恢复。'" :busy="busy" @cancel="batchPurgeOpen=false" @confirm="confirmBatchPurge" />
   </div>
 </template>
 <style scoped>

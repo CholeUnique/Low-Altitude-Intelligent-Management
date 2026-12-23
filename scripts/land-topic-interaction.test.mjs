@@ -7,6 +7,7 @@ import {parse,compileScript} from '@vue/compiler-sfc'
 const recognitionSource=readFileSync('src/views/LandRecognitionView.vue','utf8')
 assert.doesNotMatch(recognitionSource, /<Upload\/>上传\{\{ warning\?'疑似':'已确认' \}\}图斑 SHP<\/button>/, '识别图斑上传按钮不再显示 SHP 字样')
 assert.match(recognitionSource, /<Upload\/>上传\{\{ warning\?'疑似':'已确认' \}\}图斑<\/button>/, '识别图斑上传按钮保留图斑含义')
+assert.doesNotMatch(recognitionSource, /AI识别 · 待接入/, '分析管理工具栏不再保留未接入的 AI 识别占位按钮')
 
 function load(code,deps){const module={exports:{}};new Function('require','module','exports',ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert(name in deps,`Missing dependency ${name}`);return deps[name]},module,module.exports);return module.exports}
 const types=load(readFileSync('src/types/land-supervision.ts','utf8'),{})

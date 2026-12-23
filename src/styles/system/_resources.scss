@@ -98,7 +98,7 @@
 #app .fleet-overview :is(.health-device dl > div, .device-name, .alarm-list article, .statistics-table, .statistics-table > header) { border-color: var(--ui-divider); }
 #app .fleet-overview :is(.device-name em.online, .device-inventory-list button > em.online, .alarm-list i.recovered) { color: #8be5c7; background: rgb(32 201 151 / 13%); }
 #app .fleet-overview :is(.device-name em:not(.online), .device-inventory-list button > em:not(.online)) { color: var(--ui-muted); background: var(--ui-input); }
-#app .fleet-overview .device-inventory-list button.selected { background: var(--ui-selected); box-shadow: inset 3px 0 var(--ui-accent); }
+#app .fleet-overview .device-inventory-list button.selected { background: var(--ui-selected); }
 #app .fleet-overview .device-inventory-list .device-kind { color: #83cfff; background: rgb(70 163 217 / 14%); }
 #app .fleet-overview .device-inventory-list .device-kind--aircraft { color: #8be5c7; background: rgb(32 201 151 / 13%); }
 #app .fleet-overview .alarm-list i { color: #ffd18a; background: rgb(255 176 32 / 13%); }
@@ -184,7 +184,7 @@
 #app .management-content :is(.scene-filters, .service-filter, .metadata-filter, .logs-filters) {
   gap: 12px; padding: 16px; border-color: var(--ui-divider); background: var(--ui-surface);
   label { font-size: 13px; color: var(--ui-muted); }
-  :is(input, select) { min-height: 36px; background: var(--ui-input); border-color: var(--ui-border); color: var(--ui-body); border-radius: var(--ui-control-radius); font-size: 13px; }
+  :is(input, select):not(.el-select__input, .el-input__inner) { min-height: 36px; background: var(--ui-input); border-color: var(--ui-border); color: var(--ui-body); border-radius: var(--ui-control-radius); font-size: 13px; }
 }
 #app :is(.scene-modal, .service-modal, .metadata-modal, .logs-dialog) { color: var(--ui-body); background: var(--ui-modal-background); border-color: var(--ui-border); border-radius: 18px; max-width: calc(100vw - 40px); max-height: calc(100dvh - 48px); box-shadow: var(--ui-shadow); }
 #app :is(.scene-modal, .service-modal, .metadata-modal, .logs-dialog) :is(header, footer) { background: transparent; border-color: var(--ui-divider); padding: 16px 20px; }

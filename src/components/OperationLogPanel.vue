@@ -95,16 +95,16 @@ onBeforeUnmount(() => { requestVersion++; optionsVersion++ })
 <template>
   <div class="logs-page">
       <form class="logs-filters" @submit.prevent="search">
-        <el-select v-model="filters.module" filterable allow-create clearable :value-on-clear="''" default-first-option placeholder="全部模块" aria-label="模块">
+        <el-select v-model="filters.module" class="system-select" popper-class="system-select-options" fit-input-width filterable allow-create clearable :value-on-clear="''" default-first-option placeholder="全部模块" aria-label="模块">
           <el-option v-for="[value, label] in observed.module" :key="value" :value="value" :label="label" />
         </el-select>
-        <el-select v-model="filters.operateType" filterable allow-create clearable :value-on-clear="''" default-first-option placeholder="全部操作类型" aria-label="操作类型">
+        <el-select v-model="filters.operateType" class="system-select" popper-class="system-select-options" fit-input-width filterable allow-create clearable :value-on-clear="''" default-first-option placeholder="全部操作类型" aria-label="操作类型">
           <el-option v-for="[value, label] in observed.operateType" :key="value" :value="value" :label="label" />
         </el-select>
-        <el-select v-model="filters.operatorName" filterable allow-create clearable :value-on-clear="''" default-first-option placeholder="全部操作人" aria-label="操作人">
+        <el-select v-model="filters.operatorName" class="system-select" popper-class="system-select-options" fit-input-width filterable allow-create clearable :value-on-clear="''" default-first-option placeholder="全部操作人" aria-label="操作人">
           <el-option v-for="[value, label] in observed.operatorName" :key="value" :value="value" :label="label" />
         </el-select>
-        <el-select v-model="filters.targetId" filterable allow-create clearable :value-on-clear="''" default-first-option placeholder="全部目标 ID" aria-label="目标 ID">
+        <el-select v-model="filters.targetId" class="system-select" popper-class="system-select-options" fit-input-width filterable allow-create clearable :value-on-clear="''" default-first-option placeholder="全部目标 ID" aria-label="目标 ID">
           <el-option v-for="[value, label] in observed.targetId" :key="value" :value="value" :label="label" />
         </el-select>
         <FilterDateRange :model-value="[filters.startTime, filters.endTime]" @update:model-value="([start = '', end = '']) => { filters.startTime = start; filters.endTime = end }" with-time />
@@ -124,7 +124,10 @@ onBeforeUnmount(() => { requestVersion++; optionsVersion++ })
 </template>
 
 <style scoped>
-.logs-filters :deep(.el-select){flex:1 1 135px;min-width:110px}.logs-filters :deep(.el-select__wrapper){min-height:36px;background:#081e2d;box-shadow:0 0 0 1px #24516a inset}.logs-filters :deep(.el-select__selected-item),.logs-filters :deep(.el-select__placeholder){color:#b9d5e1}.logs-filters :deep(.el-select__input){color:#d6e8ef}
+#app .logs-filters :deep(.el-select.system-select){flex:1 1 135px;width:auto;min-width:110px}
+#app .logs-filters :deep(.el-select__selection){min-width:0;min-height:22px;align-items:center;gap:4px}
+#app .logs-filters :deep(.el-select__selected-item){display:flex;min-width:0;align-items:center;line-height:22px}
+#app .logs-filters :deep(.el-select__input){min-height:0;height:22px;line-height:22px;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;outline:none}
 .logs-options-toast{position:fixed;z-index:950;left:50%;bottom:24px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px 16px;color:#c9e7f2;background:#0e2c40;border:1px solid #2a6d89;border-radius:999px;box-shadow:0 10px 26px #00101880;font-size:12px;line-height:1.4;white-space:nowrap;pointer-events:none}.logs-options-toast>i{width:12px;height:12px;flex:none;border:2px solid #45c6df;border-right-color:transparent;border-radius:50%;animation:logs-options-spin .8s linear infinite}.logs-options-toast-enter-active,.logs-options-toast-leave-active{transition:opacity .15s ease,transform .15s ease}.logs-options-toast-enter-from,.logs-options-toast-leave-to{opacity:0;transform:translate(-50%,8px)}@keyframes logs-options-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.logs-options-toast>i{animation:none}}
 .logs-page {
   display: flex;
@@ -141,5 +144,5 @@ onBeforeUnmount(() => { requestVersion++; optionsVersion++ })
 .logs-filters { flex: none; display: flex; flex-wrap: wrap; }
 .logs-table-wrap { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .logs-table-wrap th { position: sticky; top: 0; z-index: 1; }
-.logs-filters input{flex:1 1 135px;min-width:110px;padding:9px;color:#d6e8ef;background:#081e2d;border:1px solid #24516a;border-radius:3px;color-scheme:dark}.logs-filters button,.logs-pagination button{padding:8px 14px;color:#bde9f6;background:#16445c;border:1px solid #286984;border-radius:3px;cursor:pointer}.logs-filters button[type=submit]{background:#249bc0;color:white}table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}th,td{padding:12px;border-bottom:1px solid #1c4053;white-space:nowrap}th{color:#78a6b9;background:#0b2031}td{color:#bbd4e1}.logs-link{border:0;background:none;color:#46bfe4;cursor:pointer}.logs-empty{text-align:center;padding:36px;color:#7896a6}.logs-error{color:#ff8585;padding:0 12px}.logs-pagination{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;font-size:12px}.logs-pagination button:disabled{opacity:.4;cursor:default}.logs-overlay{position:fixed;inset:0;background:#00101dbb;display:grid;place-items:center;z-index:1000}.logs-dialog{width:min(600px,90vw);max-height:80vh;overflow:auto;border:1px solid #286984;border-radius:5px;background:#10283b;box-shadow:0 12px 36px #0008}.logs-dialog header{display:flex;justify-content:space-between;padding:16px;border-bottom:1px solid #24516a;color:white}.logs-dialog header button{background:none;border:0;color:#bce0ec;font-size:22px;cursor:pointer}.logs-detail{padding:18px;font-size:13px}.logs-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#081e2d;border-radius:4px;color:#c6e4ed}
+.logs-filters input{flex:1 1 135px;min-width:110px;padding:9px;color:var(--ui-text);background:var(--ui-input);border:1px solid var(--ui-border);border-radius:var(--ui-control-radius);color-scheme:dark}.logs-filters button,.logs-pagination button{padding:8px 14px;color:#bde9f6;background:#16445c;border:1px solid #286984;border-radius:3px;cursor:pointer}.logs-filters button[type=submit]{background:#249bc0;color:white}table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}th,td{padding:12px;border-bottom:1px solid #1c4053;white-space:nowrap}th{color:#78a6b9;background:#0b2031}td{color:#bbd4e1}.logs-link{border:0;background:none;color:#46bfe4;cursor:pointer}.logs-empty{text-align:center;padding:36px;color:#7896a6}.logs-error{color:#ff8585;padding:0 12px}.logs-pagination{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;font-size:12px}.logs-pagination button:disabled{opacity:.4;cursor:default}.logs-overlay{position:fixed;inset:0;background:#00101dbb;display:grid;place-items:center;z-index:1000}.logs-dialog{width:min(600px,90vw);max-height:80vh;overflow:auto;border:1px solid #286984;border-radius:5px;background:#10283b;box-shadow:0 12px 36px #0008}.logs-dialog header{display:flex;justify-content:space-between;padding:16px;border-bottom:1px solid #24516a;color:white}.logs-dialog header button{background:none;border:0;color:#bce0ec;font-size:22px;cursor:pointer}.logs-detail{padding:18px;font-size:13px}.logs-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#081e2d;border-radius:4px;color:#c6e4ed}
 </style>

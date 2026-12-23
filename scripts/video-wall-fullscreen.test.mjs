@@ -29,6 +29,7 @@ assert.match(source, /<article v-for="stream in streams" :key="stream\.id" class
 assert.match(source, /'wall-offpage': wallFullscreen && !streamOnWallPage\(stream\) && previewDeviceId !== stream\.id/, '非当前页窗口仅通过样式类隐藏，不能用 v-if/v-show 销毁重建')
 assert.doesNotMatch(source, /wall-tile-number|wall-page-sizes-label|>每页窗口</, '全屏墙上不显示窗口序号，也不显示“每页窗口”文字标签')
 assert.match(source, /<div class="wall-page-sizes" role="group" aria-label="每页直播窗口数量">\s*<button v-for="size in wallPageSizes"/, '数量选项组保留，但不再显示多余的字段标签')
+assert.match(source, /\.wall-page-sizes \{[^}]*position: absolute;[^}]*top: 50%;[^}]*left: 50%;[^}]*transform: translate\(-50%, -50%\);/, '每页窗口数量选项在顶栏水平居中')
 assert.match(source, /class="live-preview-close" :aria-label="wallFullscreen \? '返回多屏直播' : '退出全屏'"/, '全屏墙进入单画面后返回多屏，普通视图进入时仍为退出全屏')
 assert.equal((source.match(/:src="stream\.embedUrl"/g) || []).length, 1, '壁纸/单画面共用唯一的一套直播 iframe，不能复制第二套')
 assert.doesNotMatch(source, /v-show[^>]*streamOnWallPage|v-if="[^"]*streamOnWallPage/, '翻页和单画面切换不能以条件渲染重建 iframe')

@@ -250,7 +250,6 @@ onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
           <button v-if="warning" class="primary" :disabled="busy||creatingSpot||drawing||Boolean(draft)||!canWrite||uncertain" @click="start('plot')"><Plus/>新增违法违规用地任务</button>
           <button :disabled="busy||creatingSpot||drawing||Boolean(draft)||!canWrite" @click="uploadOpen=true"><Upload/>上传{{ warning?'疑似':'已确认' }}图斑</button>
           <button :disabled="loading||busy||!!draft||drawing||creatingSpot" @click="loadPage()"><Refresh/>刷新</button>
-          <button v-if="warning" disabled title="AI识别将在算法接入后开放">AI识别 · 待接入</button>
         </nav>
         <div ref="imageryRoot" class="land-recognition-maps" :class="{ 'imagery-fullscreen': imageryGroup.fullscreen.value }">
           <RecognitionMapWindow v-for="side in ['before','after']" :key="side"

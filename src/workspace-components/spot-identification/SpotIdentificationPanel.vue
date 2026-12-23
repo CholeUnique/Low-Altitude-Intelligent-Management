@@ -1172,7 +1172,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="panel analysis">
-        <div class="panel-title"><span>多期影像 / 变化分析 <small class="analysis-title-hint">（点选下方影像可切换当前显示的起始期次）</small></span></div>
+        <div class="panel-title"><span>多期影像 / 变化分析 <small class="analysis-title-hint">（点选下方影像可切换当前显示的起始期次）</small></span><section class="analysis-actions create-spot-bar"><div class="spot-primary-actions"><button class="review-button" type="button" title="审核通过当前异常图斑" :disabled="!!boundaryDraft || creatingSpot || !active || active.handleStatus !== -1 || reviewBusy" @click="openReview">审核通过</button><button v-if="canDeleteSpot" class="detail-action detail-action--delete" type="button" title="删除当前异常图斑并移入回收站" :disabled="!!boundaryDraft || creatingSpot || loading || !canOperateSpot(active) || spotDeletionBusy" @click="openSpotDeletion">删除</button><button class="create-spot-button" type="button" title="绘制并新增异常图斑" :disabled="!!boundaryDraft || creatingSpot || !displayableImagery.some((image) => Boolean(image.mapService))" @click="startSpotDrawing">新增</button></div><div class="spot-boundary-actions"><template v-if="boundaryDraft"><button type="button" :disabled="boundaryBusy" @click="cancelBoundaryEditor">取消</button><button type="button" :disabled="boundaryBusy || boundaryUncertain" @click="saveBoundary">{{ boundaryBusy ? '保存中…' : '保存修改' }}</button></template><button v-else type="button" :disabled="creatingSpot || detailLoading || !canEditBoundary || !comparisonPeriods.some(period => period.kind === 'map-service' || period.bounds)" title="仅可修改本部门未处置完成且具有完整边界的图斑，需有地理影像" @click="openBoundaryEditor">编辑边界</button></div></section></div>
         <div class="periods">
           <button v-for="n in [1, 2, 3, 4]" :key="n" :class="{ active: periods === n }" :disabled="n > displayableImagery.length" :title="n > displayableImagery.length ? `当前图斑仅有 ${displayableImagery.length} 期影像` : `显示 ${n} 期影像`" @click="selectPeriods(n)">{{ n }} 期影像</button>
           <span>当前对比：{{ active?.title || '未选择图斑' }}</span>
@@ -1191,13 +1191,6 @@ onBeforeUnmount(() => {
     </section>
 
     <aside class="right-column">
-      <section class="panel create-spot-bar"><div class="spot-primary-actions">
-        <button class="review-button" type="button" title="审核通过当前异常图斑" :disabled="!!boundaryDraft || creatingSpot || !active || active.handleStatus !== -1 || reviewBusy" @click="openReview">审核通过</button>
-        <button v-if="canDeleteSpot" class="detail-action detail-action--delete" type="button" title="删除当前异常图斑并移入回收站" :disabled="!!boundaryDraft || creatingSpot || loading || !canOperateSpot(active) || spotDeletionBusy" @click="openSpotDeletion">删除</button>
-        <button class="create-spot-button" type="button" title="绘制并新增异常图斑" :disabled="!!boundaryDraft || creatingSpot || !displayableImagery.some((image) => Boolean(image.mapService))" @click="startSpotDrawing">新增</button>
-        </div><div class="spot-boundary-actions"><template v-if="boundaryDraft"><button type="button" :disabled="boundaryBusy" @click="cancelBoundaryEditor">取消</button><button type="button" :disabled="boundaryBusy || boundaryUncertain" @click="saveBoundary">{{ boundaryBusy ? '保存中…' : '保存修改' }}</button></template>
-        <button v-else type="button" :disabled="creatingSpot || detailLoading || !canEditBoundary || !comparisonPeriods.some(period => period.kind === 'map-service' || period.bounds)" title="仅可修改本部门未处置完成且具有完整边界的图斑，需有地理影像" @click="openBoundaryEditor">编辑边界</button></div>
-      </section>
       <ManualSpotCreatePanel
         v-if="creatingSpot"
         :key="user.activeDeptId || 'no-dept'"
@@ -1422,7 +1415,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 /* 新增表单可内部滚动，两个右侧面板均分可用高度。 */
-.right-column { grid-template-rows: auto minmax(0, 1fr); }
+.right-column { grid-template-rows: minmax(0, 1fr); }
 .create-spot-bar { display: flex; flex-direction:column; gap: 6px; padding: 10px; }
 .spot-primary-actions,.spot-boundary-actions { display:flex; gap:6px; width:100%; }
 .create-spot-bar button { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 5px 7px; border: 1px solid var(--ui-border); border-radius: 5px; font-size: 16px; font-weight: 700; white-space: nowrap; cursor: pointer; }
@@ -1432,7 +1425,13 @@ onBeforeUnmount(() => {
 .review-button:hover:not(:disabled) { color: #fff; background: #168eb3; border-color: #168eb3; box-shadow: 0 2px 8px #08779c32; }
 .review-button:focus-visible { outline: 2px solid #08799d; outline-offset: 2px; }
 .review-button:disabled { color: #91a7b2; background: #edf3f5; border-color: #d6e2e8; cursor: not-allowed; }
-.analysis .panel-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analysis .panel-title { height: 48px; }
+.analysis .panel-title > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analysis .panel-title .analysis-actions { display: flex; flex-direction: row; flex: none; align-items: center; gap: 8px; width: auto; padding: 0; background: transparent; }
+.analysis-actions .spot-primary-actions, .analysis-actions .spot-boundary-actions { display: contents; }
+.analysis-actions button { flex: 0 0 auto; height: 36px; min-height: 36px; padding: 0 14px; border-radius: 6px; font-size: 13px; font-weight: 700; transition: background .16s ease, border-color .16s ease, box-shadow .16s ease; }
+.analysis-actions button:focus-visible { outline: 2px solid var(--ui-accent, #74dcef); outline-offset: 2px; }
+.analysis-actions .spot-primary-actions .detail-action--delete, .analysis-actions .spot-primary-actions .create-spot-button { flex: 0 0 auto; }
 .detail-action { min-height: 30px; padding: 5px 7px; border: 1px solid; border-radius: 5px; background: #fff; font-size: 12px; font-weight: 700; cursor: pointer; transition: background .18s ease, border-color .18s ease, box-shadow .18s ease; }
 .detail-action--ignore { color: #567481; border-color: #afc7d2; }
 .detail-action--ignore:hover:not(:disabled) { color: #fff; background: #607e8b; border-color: #607e8b; box-shadow: 0 2px 8px #607e8b32; }
@@ -1529,7 +1528,6 @@ onBeforeUnmount(() => {
   display: none;
 }
 @media (min-width: 1351px) {
-  #app .governance-page.spot-detail-collapsed .create-spot-bar { display: none; }
   #app .governance-page.spot-detail-collapsed .right-column {
     grid-template-rows: minmax(0, 1fr);
     overflow: hidden;

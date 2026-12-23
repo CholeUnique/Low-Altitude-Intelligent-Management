@@ -326,10 +326,45 @@ onMounted(() => void loadTask())
 @media(max-width:900px){.detail-layout{height:auto;grid-template-columns:minmax(0,1fr);overflow:visible}.detail-left{height:360px}.detail-main{grid-template-rows:auto 360px auto}.detail-bottom{grid-template-columns:minmax(0,1fr)}.abnormal-panel,.records-panel{height:360px}.detail-summary-row{grid-template-columns:minmax(0,1fr)}}
 
 .detail-title .detail-heading { color: inherit; font-size: inherit; }
-.detail-title .detail-back { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 7px 13px; border: 1px solid #35bdd4; border-radius: 6px; background: #0a576f; color: #e0fbff; cursor: pointer; font-size: 13px; font-weight: 600; box-shadow: 0 2px 8px #001d3b30; }
-.detail-back:hover { background: var(--ui-hover, #075177); }
-.detail-back:focus-visible { outline: 2px solid var(--ui-accent, #74dcef); outline-offset: 2px; }
-.detail-title .detail-back span { color: inherit; font-size: 16px; }
+.detail-title .detail-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 28px;
+  padding: 0 9px 0 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: #0a4b6326;
+  color: #a8dcea;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  line-height: 1;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+  transition: color .16s ease, background .16s ease, border-color .16s ease;
+}
+.detail-title .detail-back span {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: currentColor;
+  font-size: 14px;
+  line-height: 1;
+}
+.detail-title .detail-back:hover {
+  border-color: #3c9db466;
+  background: #0f647c66;
+  color: #e8fdff;
+}
+.detail-title .detail-back:active { background: #0a4057; color: #fff; }
+.detail-back:focus-visible { border-color: #3c9db4; background: #0f647c66; color: #e8fdff; outline: 2px solid var(--ui-accent, #74dcef); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .detail-title .detail-back { transition: none; }
+}
 .basic-section-title { margin: 18px 12px 6px; padding-bottom: 8px; border-bottom: 1px solid var(--ui-divider, #0a3b56); color: var(--ui-text, #d1eff7); font-size: 16px; }
 .context-error { margin: 8px 12px; padding: 8px; background: #5a382c; color: #ffceac; font-size: 12px; line-height: 1.6; }
 .detail-empty { padding: 0 12px; color: var(--ui-muted, #8cacbc); font-size: 13px; line-height: 1.7; }

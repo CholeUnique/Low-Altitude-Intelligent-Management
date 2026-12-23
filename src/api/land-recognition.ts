@@ -23,6 +23,13 @@ const prefix='/v1/biz/topic/object'
 const links=new Map<string,string>()
 export class LandSpotAlreadyLinkedError extends Error {}
 const key=(deptId:string,scene:string,id:string)=>`${deptId}:${scene}:${id}`
+/** 结构化 remark 只用于业务字段，不能再把原始 JSON 当作图斑描述展示。 */
+function readableRemark(remark?:string){
+  const text=(remark||'').trim()
+  if(!text)return ''
+  try{const parsed=JSON.parse(text);if(parsed&&typeof parsed==='object')return ''}catch{/* Legacy plain-text remarks stay readable. */}
+  return text
+}
 function normalize(raw:TopicObject,deptId:string):LandRecognitionItem {
   let metadata:Record<string,unknown>={}
   try{metadata=JSON.parse(raw.remark||'{}').landRecognition||{}}catch{/* Legacy remarks remain plain text. */}
@@ -30,7 +37,7 @@ function normalize(raw:TopicObject,deptId:string):LandRecognitionItem {
   const afterImageId=String(raw.afterImageId ?? metadata.afterImageId ?? '') || undefined
   const ids=beforeImageId && afterImageId ? [beforeImageId,afterImageId] : Array.isArray(metadata.mapServiceIds)?metadata.mapServiceIds.map(String):[]
   return {version:raw.version,rawRemark:raw.remark,geometryIssue:raw.sourceType==='UPLOAD'&&raw.geometryJson?uploadedLandGeometryIssue(landPolygons(raw.geometryJson)):undefined,sourceType:raw.sourceType,sourceDatasetId:raw.sourceDatasetId==null?undefined:String(raw.sourceDatasetId),id:String(raw.id),spotNo:raw.objectNo||String(raw.id),sceneCode:raw.topicCode,title:raw.name,
-    description:typeof metadata.description==='string'?metadata.description:raw.remark||'',
+    description:typeof metadata.description==='string'?metadata.description:readableRemark(raw.remark),
     abnormalType:String(metadata.abnormalType||''),abnormalTypeDesc:String(metadata.abnormalTypeName||metadata.abnormalType||(raw.objectType==='CONFIRMED'?'确认违规用地':'疑似违规用地')),
     area:raw.area,foundTime:String(metadata.foundTime||raw.createTime||''),auditStatus:raw.auditStatus,
     handleStatus:raw.auditStatus===0?-1:raw.auditStatus===2?4:0,
