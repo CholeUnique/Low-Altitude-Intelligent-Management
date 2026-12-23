@@ -114,6 +114,18 @@ export async function updateLandRecognition(input:RecognitionSpotAddInput & {id:
   if(String(raw?.id)!==input.id||raw.topicCode!==input.sceneCode||!landPolygons(raw.geometryJson)||!Number.isInteger(raw.version)||(raw.version??-1)<=input.version)throw new Error('图斑更新已受理，但返回结果不完整，请刷新核对。')
   return normalize(raw,input.deptId||'')
 }
+/** 仅修改专题对象名称与描述，复用对象版本和几何，不改动边界及影像关联。 */
+export async function updateLandRecognitionInfo(input:{deptId?:string;id:string;sceneCode:LandSceneCode;version:number;rawRemark?:string;geometryGeojson:string;title:string;description:string}):Promise<LandRecognitionItem>{
+  if(!Number.isInteger(input.version)||input.version<0)throw new Error('缺少图斑版本，请重新读取后再编辑。')
+  if(!landPolygons(input.geometryGeojson))throw new Error('图斑边界无效，请重新读取后再编辑。')
+  let remark:Record<string,unknown>={}
+  try{const parsed=JSON.parse(input.rawRemark||'{}');if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))remark=parsed}catch{if(input.rawRemark)remark.originalRemark=input.rawRemark}
+  const old=remark.landRecognition
+  remark.landRecognition={...(old&&typeof old==='object'&&!Array.isArray(old)?old:{}),description:input.description}
+  const raw=await apiClient.post<never,TopicObject>(`${prefix}/update`,{deptId:input.deptId,id:input.id,topicCode:input.sceneCode,name:input.title,geometryGeojson:input.geometryGeojson,remark:JSON.stringify(remark),version:input.version})
+  if(String(raw?.id)!==input.id||raw.topicCode!==input.sceneCode||!Number.isInteger(raw.version)||(raw.version??-1)<=input.version)throw new Error('图斑信息更新已受理，但返回结果不完整，请刷新核对。')
+  return normalize(raw,input.deptId||'')
+}
 export async function deleteUploadedLandObject(deptId:string,scene:LandSceneCode,id:string){
   const spot=await getLandRecognitionDetail({deptId,id});assertScene(spot,scene)
   if(spot.sourceType!=='UPLOAD')throw new Error('此入口仅删除上传的图斑。')

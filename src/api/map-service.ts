@@ -9,6 +9,8 @@ export interface MapServiceItem {
   dataType?: string | null
   regionCode?: string | null
   mapPeriod?: string | null
+  /** 所属期显示名；由前端按 MAP_SERVICE_PERIOD 元数据补齐，仅用于展示。 */
+  mapPeriodName?: string | null
   sort?: number
   /** 服务对应影像/数据的时间，ISO-8601 格式；列表排序优先按此时间。 */
   serviceTime?: string | null

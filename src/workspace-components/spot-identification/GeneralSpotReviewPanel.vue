@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PanelListPager from '@/components/PanelListPager.vue'
 import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
+import SpotInfoEditDialog from '@/components/SpotInfoEditDialog.vue'
 import PanelCollapseToggle from '@/components/PanelCollapseToggle.vue'
 import { usePanelList } from '@/composables/usePanelList'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -18,7 +19,8 @@ import {
   type RecognitionSpotItem,
 } from '@/api/recognition-spot'
 import { ApiBusinessError } from '@/api/client'
-import { deleteAdminResource } from '@/api/admin-resources'
+import { apiErrorMessage } from '@/utils/api-error-message'
+import { deleteAdminResource, updateAdminAbnormal } from '@/api/admin-resources'
 import { startCreatedSpotTask } from '@/utils/start-created-spot-task'
 import { getDepartmentOptions, type DepartmentOption } from '@/api/auth'
 import { getSceneDictionary, type SceneDictionaryItem } from '@/api/scene'
@@ -77,6 +79,7 @@ const operationError = ref('')
 type PendingSpotDeletion = { id: string; spotNo: string; title: string; deptId: string; handleStatus: number }
 const pendingSpotDeletion = ref<PendingSpotDeletion>()
 const spotDeletionBusy = ref(false)
+const infoEditOpen = ref(false), infoEditBusy = ref(false), infoEditError = ref('')
 const scenes = ref<SceneDictionaryItem[]>([])
 const synchronizedMapView = ref<SynchronizedMapView>()
 const periods = ref(2)
@@ -105,6 +108,39 @@ const listPanel = ref<HTMLElement>()
 const { page: listPage, size: listSize, rows: listRows, reset: resetList, offset: listOffset, reveal: revealSpot } = usePanelList(listPanel, filtered, '.spot-row')
 watch([keyword, sceneFilter, statusFilter], resetList)
 const active = computed(() => filtered.value.find((item) => item.id === activeId.value) || filtered.value[0])
+const canEditSpotInfo = computed(() => {
+  const spot = active.value
+  if (!spot || !spot.id || infoEditBusy.value || detailLoading.value) return false
+  if (!(user.currentUser?.role === 'ADMIN' || user.isActiveDepartmentAdmin)) return false
+  if (spot.sourceTaskId || spot.derivedTaskId || ![-1, 0, 1].includes(spot.handleStatus)) return false
+  return user.currentUser?.role === 'ADMIN' || !spot.deptId || String(spot.deptId) === String(user.activeDeptId)
+})
+function openSpotInfoEditor() {
+  if (!canEditSpotInfo.value) return
+  infoEditError.value = ''
+  infoEditOpen.value = true
+}
+async function saveSpotInfo(value: { title: string; description: string }) {
+  const spot = active.value
+  if (!spot || !canEditSpotInfo.value || infoEditBusy.value) return
+  const deptId = String(spot.deptId || user.activeDeptId || '')
+  if (!deptId) {
+    infoEditError.value = '当前图斑缺少处理部门，无法保存。'
+    return
+  }
+  infoEditBusy.value = true
+  infoEditError.value = ''
+  try {
+    await updateAdminAbnormal({ id: spot.id, deptId, title: value.title, description: value.description })
+    infoEditOpen.value = false
+    operationMessage.value = '图斑信息已更新'
+    await loadSpots(spot.spotNo)
+  } catch (reason) {
+    infoEditError.value = apiErrorMessage(reason, '图斑信息更新失败，请稍后重试。')
+  } finally {
+    infoEditBusy.value = false
+  }
+}
 const statusCounts = computed(() => statuses.map((status) => ({
   ...status, count: visibleRecords.value.filter((item) => item.handleStatus === status.value).length,
 })))
@@ -613,7 +649,7 @@ onBeforeUnmount(() => {
         </main>
 
         <section class="analysis panel">
-          <header><b>多期影像 / 变化分析 <small class="analysis-title-hint">（点选下方影像可切换当前显示的起始期次）</small></b></header>
+          <header><b>多期影像 / 变化分析 <small class="analysis-title-hint">（点选下方影像可切换当前显示的起始期次）</small></b><div class="analysis-actions"><button v-if="canDeleteSpot" class="spot-action-button spot-action-button--delete" type="button" :disabled="loading || !canOperateSpot(active) || spotDeletionBusy" title="删除当前异常图斑并移入回收站" @click="openSpotDeletion">删除</button></div></header>
           <div class="period-bar">
             <div><button v-for="count in [1, 2, 3, 4]" :key="count" :class="{ active: periods === count }" :disabled="count > displayableImagery.length" :title="count > displayableImagery.length ? `当前图斑仅有 ${displayableImagery.length} 期影像` : `显示 ${count} 期影像`" @click="selectPeriods(count)">{{ count }} 期影像</button></div>
             <span>当前对比：{{ active?.title || '未选择图斑' }}</span>
@@ -630,7 +666,7 @@ onBeforeUnmount(() => {
 
       <aside class="right-column">
         <section class="spot-detail panel">
-          <header><div class="spot-detail-heading"><PanelCollapseToggle side="right" label="异常图斑详细信息" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><b>异常图斑详细信息</b></div><div class="spot-detail-actions"><span v-if="detailLoading">正在读取…</span><button v-if="canDeleteSpot" class="spot-action-button spot-action-button--delete" type="button" :disabled="loading || !canOperateSpot(active) || spotDeletionBusy" title="删除当前异常图斑并移入回收站" @click="openSpotDeletion">删除</button></div></header>
+<header><div class="spot-detail-heading"><PanelCollapseToggle side="right" label="异常图斑详细信息" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><b>异常图斑详细信息</b></div><div class="spot-detail-actions"><span v-if="detailLoading">正在读取…</span><button v-if="canEditSpotInfo" class="spot-action-button" type="button" :disabled="infoEditBusy" title="编辑当前图斑名称和描述" @click="openSpotInfoEditor">编辑信息</button></div></header>
           <div class="spot-detail-body">
           <p v-if="detailError" class="detail-load-error" role="alert">{{ detailError }}</p>
           <template v-if="active">
@@ -693,6 +729,8 @@ onBeforeUnmount(() => {
       :target="pendingSpotDeletion ? `${pendingSpotDeletion.title}（${pendingSpotDeletion.spotNo}）` : ''"
       description="确认后该图斑将移入回收站，可在后台「图斑管理」中恢复；若图斑已派生未删除的核查任务，需先删除任务后再删除图斑。"
       :busy="spotDeletionBusy" @cancel="closeSpotDeletion" @confirm="confirmSpotDeletion" />
+    <SpotInfoEditDialog :open="infoEditOpen" :title="active?.title || ''" :description="active?.description || ''"
+      :busy="infoEditBusy" :error="infoEditError" @cancel="infoEditOpen = false" @save="saveSpotInfo" />
 
   </div>
 </template>
@@ -1242,7 +1280,11 @@ onBeforeUnmount(() => {
 .analysis-actions .spot-action-button--ignore { width: 82px; padding: 0 10px; }
 .analysis-actions .spot-action-button:not(:disabled):hover { filter: brightness(.88); }
 .analysis-actions .spot-action-button:disabled { color: #6e8590; background: #e6edef; border-color: #c0d0d7; opacity: 1; cursor: not-allowed; transform: none; box-shadow: none; }
-.spot-detail > header { flex: 0 0 46px; height: 46px; min-height: 46px; padding: 0 14px; color: #173c54; }
+/* 用 #app 提升优先级：.panel>header 的基础内边距在另一个 style 块，打包后可能后注入并把这里的边距覆盖掉。 */
+#app .general-review .spot-list > header { padding-inline: 8px; }
+#app .general-review .analysis > header { padding-inline: 14px 8px; }
+#app .general-review .spot-detail > header { flex: 0 0 46px; height: 46px; min-height: 46px; padding: 0 4px 0 8px; color: var(--ui-text); }
+#app .general-review .spot-detail > header .spot-detail-heading b { color: var(--ui-text); }
 .spot-detail-actions { display: flex; align-items: center; gap: 8px; }
 .spot-detail-actions .spot-action-button { height: 36px; padding: 0 15px; border-radius: 6px; font-size: 14px; }
 .spot-detail-actions .spot-action-button:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; transform: none; }
@@ -1323,7 +1365,7 @@ onBeforeUnmount(() => {
 .spot-list-header-tools {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .spot-detail-heading {

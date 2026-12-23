@@ -54,6 +54,10 @@ export function purgeAdminResource(kind: AdminResourceKind, id: string, deptId: 
   if (kind === 'scope') throw new Error('监测范围暂不支持彻底删除。')
   return apiClient.post(`${endpoint(kind)}/purge`, { id, deptId })
 }
+/** 仅更新标题和描述；缺省字段不修改，空串表示清空。 */
+export function updateAdminAbnormal(input: { id: string | number; deptId: string; title: string; description: string }): Promise<AdminResource> {
+  return apiClient.post<never, AdminResource>('/v1/biz/abnormal/admin/update', input)
+}
 /** 批量彻底删除仅接受回收站数据；后端 fail-fast，整批成功或全部回滚。 */
 export function batchPurgeAdminResources(kind: AdminResourceKind, ids: Array<string | number>, deptId: string) {
   if (kind === 'scope') throw new Error('监测范围暂不支持彻底删除。')

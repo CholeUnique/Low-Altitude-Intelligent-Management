@@ -18,6 +18,7 @@ import { isMonitorScene, monitorWorkbenchTitle, type MonitorSceneCode } from '@/
 import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
 import { topicRole } from '@/utils/geographic-topic'
 import { topicImages, topicImageLabel, type TopicImage } from '@/utils/topic-imagery'
+import { applyMapPeriodNames, loadMapPeriodNames } from '@/utils/map-service-periods'
 
 const props = defineProps<{ taskId: string; taskName?: string; deptId?: string; sceneCode?: string }>()
 const emit = defineEmits<{ location: [{ taskId: string; taskName: string; geometry?: TaskGeometryFeatureCollection }] }>()
@@ -81,8 +82,8 @@ async function load() {
 async function loadImagery() {
   imageryLoading.value = true; imageryError.value = ''
   try {
-    const items = await listEnabledMapServices(props.deptId)
-    imageryServices.value = items.filter(item => topicRole(item, []) === 'imagery')
+    const [items, periodNames] = await Promise.all([listEnabledMapServices(props.deptId), loadMapPeriodNames()])
+    imageryServices.value = applyMapPeriodNames(items.filter(item => topicRole(item, []) === 'imagery'), periodNames)
   } catch (reason) { imageryError.value = reason instanceof Error ? reason.message : '监管影像读取失败' }
   finally { imageryLoading.value = false }
 }

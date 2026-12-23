@@ -71,6 +71,7 @@ const Basemap=component('src/components/collection/CollectionBasemapControl.vue'
   '@/api/map-service':{listEnabledMapServices:async dept=>{catalogCalls++;assert.equal(dept,'dept-A');return [{id:'a',name:'影像A',type:'WMTS'},{id:'b',name:'影像B',type:'XYZ'},{id:'vector',name:'行政区划',type:'ARCGIS_MAPSERVER'},{id:'g1',name:'影像甲',type:'WMTS',regionCode:'REG',mapPeriod:'P1'},{id:'g2',name:'影像乙',type:'WMTS',regionCode:'REG',mapPeriod:'P1'}]}},
   '@/utils/map-service-layer':{MAP_SERVICE_IMAGERY_PANE:'imagery',inspectMapService:async service=>{if(service.id==='b')throw Error('temporary metadata error');return {isImagery:service.id!=='vector'}},createTopicImageLayer:async (service,options)=>{layerRequests.push({id:String(service.id),members:(service.periodServices||[service]).map(item=>String(item.id)),bounds:options?.fallbackRequestBounds});const request=deferred();pending.set(String(service.id),request);return request.promise}},
   '@/utils/topic-imagery':load(readFileSync('src/utils/topic-imagery.ts','utf8')),
+  '@/utils/map-service-periods':{applyMapPeriodNames:items=>items,loadMapPeriodNames:async()=>new Map()},
 })
 const mapRoot=node('root'),mapApp=renderer.createApp(Basemap,{map});mapApp.mount(mapRoot);await tick();assert.equal(catalogCalls,0,'Do not fetch the imagery catalog on every page visit')
 const button=name=>[mapRoot,popupHost,fullscreenHost].flatMap(root=>all(root,item=>item.type==='button'&&text(item)===name))[0]
@@ -190,6 +191,7 @@ console.log('PASS: overview drawer, native fullscreen, fallback Escape and overl
 
 const RecognitionWindow = component('src/components/land-supervision/RecognitionMapWindow.vue', {
   '@/composables/useMapFullscreen': load(readFileSync('src/composables/useMapFullscreen.ts','utf8'), { vue: Vue }),
+  '@/utils/topic-imagery': load(readFileSync('src/utils/topic-imagery.ts','utf8'), {}),
   '@element-plus/icons-vue': { FullScreen: 'i', Close: 'i' },
 })
 for (const label of ['前期影像', '后期影像', '监管影像']) {

@@ -2,13 +2,13 @@
 import { shallowRef } from 'vue'
 import { Close, FullScreen } from '@element-plus/icons-vue'
 import { useMapFullscreen } from '@/composables/useMapFullscreen'
-import type { MapServiceItem } from '@/api/map-service'
+import { topicImageLabel, type TopicImage } from '@/utils/topic-imagery'
 
 const props = defineProps<{
   group?: ReturnType<typeof useMapFullscreen> & { root: typeof root }
   hideFullscreen?: boolean
   label: string
-  services: MapServiceItem[]
+  services: TopicImage[]
   disabled: boolean
 }>()
 const imageId = defineModel<string>({ required: true })
@@ -23,7 +23,7 @@ const { fullscreen, toggle } = props.group ?? useMapFullscreen(root)
       <ElSelect v-model="imageId" class="system-select" popper-class="system-select-options"
                 :append-to="fullscreen ? (group ? group.root.value : root) : undefined" :disabled="disabled"
                 :placeholder="'请选择' + label" :aria-label="'选择' + label">
-        <ElOption v-for="item in services" :key="String(item.id)" :value="String(item.id)" :label="item.name" />
+        <ElOption v-for="item in services" :key="String(item.id)" :value="String(item.id)" :label="topicImageLabel(item)" />
       </ElSelect>
       <button v-if="!hideFullscreen" type="button" class="map-fullscreen" :aria-pressed="fullscreen"
               :aria-label="(group ? '影像区域' : label) + (fullscreen ? '退出全屏' : '全屏')"

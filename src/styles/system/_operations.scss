@@ -108,9 +108,9 @@ html[data-ui-theme='light'] #app .recognition-content .governance-page .create-s
   .panel > header, .manual-spot-heading { color: var(--ui-text); background: transparent; border-color: var(--ui-divider); }
   .panel > header span, .panel > header small, .analysis-title-hint { color: var(--ui-muted); }
   .map-header-actions button, .periods button, .period-bar button,
-  .spot-action-button, .detail-action, .review-button, .image-card--add { color: var(--ui-link); background: var(--ui-input); border-color: var(--ui-border); }
+  .spot-action-button, .detail-edit-button, .detail-action, .review-button, .image-card--add { color: var(--ui-link); background: var(--ui-input); border-color: var(--ui-border); }
   .map-header-actions button:hover, .periods button:hover:not(:disabled), .period-bar button:hover:not(:disabled),
-  .spot-action-button:hover:not(:disabled), .detail-action:hover:not(:disabled), .review-button:hover:not(:disabled),
+  .spot-action-button:hover:not(:disabled), .detail-edit-button:hover:not(:disabled), .detail-action:hover:not(:disabled), .review-button:hover:not(:disabled),
   .image-card--add:hover:not(:disabled) { color: var(--ui-accent); background: var(--ui-hover); border-color: var(--ui-accent); }
   .spot-action-button--delete { color: #ff9b9f; border-color: #a6656a; }
   .spot-action-button--delete:hover:not(:disabled) { color: #fff; background: var(--ui-danger); border-color: var(--ui-danger); }
@@ -160,6 +160,17 @@ html[data-ui-theme='light'] #app .recognition-content .governance-page .create-s
   .service-picker-body label { border-color: var(--ui-divider); }
   .service-picker-body label:hover { background: var(--ui-hover); }
   .service-picker-body label.added, .service-picker-tip { background: var(--ui-input); color: var(--ui-muted); }
+}
+// 专题分析各专题的分析管理使用 land-recognition 布局，不在 .governance-page 内，需单独补齐按钮配色。
+#app .recognition-content :is(.land-recognition, .land-topic) .detail-edit-button {
+  color: var(--ui-link);
+  background: var(--ui-input);
+  border-color: var(--ui-border);
+}
+#app .recognition-content :is(.land-recognition, .land-topic) .detail-edit-button:hover:not(:disabled) {
+  color: var(--ui-accent);
+  background: var(--ui-hover);
+  border-color: var(--ui-accent);
 }
 #app :is(.upload-dialog, .task-create-dialog) {
   color: var(--ui-body); background: var(--ui-surface-raised); border: 1px solid var(--ui-border);

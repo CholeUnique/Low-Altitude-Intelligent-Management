@@ -8,6 +8,15 @@ new Function('require', 'module', 'exports', ts.transpileModule(readFileSync('sr
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText)(() => undefined, module, module.exports)
 const { topicImages, topicImageIds, topicImageLabel } = module.exports
+const periodModule = { exports: {} }
+new Function('require', 'module', 'exports', ts.transpileModule(readFileSync('src/utils/map-service-periods.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText)(id => {
+  if (id === '@/api/metadata') return { getMetadataOptions: async () => [{ code: '202601', name: '2026年1月' }] }
+  if (id === '@/api/map-service') return {}
+  throw new Error(`Unexpected dependency: ${id}`)
+}, periodModule, periodModule.exports)
+const { applyMapPeriodNames, loadMapPeriodNames } = periodModule.exports
 
 const rows = topicImages([
   { id: 'a1', name: '甲影像1', regionCode: '320102', mapPeriod: '202601' },
@@ -24,6 +33,13 @@ assert.equal(rows[0].name, '320102 · 202601 · 甲影像1 · 共2幅', '沿用�
 assert.equal(topicImageLabel(rows[0]), '202601 · 共2幅', '叠加列表的分组标题只显示所属期与幅数')
 assert.equal(topicImageLabel(rows[3]), '未分组影像', '未分组影像沿用服务名称')
 assert.equal(rows[3].periodServices, undefined, '没有完整分组字段时仍按单项提供')
+const periodNames = await loadMapPeriodNames()
+assert.equal(periodNames.get('202601'), '2026年1月', '所属期名称来自元数据选项')
+const namedRows = topicImages(applyMapPeriodNames([
+  { id: 'n1', name: '甲影像1', regionCode: '320102', mapPeriod: '202601' },
+  { id: 'n2', name: '甲影像2', regionCode: '320102', mapPeriod: '202601' },
+], periodNames))
+assert.equal(topicImageLabel(namedRows[0]), '2026年1月 · 共2幅', '分组下拉显示所属期名称而不是编码')
 
 // 组内每个服务都要创建图层；组外单项保持原有创建路径，并沿用视口回退范围。
 const layerSource = readFileSync('src/utils/map-service-layer.ts', 'utf8')
@@ -60,9 +76,16 @@ assert.equal(single.layer.id, 'b1')
 // 控件只根据服务列表决定分类，分组不得影响是否属于影像；分组后的选项通过统一图层函数加载。
 const control = readFileSync('src/components/collection/CollectionBasemapControl.vue', 'utf8')
 assert.match(control, /import \{ topicImages, topicImageLabel, topicImageSearchText, type TopicImage \} from '@\/utils\/topic-imagery'/, '叠加影像控件复用统一分组与标题规则')
-assert.match(control, /services\.value=topicImages\(imagery\)/, '先过滤影像服务，再按区划和所属期分组')
+assert.match(control, /services\.value=topicImages\(applyMapPeriodNames\(imagery,periodNames\)\)/, '先补齐所属期名称，再按区划和所属期分组')
 assert.match(control, /createTopicImageLayer\(service,\{fallbackRequestBounds:props\.map\.getBounds\(\)\}\)/, '勾选分组后调用组合图层构建函数')
 assert.doesNotMatch(control, /createMapServiceLayer\(service,undefined,/, '控件不能绕过分组直接只叠加组内第一幅影像')
 assert.match(control, /已选 \{\{ selectedIds\.length \}\} 组/, '已选数量按分组统计')
+const recognitionWindow = readFileSync('src/components/land-supervision/RecognitionMapWindow.vue', 'utf8')
+assert.match(recognitionWindow, /:label="topicImageLabel\(item\)"/, '分析管理的地图影像下拉显示统一分组标题')
+const imageryDialog = readFileSync('src/workspace-components/spot-identification/TopicImageryDialog.vue', 'utf8')
+assert.equal((imageryDialog.match(/:label="topicImageLabel\(service\)"/g) || []).length, 2, '前后期影像选择框都使用统一分组标题')
+for (const file of ['src/components/collection/CollectionBasemapControl.vue', 'src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'src/workspace-components/land-supply/SupplyMonitoringWorkspace.vue', 'src/views/LandRecognitionView.vue']) {
+  assert.match(readFileSync(file, 'utf8'), /map-service-periods/, `${file} 需要补齐所属期显示名称`)
+}
 
 console.log('PASS: topic imagery groups overlay together as one set, keep ungrouped items single, and still receive viewport bounds')

@@ -7,6 +7,7 @@ import { useUserStore } from '@/stores/user'
 import { listEnabledMapServices } from '@/api/map-service'
 import { createTopicImageLayer, inspectMapService, MAP_SERVICE_IMAGERY_PANE } from '@/utils/map-service-layer'
 import { topicImages, topicImageLabel, topicImageSearchText, type TopicImage } from '@/utils/topic-imagery'
+import { applyMapPeriodNames, loadMapPeriodNames } from '@/utils/map-service-periods'
 
 const props = withDefaults(defineProps<{ map:L.Map; imageryEnabled?:boolean }>(),{imageryEnabled:true})
 const emit=defineEmits<{'imagery-change':[ids:string[]]}>()
@@ -58,11 +59,11 @@ async function load(){
   if(!dept){error.value='请先选择当前部门';return}
   loading.value=true;error.value=''
   try{
-    const rows=await listEnabledMapServices(dept),results=await Promise.allSettled(rows.map(service=>inspectMapService(service)))
+    const [rows,periodNames]=await Promise.all([listEnabledMapServices(dept),loadMapPeriodNames()]),results=await Promise.allSettled(rows.map(service=>inspectMapService(service)))
     if(disposed||current!==catalogVersion)return
     const imagery=rows.filter((service,index)=>{const result=results[index];return result?.status==='fulfilled'?result.value.isImagery:service.dataType!=='VECTOR'&&(/IMAGERY|RASTER/i.test(service.dataType||'')||/IMAGE_SERVER|IMAGESERVER|WMTS|WMS|XYZ|TMS/i.test(service.type))})
     // 同一区划、同一所属期的影像合成一个选项；未配置分组字段的仍按单项提供。
-    services.value=topicImages(imagery)
+    services.value=topicImages(applyMapPeriodNames(imagery,periodNames))
     loaded=true
   }catch(reason){if(!disposed&&current===catalogVersion)error.value=reason instanceof Error?reason.message:'系统影像列表读取失败'}
   finally{if(!disposed&&current===catalogVersion)loading.value=false}
