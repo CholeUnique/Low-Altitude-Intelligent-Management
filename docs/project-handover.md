@@ -2,6 +2,8 @@
 
 接手时先看 [协作要求](../AGENTS.md) 和 `git status --short`，按需求查下表。工作区可能已有未提交修改。新对话只需补充本次目标、当前身份、页面路径及必要截图。
 
+当前源码知识入口为 [project-knowledge/README.md](../project-knowledge/README.md)，固定阅读与项目Skills由根规则规定。模块调用链、接口索引和覆盖限制在知识库维护；本文继续负责简短交接与专项导航，避免复制详细说明。
+
 ## 代码入口
 
 前端使用 Vue 3、TypeScript、Vite、Element Plus 和 Leaflet。运行 `npm run dev` 启动开发服务。[路由表](../src/router/index.ts) 负责页面入口，[项目总览](../README.md) 介绍业务流程。下表中的视图文件均位于 `src/views/`。

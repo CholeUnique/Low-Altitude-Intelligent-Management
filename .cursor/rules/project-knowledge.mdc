@@ -1,0 +1,10 @@
+---
+description: 项目任务先定位知识库，并在每轮迭代同步受影响文档
+alwaysApply: true
+---
+
+项目规则权威入口是根目录 `AGENTS.md`，此文件只负责接入，不重复维护开发规范。
+
+按 `AGENTS.md` 执行固定阅读入口：交接文档、`project-knowledge/README.md`、`directory-map.md`、`overview.md`，读取并执行 `.agents/skills/project-context/SKILL.md`；涉及代码修改执行 `.agents/skills/project-development/SKILL.md`。详情按任务读取并核对源码；完成前同轮同步受影响知识。
+
+若当前工具未发现项目Skills，直接读取对应SKILL.md执行；description不保证自动触发。此Markdown规则不是技术权限控制，校验脚本也不能证明实际阅读。
