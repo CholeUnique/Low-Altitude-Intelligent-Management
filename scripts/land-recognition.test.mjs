@@ -72,3 +72,32 @@ const updatesBefore=calls.filter(c=>c.path.endsWith('/object/update')).length
 await assert.rejects(api.updateLandRecognition({...updateInput,version:1}),/已关联任务/,'Block editing when a task was created after the page loaded')
 assert.equal(calls.filter(c=>c.path.endsWith('/object/update')).length,updatesBefore)
 console.log('PASS: in-place versioned editing, conflict protection, metadata preservation and structured task links')
+
+const previousRaw=raw
+raw={...raw,remark:JSON.stringify({landRecognition:{abnormalType:'OTHER',mapServiceIds:['13','10'],beforeImageId:'13',afterImageId:'10'}})}
+const emptyDescription=await api.getLandRecognitionDetail({deptId:'2',id:String(raw.id)})
+assert.equal(emptyDescription.description,'','Optional missing description must never display the entire JSON metadata')
+assert.equal(emptyDescription.beforeImageId,'13');assert.equal(emptyDescription.afterImageId,'10')
+raw={...raw,remark:'人工判读说明'}
+assert.equal((await api.getLandRecognitionDetail({deptId:'2',id:String(raw.id)})).description,'人工判读说明','Legacy plain remarks remain readable')
+raw={...raw,remark:JSON.stringify({description:'已记录的说明',unrelated:{internal:true}})}
+assert.equal((await api.getLandRecognitionDetail({deptId:'2',id:String(raw.id)})).description,'已记录的说明')
+raw={...raw,remark:JSON.stringify({internal:{value:'metadata'}})}
+assert.equal((await api.getLandRecognitionDetail({deptId:'2',id:String(raw.id)})).description,'')
+raw=previousRaw
+console.log('PASS: structured remarks never leak into patch descriptions, optional descriptions, legacy prose and imagery preservation')
+
+const rectifyScene='STOCK_ILLEGAL_LAND_RECTIFY'
+raw={...raw,topicCode:rectifyScene,objectType:'CONFIRMED',sourceType:'UPLOAD',auditStatus:-1,version:0};linked=[]
+const rectifyInput={...updateInput,sceneCode:rectifyScene,version:0,rawRemark:raw.remark}
+const rectified=await api.updateLandRecognition(rectifyInput)
+assert.equal(rectified.id,String(raw.id));assert.equal(rectified.version,1)
+assert.equal(rectified.sourceType,'UPLOAD');assert.equal(rectified.sceneCode,rectifyScene)
+assert.equal(calls.filter(c=>c.path.endsWith('/draw')).length,beforeUpdateDraws,'Confirmed-upload edits update the existing object rather than creating a replacement')
+const rectifyWrites=calls.filter(c=>c.path.endsWith('/object/update')).length
+raw={...raw,sourceType:'HAND_DRAW'}
+await assert.rejects(api.updateLandRecognition({...rectifyInput,version:1}),/已确认上传图斑/)
+raw={...raw,sourceType:'UPLOAD'};linked=[{id:'concurrent-task',sceneCode:rectifyScene,sourceTopicObjectId:raw.id}]
+await assert.rejects(api.updateLandRecognition({...rectifyInput,version:1}),/已关联任务/)
+assert.equal(calls.filter(c=>c.path.endsWith('/object/update')).length,rectifyWrites,'New associations discovered before saving block the write in both scenes')
+console.log('PASS: confirmed-upload boundary editing, same object/version/source preservation and concurrent task-link protection')
