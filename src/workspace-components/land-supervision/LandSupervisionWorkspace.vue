@@ -29,7 +29,7 @@ import { landWorkflow, landActions, landStageLabels, landActionLabels, landGeome
 import '@/styles/land-supervision.scss'
 import '@/workspace-components/non-grain/workspace.scss'
 const props=defineProps<{sceneCode:LandSceneCode;taskId:string}>()
-const emit=defineEmits<{location:[value:{taskId:string;taskName:string;geometry?:TaskGeometryFeatureCollection}]}>()
+const emit=defineEmits<{location:[value:{taskId:string;taskName:string;deptId?:string;geometry?:TaskGeometryFeatureCollection}]}>()
 const store=useLandSupervisionStore(),user=useUserStore(),router=useRouter()
 const route=useRoute()
 const task=ref<LandTask>(),loading=ref(false),busy=ref(false),error=ref(''),submitError=ref(''),selectedKey=ref('ACCEPTANCE')
@@ -80,7 +80,7 @@ const availableActions=computed(()=>task.value?landActions(task.value):[])
 let version=0
 async function load(){
   const request=++version;loading.value=true;error.value='';logs.value=[];historyError.value='';historyLoading.value=false
-  try{const detail=await store.detail(props.taskId);if(request!==version)return;if(detail.sceneCode!==props.sceneCode)throw new Error('任务与当前场景不一致。');task.value=detail;emit('location',{taskId:detail.id,taskName:detail.name,geometry:detail.geometry?{type:'FeatureCollection',features:[{type:'Feature',geometry:detail.geometry,properties:{}}]}:undefined});description.value='';conclusion.value='';recipient.value=undefined;demoRecipient.value='';deadline.value='';evidence.value=[];comparisonBefore.value=detail.beforeImageId||'';comparisonAfter.value=detail.afterImageId||''}
+  try{const detail=await store.detail(props.taskId);if(request!==version)return;if(detail.sceneCode!==props.sceneCode)throw new Error('任务与当前场景不一致。');task.value=detail;const detailDeptId=detail.workflow?.currentNode?.deptId||detail.workflow?.timeline.find(node=>node.deptId)?.deptId||user.activeDeptId;emit('location',{taskId:detail.id,taskName:detail.name,deptId:detailDeptId==null?undefined:String(detailDeptId),geometry:detail.geometry?{type:'FeatureCollection',features:[{type:'Feature',geometry:detail.geometry,properties:{}}]}:undefined});description.value='';conclusion.value='';recipient.value=undefined;demoRecipient.value='';deadline.value='';evidence.value=[];comparisonBefore.value=detail.beforeImageId||'';comparisonAfter.value=detail.afterImageId||''}
   catch(reason){if(request===version){task.value=undefined;error.value=reason instanceof Error?reason.message:'任务读取失败'}}
   finally{if(request===version)loading.value=false}
   if(request===version&&task.value&&!store.demo){

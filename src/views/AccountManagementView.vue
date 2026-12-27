@@ -283,8 +283,7 @@ async function loadUsers() {
       ...userFilters,
       role: isDepartmentAdmin.value ? 'USER' : userFilters.role,
       deptId: isAdmin.value ? userFilters.deptId || undefined : userStore.activeDeptId,
-      // 管理员选部门时精确匹配用户-部门关联，与删除部门的成员校验口径一致。
-      includeChild: isAdmin.value && userFilters.deptId ? false : undefined,
+      // 部门筛选只列一级部门，按一级部门查询时需要包含其下二级部门的用户（后端默认 includeChild=true）。
       pageNum: userPageNum.value,
       pageSize: userPageSize.value,
     })
@@ -363,6 +362,16 @@ const selectedDepartmentChips = computed(() => userForm.deptIdList.map((id) => (
 })))
 const manageableFirstLevelDepartments = computed(() => departments.value.filter((dept) =>
   (!dept.parentId || String(dept.parentId) === '0') && userForm.deptIdList.includes(String(dept.id))))
+/** 用户列表的部门筛选只列一级部门；若当前筛选值是二级部门仍保留它以免下拉显示成原始 ID。 */
+const userFilterDepartmentOptions = computed(() => {
+  const ids = new Set(departments.value.map((dept) => String(dept.id)))
+  const roots = departments.value.filter((dept) => {
+    const parentId = dept.parentId == null ? '' : String(dept.parentId)
+    return !parentId || parentId === '0' || parentId === String(dept.id) || !ids.has(parentId)
+  })
+  const current = departments.value.find((dept) => String(dept.id) === String(userFilters.deptId))
+  return current && !roots.some((dept) => String(dept.id) === String(current.id)) ? [...roots, current] : roots
+})
 
 function toggleUserDepartment(id: string) {
   if (userEditorMode.value === 'view') return
@@ -936,7 +945,7 @@ onMounted(loadProfile)
               <input class="ui-filter-search" v-model.trim="userFilters.keyword" placeholder="搜索账号、姓名或手机号">
               <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-if="isAdmin" v-model="userFilters.role"><ElOption value="" label="全部账号角色" /><ElOption value="ADMIN" label="系统管理员" /><ElOption value="USER" label="普通用户及部门管理员" /></ElSelect>
               <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="userFilters.status"><ElOption value="" label="全部状态" /><ElOption :value="1" label="启用" /><ElOption :value="0" label="禁用" /></ElSelect>
-              <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-if="isAdmin" v-model="userFilters.deptId"><ElOption value="" label="全部部门" /><ElOption v-for="dept in departments" :key="dept.id" :value="String(dept.id)" :label="String(dept.name)" /></ElSelect>
+              <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-if="isAdmin" v-model="userFilters.deptId"><ElOption value="" label="全部部门" /><ElOption v-for="dept in userFilterDepartmentOptions" :key="dept.id" :value="String(dept.id)" :label="String(dept.name)" /></ElSelect>
               <button class="button button--primary" type="submit">查询</button>
               <button class="button button--ghost" type="button" @click="Object.assign(userFilters, { keyword: '', role: '', status: '', deptId: '' }); searchUsers()">重置</button>
               <button class="button button--primary" type="button" @click="openUserEditor('add')">＋ 新增用户</button>

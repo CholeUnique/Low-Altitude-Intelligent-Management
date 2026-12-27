@@ -22,7 +22,8 @@ assert.match(source, /grid-template-columns: repeat\(4, minmax\(135px, 1fr\)\);/
 assert.match(source, /#app \.general-review \.spot-list > header \{ padding-inline: 8px; \}/, '列表标题栏控件贴近面板边界')
 assert.match(source, /#app \.general-review \.spot-detail > header \{ flex: 0 0 46px; height: 46px; min-height: 46px; padding: 0 4px 0 8px; color: var\(--ui-text\); \}/, '详情标题与编辑按钮贴近面板边界且标题使用主题文字色')
 assert.match(source, /#app \.general-review \.spot-detail > header \.spot-detail-heading b \{ color: var\(--ui-text\); \}/, '详情标题文字在深色主题下必须可见')
-assert.match(source, /<button v-if="canEditSpotInfo" class="spot-action-button"[^>]*@click="openSpotInfoEditor">编辑信息<\/button>/, '管理员可在图斑详情中编辑图斑名称和描述')
+assert.match(source, /<button v-if="canEditSpotInfo" class="spot-action-button"[^>]*@click="openSpotInfoEditor">修改名称<\/button>/, '管理员可在图斑详情中通过“修改名称”编辑图斑名称和描述')
+assert.match(readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8'), /<div class="detail-title-actions"><button v-if="canEditSpotInfo"[^>]*@click="openSpotInfoEditor">修改名称<\/button>/, '场景异常识别的按钮同样显示为“修改名称”')
 assert.match(source, /spot\.sourceTaskId \|\| spot\.derivedTaskId \|\| !\[-1, 0, 1\]\.includes\(spot\.handleStatus\)/, '已派生任务或处置完成图斑不显示编辑入口')
 assert.match(source, /updateAdminAbnormal\(\{ id: spot\.id, deptId, title: value\.title, description: value\.description \}\)/, '编辑信息调用管理后台图斑修改接口')
 

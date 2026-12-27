@@ -12,6 +12,14 @@ function load(path) {
 const labels = load('src/utils/operation-log-labels.ts')
 const moduleLabel = labels.operationLogModuleLabel
 const operationLabel = labels.operationLogOperationLabel
+// 操作日志里实际出现过的未映射编码：区域重算与图斑几何模块。
+assert.equal(operationLabel({ operateType: 'REGION_RECALC' }), '行政区重算')
+assert.equal(moduleLabel({ module: 'BIZ_GEOMETRY' }), '图斑几何')
+assert.equal(moduleLabel({ module: 'SYS_OPER_LOG' }), '操作日志')
+assert.equal(operationLabel({ operateType: 'SPOT_UPLOAD' }), '上传识别图斑')
+assert.equal(operationLabel({ operateType: 'MONITOR_FETCH' }), '拉取监测影像')
+assert.equal(operationLabel({ operateType: 'TOPIC_AUDIT' }), '审核专题对象')
+assert.equal(operationLabel({ operateType: 'TICKET_REPLY' }), '回复需求工单')
 
 // 截图里的两个漏翻译：模块 BIZ_ABNORMAL、操作 SPOT_COMPARE。
 assert.equal(moduleLabel({ module: 'BIZ_ABNORMAL' }), '图斑管理')
