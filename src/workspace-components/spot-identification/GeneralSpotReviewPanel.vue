@@ -666,7 +666,7 @@ onBeforeUnmount(() => {
 
       <aside class="right-column">
         <section class="spot-detail panel">
-<header><div class="spot-detail-heading"><PanelCollapseToggle side="right" label="异常图斑详细信息" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><b>异常图斑详细信息</b></div><div class="spot-detail-actions"><span v-if="detailLoading">正在读取…</span><button v-if="canEditSpotInfo" class="spot-action-button" type="button" :disabled="infoEditBusy" title="编辑当前图斑名称和描述" @click="openSpotInfoEditor">编辑信息</button></div></header>
+<header><div class="spot-detail-heading"><PanelCollapseToggle side="right" label="异常图斑详细信息" :collapsed="detailCollapsed" @toggle="detailCollapsed = !detailCollapsed" /><b>异常图斑详细信息</b></div><div class="spot-detail-actions"><span v-if="detailLoading">正在读取…</span><button v-if="canEditSpotInfo" class="spot-action-button" type="button" :disabled="infoEditBusy" title="编辑当前图斑名称和描述" @click="openSpotInfoEditor">修改名称</button></div></header>
           <div class="spot-detail-body">
           <p v-if="detailError" class="detail-load-error" role="alert">{{ detailError }}</p>
           <template v-if="active">

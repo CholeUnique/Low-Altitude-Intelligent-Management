@@ -6,7 +6,8 @@ import {parse,compileScript} from '@vue/compiler-sfc'
 function compile(file,deps,expose){const module={exports:{}};const source=readFileSync(file,'utf8').replace('</script>',`defineExpose({${expose}})\n</script>`);const code=compileScript(parse(source).descriptor,{id:file}).content;new Function('require','module','exports',ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert(name in deps,name);return deps[name]},module,module.exports);return module.exports.default}
 const user=Vue.reactive({activeDeptId:'2',currentUser:{id:'u',role:'USER',deptList:[{deptId:'2',deptName:'本部门'}]}}),calls=[]
 const resource={id:'123',deptId:'2',title:'图斑',deleted:0,handleStatus:0}
-const deps={vue:Vue,'@/api/forestry-scopes':{FORESTRY_TOPIC:'FOREST_LAW_ENFORCE'},'@/composables/useFillPage':{useFillPage(){}},'@/stores/user':{useUserStore:()=>user},'@/api/account-management':{getDepartmentList:async()=>[{id:'2',name:'本部门'},{id:'3',name:'其他部门',status:0}]},'@/api/admin-resources':{adminResourcePage:async(kind,input)=>{calls.push({kind,input});return {records:[resource],total:22}},adminResourceDetail:async(kind,id,dept)=>({id,deptId:dept,title:'图斑'}),deleteAdminResource:async(kind,id,dept)=>calls.push({action:'delete',kind,id,dept}),restoreAdminResource:async(kind,id,dept)=>calls.push({action:'restore',kind,id,dept}),batchDeleteAdminResources:async(kind,ids,dept)=>{calls.push({action:'batchDelete',kind,ids,dept});return ids.length},batchPurgeAdminResources:async(kind,ids,dept)=>{calls.push({action:'batchPurge',kind,ids,dept});return ids.length},forceAdminTaskStatus:async(id,dept,status,reason)=>calls.push({action:'status',id,dept,status,reason})}}
+const departmentOptionsModule=(()=>{const m={exports:{}};new Function('require','module','exports',ts.transpileModule(readFileSync('src/utils/department-options.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(()=>{},m,m.exports);return m.exports})()
+const deps={vue:Vue,'@/utils/department-options':departmentOptionsModule,'@/api/forestry-scopes':{FORESTRY_TOPIC:'FOREST_LAW_ENFORCE'},'@/composables/useFillPage':{useFillPage(){}},'@/stores/user':{useUserStore:()=>user},'@/api/account-management':{getDepartmentList:async()=>[{id:'2',name:'本部门'},{id:'3',name:'其他部门',status:0}]},'@/api/admin-resources':{adminResourcePage:async(kind,input)=>{calls.push({kind,input});return {records:[resource],total:22}},adminResourceDetail:async(kind,id,dept)=>({id,deptId:dept,title:'图斑'}),deleteAdminResource:async(kind,id,dept)=>calls.push({action:'delete',kind,id,dept}),restoreAdminResource:async(kind,id,dept)=>calls.push({action:'restore',kind,id,dept}),batchDeleteAdminResources:async(kind,ids,dept)=>{calls.push({action:'batchDelete',kind,ids,dept});return ids.length},batchPurgeAdminResources:async(kind,ids,dept)=>{calls.push({action:'batchPurge',kind,ids,dept});return ids.length},forceAdminTaskStatus:async(id,dept,status,reason)=>calls.push({action:'status',id,dept,status,reason})}}
 deps['@/components/StatusConfirmDialog.vue']={default:{}}
 Object.assign(deps, {
   '@/api/client': { ApiBusinessError: class extends Error {} },
@@ -25,7 +26,7 @@ deps['@/api/admin-resources'].purgeAdminResource=adapter.exports.purgeAdminResou
 await adapter.exports.updateAdminAbnormal({id:'9223372036854775801',deptId:'2',title:'修改后的图斑',description:''})
 assert.deepEqual(purgeCalls.at(-1),{path:'/v1/biz/abnormal/admin/update',body:{id:'9223372036854775801',deptId:'2',title:'修改后的图斑',description:''}},'图斑信息修改按后端契约提交标题、描述和部门')
 purgeCalls.length=0
-const component=compile('src/components/AdminResourceManagementPanel.vue',deps,'category,switchCategory,sceneCode,changeDept,resetFilters,statusFilter,deletedFilter,selectedIds,selectedResourceIds,recycleMode,canBatchPurge,batchPurgeOpen,confirmBatchPurge,keyword,purgeTarget,confirmPurge,notice,deptId,rows,load,mutate,openStatus,saveStatus,targetStatus,reason,statusTarget,departments,error,page,changePage');component.render=()=>null
+const component=compile('src/components/AdminResourceManagementPanel.vue',deps,'category,switchCategory,sceneCode,changeDept,resetFilters,statusFilter,deletedFilter,selectedIds,selectedResourceIds,allSelectableSelected,someSelectableSelected,toggleAllSelection,recycleMode,canBatchPurge,batchPurgeOpen,confirmBatchPurge,keyword,purgeTarget,confirmPurge,notice,deptId,rows,load,mutate,openStatus,saveStatus,targetStatus,reason,statusTarget,departments,departmentOptions,error,page,changePage');component.render=()=>null
 const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null});let vm;const resourceKind=Vue.ref('abnormal');const app=renderer.createApp({render:()=>Vue.h(component,{kind:resourceKind.value,ref:x=>vm=x})});globalThis.window={confirm:()=>true};app.mount({});const flush=async()=>{for(let i=0;i<10;i++){await Promise.resolve();await Vue.nextTick()}};await flush()
 assert.equal(calls[0].input.deptId,'2');assert.equal(calls[0].input.pageSize,10);vm.changePage(1);await flush();assert.equal(calls.at(-1).input.pageNum,2);assert.equal(calls.at(-1).input.pageSize,10);vm.changePage(1);await flush();vm.changePage(1);await flush();assert.equal(vm.page,3,'不可超过最后一页');vm.changePage(-1);await flush();assert.equal(vm.page,2);await vm.mutate(resource,false);assert.deepEqual(calls.find(x=>x.action==='delete'),{action:'delete',kind:'abnormal',id:'123',dept:'2'})
 vm.deptId='3';await vm.load();assert.match(vm.error,/部门身份已变化/);assert(!calls.some(x=>x.input?.deptId==='3'))
@@ -35,6 +36,23 @@ resourceKind.value='task';await flush();vm.openStatus({id:'123',deptId:'2',taskS
 vm.purgeTarget=vm.rows[0]
 await vm.confirmPurge()
 assert.equal(purgeCalls.length,0,'正常记录不能彻底删除')
+// 表头全选：只勾选当前页可选记录，取消时同样只影响这些记录。
+vm.selectedIds=[]
+vm.toggleAllSelection({target:{checked:true}})
+assert.deepEqual(vm.selectedIds.map(String).sort(),vm.rows.filter(row=>Number(row.deleted)!==1).map(row=>String(row.id)).sort(),'全选只勾选当前页可批量删除的记录')
+assert.equal(vm.allSelectableSelected,true,'全部可选记录选中后全选框为选中态')
+vm.toggleAllSelection({target:{checked:false}})
+assert.deepEqual(vm.selectedIds,[],'取消全选清空当前页选择')
+assert.equal(vm.someSelectableSelected,false,'取消全选后不再显示半选态')
+// 部门筛选只列一级部门；当前视角若是二级部门仍保留该选项，避免下拉显示原始 ID。
+vm.departments=[{deptId:'2',deptName:'本部门'},{deptId:'3',deptName:'其他部门',status:0},{deptId:'4',deptName:'二级部门',parentId:'2'},{deptId:'5',deptName:'另一二级',parentId:'3'}]
+vm.deptId='2'
+await Vue.nextTick()
+assert.deepEqual(vm.departmentOptions.map(item=>item.deptId),['2','3'],'部门筛选下拉只显示一级部门')
+vm.deptId='4'
+await Vue.nextTick()
+assert.deepEqual(vm.departmentOptions.map(item=>item.deptId),['2','3','4'],'当前视角为二级部门时保留该选项')
+vm.deptId='2'
 for(const kind of ['task','abnormal']){
   resourceKind.value=kind
   await flush()

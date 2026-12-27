@@ -67,6 +67,18 @@ const sortedDepartments = computed(() => [...departments.value].sort((left, righ
     || (left.sort ?? 0) - (right.sort ?? 0)
     || left.name.localeCompare(right.name, 'zh-CN')
 }))
+/** 管理部门筛选只列一级部门（部门管理员只看到自己所在部门）；当前视角是二级部门时仍保留该选项。 */
+const departmentFilterOptions = computed(() => {
+  if (isDepartmentAdmin.value) return sortedDepartments.value
+  const ids = new Set(departments.value.map((item) => String(item.id)))
+  const isRoot = (item: DepartmentInfo) => {
+    const parentId = item.parentId == null ? '' : String(item.parentId)
+    return !parentId || parentId === '0' || parentId === String(item.id) || !ids.has(parentId)
+  }
+  const roots = sortedDepartments.value.filter(isRoot)
+  const current = sortedDepartments.value.find((item) => String(item.id) === selectedDeptId.value)
+  return current && !roots.some((item) => String(item.id) === String(current.id)) ? [...roots, current] : roots
+})
 
 function showResult(message: string) {
   notice.value = message
@@ -399,7 +411,7 @@ watch(() => props.abnormalSceneId, () => void syncAbnormalSceneFromRoute())
 
     <section v-if="!abnormalScene" class="scene-panel">
       <form class="scene-filters" @submit.prevent="loadScenes">
-        <label class="department-filter"><ElSelect aria-label="管理部门" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="selectedDeptId" :disabled="isDepartmentAdmin || loading || !departments.length" @change="changeDepartment"><ElOption value="" disabled :label="String(departments.length ? '请选择管理部门' : '暂无可选部门')" /><ElOption v-for="item in sortedDepartments" :key="String(item.id)" :value="String(item.id)" :label="String(departmentOptionLabel(item))" /></ElSelect></label>
+        <label class="department-filter"><ElSelect aria-label="管理部门" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="selectedDeptId" :disabled="isDepartmentAdmin || loading || !departments.length" @change="changeDepartment"><ElOption value="" disabled :label="String(departments.length ? '请选择管理部门' : '暂无可选部门')" /><ElOption v-for="item in departmentFilterOptions" :key="String(item.id)" :value="String(item.id)" :label="String(departmentOptionLabel(item))" /></ElSelect></label>
         <label class="keyword-filter"><input aria-label="场景关键字" class="ui-filter-search" v-model.trim="filters.keyword" placeholder="搜索场景名称或编码"></label>
         <label><ElSelect aria-label="场景分类" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="filters.category"><ElOption value="" label="全部分类" /><ElOption v-for="item in categoryOptions" :key="item[0]" :value="item[0]" :label="String(item[1])" /></ElSelect></label>
         <label><ElSelect aria-label="运行状态" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="filters.status"><ElOption value="" label="全部状态" /><ElOption :value="1" label="启用" /><ElOption :value="0" label="停用" /></ElSelect></label>

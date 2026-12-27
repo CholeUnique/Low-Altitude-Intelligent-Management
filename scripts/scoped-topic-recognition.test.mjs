@@ -56,6 +56,7 @@ for (const name of ['monitor-node-defaults', 'monitor-time', 'api-error-message'
 const source = readFileSync('src/workspace-components/spot-identification/SpotIdentificationPanel.vue', 'utf8').replace('</script>', 'defineExpose({ reviewNodes, openReview, confirmReview, reviewError, reviewMessage, scopedStatusOptions, handleStatus, records, filtered, listCollapsed, detailCollapsed, active, creatingSpot, creationMapServiceIds, startSpotDrawing, spotDrawing, scopedBeforeId, scopedAfterId, scopedSelectSpot, openForestTaskDialog, createForestTask, forestTaskDialog, forestTaskName, forestTaskError, scopedSpotLabel, selectScopedMonitorImage, openScopedTaskDetail, canEditBoundary, boundaryDraft, boundarySpotId, boundaryDeptId, boundaryError, saveBoundary, synchronizeMapServiceSelection, cancelSpotCreation, addSpotDrawingPoint, draftCoordinates, drawingPeriod, finishSpotDrawing })\n</script>')
 assert.doesNotMatch(source, /上传图斑 SHP/, '分析管理上传按钮不再显示 SHP 字样')
 assert.match(source, /上传图斑<\/button>/, '分析管理上传按钮保留明确的图斑含义')
+assert.match(source, /当前后端没有“更新图斑参考影像”的保存接口/, '新增影像会提示仅本页会话生效，避免用户误以为已保存')
 assert.match(source, /<button v-if="canEditSpotInfo && !detailLoading"[^>]*@click="openSpotInfoEditor">编辑信息<\/button>/, '专题分析图斑详情为管理员提供编辑信息入口')
 assert.match(source, /updateAdminAbnormal\(\{ id: spot\.id, deptId, title: value\.title, description: value\.description \}\)/, '编辑信息调用图斑管理后台修改接口')
 assert.match(source, /user\.currentUser\?\.role === 'ADMIN' \|\| user\.isActiveDepartmentAdmin/, '只有系统管理员和当前部门管理员可编辑图斑信息')

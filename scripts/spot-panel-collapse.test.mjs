@@ -36,6 +36,10 @@ assert.match(general, /grid-template-columns: var\(--spot-list-width, 310px\) mi
 assert.match(general, /grid-template-columns: var\(--spot-list-width, 300px\) minmax\(0, 1fr\);/, '窄断点的列表宽度也可收起')
 
 assert.match(scene, /<div class="panel-title"><span>问题图斑列表<\/span><div class="spot-list-actions">[\s\S]*?<\/div><PanelCollapseToggle side="left" label="问题图斑列表"/, '列表按钮位于问题图斑标题栏最右侧')
+assert.match(scene, /<div class="spot-list-actions">[\s\S]*?<button class="create-spot-button detail-edit-button"[\s\S]*?@click="startSpotDrawing">新增图斑<\/button>[\s\S]*?<\/div><PanelCollapseToggle side="left" label="问题图斑列表"/, '新增图斑按钮位于问题图斑列表标题栏收起按钮左侧且复用编辑信息按钮样式')
+assert.match(scene, /\.spot-list > \.panel-title > \.spot-list-actions \.create-spot-button \{\s*height:36px;\s*min-height:36px;\s*padding:0 15px;\s*border:1px solid #b9d2dc;\s*border-radius:6px;[\s\S]*?font-size:14px;\s*font-weight:700;/, '新增图斑按钮尺寸与编辑信息一致')
+assert.doesNotMatch(scene, /\{\{ filtered\.length \}\} \/ \{\{ records\.length \}\} 处/, '列表标题栏不再显示筛选项与总数文字')
+assert.doesNotMatch(scene, /spot-primary-actions"><button class="review-button"[\s\S]{0,600}?startSpotDrawing/, '多期影像工具栏不再保留新增按钮')
 assert.match(scene, /<div class="panel-title detail-title"><PanelCollapseToggle side="right" label="异常图斑详细信息"[\s\S]*?<span>异常图斑详细信息/, '详情按钮位于异常图斑详细信息标题左侧')
 assert.match(scene, /#app \.governance-page\.spot-list-collapsed \.spot-list > :not\(\.panel-title\) \{\s*display: none;/, '列表收起只留下标题栏窄条')
 assert.match(scene, /#app \.governance-page\.spot-list-collapsed \.spot-list > \.panel-title > span,[\s\S]*?display: none;/, '列表收起后隐藏标题与操作')
