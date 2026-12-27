@@ -35,7 +35,7 @@ async function submit() {
     emit('reported', payload)
     try {
       const flow = await ensureFacilityWorkflowStarted(String(payload.taskId ?? ''))
-      workflowMessage.value = flow.currentNode?.assigneeId ? '工作流已启动，可由当前办理人在我的待办中处理。' : '工作流已启动，但当前节点未返回办理人，请在任务中心核查。'
+      workflowMessage.value = flow.currentNode?.assigneeId ? '工作流已启动，可由当前办理人在我的任务中处理。' : '工作流已启动，但当前节点未返回办理人，请在任务中心核查。'
       window.dispatchEvent(new Event('workflow-todos-changed'))
     } catch (reason) {
       workflowMessage.value = `上报已成功，但工作流启动或状态核查未完成：${reason instanceof Error ? reason.message : '请求失败'}。请到任务中心核查，勿重复上报。`

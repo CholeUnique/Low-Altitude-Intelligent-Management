@@ -23,6 +23,93 @@
 :is(#app, body) input.ui-filter-search:focus-visible { border-color: #55a9c8 !important; box-shadow: 0 0 0 2px rgb(85 169 200 / 12%); }
 :is(#app, body) input.ui-filter-search::-webkit-search-cancel-button { display: none; }
 
+// 横向筛选栏。面板内嵌的表单沿用外层边框，地图侧栏保留各自的宽度。
+#app {
+  :is(.collection-toolbar, .flight-review .filter-panel, .ticket-page .filters-card,
+      .algorithm-page .toolbar, .flight-plan-calendar .toolbar, .task-filters,
+      .todo-filters, .overview-filters, .admin-resources .filters) {
+    box-sizing: border-box;
+    height: auto;
+    min-height: 54px;
+    padding: 8px;
+    background: var(--ui-panel-background);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+  }
+
+  :is(.flight-review .filter-grid, .ticket-page .filter-grid) {
+    margin: 0;
+    padding: 0;
+  }
+
+  .management-content :is(.filter-bar, .scene-filters, .service-filter, .metadata-filter, .logs-filters),
+  .ledger .filters {
+    padding: 8px;
+    background: var(--ui-panel-background);
+  }
+
+  :is(.collection-toolbar, .flight-review .filter-grid, .ticket-page .filter-grid,
+      .algorithm-page .toolbar, .flight-plan-calendar .filters, .task-filters,
+      .todo-filters, .admin-resources .filters, .management-content .filter-bar,
+      .scene-filters, .service-filter, .metadata-filter, .logs-filters, .ledger .filters) {
+    align-items: center;
+    gap: 12px;
+    > label {
+      min-width: 0;
+      gap: 0;
+      font-weight: 400;
+    }
+    :is(.el-select__wrapper, .spot-datetime__input, select, .locked, input[type="datetime-local"]),
+    > button, > .header-actions > button {
+      box-sizing: border-box;
+      min-height: 36px;
+      height: 36px;
+      font-size: 13px;
+    }
+    :is(select, .locked, input[type="datetime-local"]) {
+      background: var(--ui-input);
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-control-radius);
+      color: var(--ui-body);
+    }
+  }
+  .algorithm-page .toolbar > .search-box { height: 36px; }
+  .algorithm-page .toolbar > label:not(.search-box) { grid-template-columns: minmax(0, 1fr); }
+  .flight-plan-calendar .filters .mode-switch { padding-block: 2px; }
+  .admin-resources .filters > label:has(.ui-filter-search) { flex: 0 1 240px; }
+  .admin-resources .filters .header-actions { align-self: center; }
+  .flight-review .filter-grid { grid-template-columns: minmax(145px, 1.1fr) repeat(3, minmax(132px, 1fr)) max-content minmax(132px, 1fr) auto; }
+  .overview-filters .filter-options .filter-date-range { --range-height: 28px; }
+  :is(.flight-review .filter-grid, .logs-filters, .overview-filters .filter-options) button.filter-date-range {
+    display: flex;
+    flex: none;
+    box-sizing: border-box;
+    max-width: min(100%, 100vw - 16px);
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    height: var(--range-height, 36px);
+    min-height: var(--range-height, 36px);
+    padding: 0 11px;
+    background: var(--ui-input);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-control-radius);
+    color: var(--ui-body);
+    font-size: 13px;
+    cursor: pointer;
+    &:hover, &[aria-expanded=true] { border-color: var(--ui-action); }
+    span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  }
+}
+
+.filter-date-popper.el-popover.el-popper {
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  background: var(--ui-surface-raised);
+  border-color: var(--ui-border);
+}
+
 // 原有容器的图标和边框交由输入框绘制。
 :is(#app, body) :is(.search-box, .search-control, .search-field, .layer-search, .record-search):has(> input.ui-filter-search),
 :is(#app, body) .search-control > div:has(> input.ui-filter-search) {

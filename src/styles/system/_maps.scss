@@ -152,8 +152,8 @@
   --map-text: #e6f1ff;
   --map-muted: #a8c0d2;
   .layer-panel-stack { background: var(--map-panel); border-color: var(--map-border); border-radius: var(--ui-radius); box-shadow: var(--ui-shadow); backdrop-filter: blur(14px) saturate(1.08); transition: transform var(--ui-panel-motion), opacity var(--ui-panel-motion), visibility var(--ui-panel-motion); }
-  .left-map-rail { transition: left var(--ui-panel-motion); }
-  .map-scale { transition: right var(--ui-panel-motion), transform var(--ui-panel-motion), opacity var(--ui-panel-motion), visibility var(--ui-panel-motion); }
+  .left-map-rail, > .map-scale { transition: left var(--ui-panel-motion); }
+  .map-reference { transition: right var(--ui-panel-motion), bottom var(--ui-panel-motion); }
   .layer-panel-toggle { min-height: 48px; color: #e6f1ff; background: transparent; font-size: 14px; }
   .map-service-kind-label { font-size: 12px; color: #9fb7c9; }
   .layer-manager .map-service-row { font-size: 13px; line-height: 20px; padding: 10px 12px; color: #c4d6e6; }
@@ -233,7 +233,7 @@
 
 // Geographic labels are independent of business layer visibility and cannot intercept clicks.
 .township-map-label{pointer-events:none!important;background:none!important;border:0!important;text-align:center;white-space:nowrap}.township-map-label span{display:inline-block;color:#fff3cf;font:700 14px/24px var(--ui-font);letter-spacing:1px;text-shadow:-1px -1px 2px #09283a,1px 1px 2px #09283a,0 0 5px #001523;pointer-events:none}
-#app .map-symbol-legend{left:auto;right:20px;bottom:10px;width:300px;z-index:440;max-height:none;overflow:visible;scrollbar-width:none}#app .map-symbol-legend::-webkit-scrollbar{display:none}
+#app .map-symbol-legend:not(.is-embedded){left:auto;right:20px;bottom:10px;width:300px;z-index:440;max-height:none;overflow:visible;scrollbar-width:none}#app .map-symbol-legend::-webkit-scrollbar{display:none}
 #app .topic-inspector-rail{bottom:60px;z-index:525}
 #app .topic-farmland-stat.is-collapsed{flex:none;min-height:0;padding-bottom:0}#app .topic-farmland-stat.is-collapsed>:not(header){display:none}#app .topic-farmland-stat.is-collapsed>header{margin-bottom:0;border-bottom:0}
 #app .statistics-collapse-toggle,#app .details-collapse-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}#app .statistics-collapse-toggle b,#app .details-collapse-toggle span{font-size:18px;font-weight:400}#app .topic-feature-details.is-embedded.is-collapsed{flex:none;min-height:0}#app .topic-feature-details.is-collapsed>:not(header){display:none}#app .topic-feature-details .details-collapse-toggle{flex:1}

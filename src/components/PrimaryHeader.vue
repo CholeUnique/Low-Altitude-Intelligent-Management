@@ -88,7 +88,7 @@ onMounted(() => {
     </nav>
     <div class="primary-user">
       <time>{{ dateText }}　{{ timeText }}</time>
-      <button v-if="user.hasPermission('task-todo')" class="notice" type="button" :aria-label="todoCount === undefined ? '进入我的待办' : `进入我的待办，当前 ${todoCount} 项`" title="我的待办" @click="openTodo"><DashboardSymbol name="notification" /><b v-if="todoCount !== undefined">{{ todoCount > 99 ? '99+' : todoCount }}</b></button>
+      <button v-if="user.hasPermission('task-todo')" class="notice" type="button" :aria-label="todoCount === undefined ? '进入我的任务' : `进入我的任务，当前 ${todoCount} 项`" title="我的任务" @click="openTodo"><DashboardSymbol name="notification" /><b v-if="todoCount !== undefined">{{ todoCount > 99 ? '99+' : todoCount }}</b></button>
       <OrganizationSwitcher />
       <UserAccountMenu icon-only />
     </div>

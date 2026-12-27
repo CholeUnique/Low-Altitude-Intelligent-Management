@@ -97,123 +97,144 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 }
 
 let source = readFileSync('src/views/DataResultsView.vue', 'utf8')
-source = source.replace('</script>', 'defineExpose({ filteredMedia, scanCollectionMap, hasMoreMedia, mediaSummaryTotal, mapSummaryTotal, summaryError, error, mediaScanLoading, keyword, taskFilter, mediaTypeFilter, mapView, rememberMapView, loadTasks, previewMedia, previewTask, previewItems, previewIndex, previewSwitching, previewNotice, openMedia, switchPreview, closePreview, draftFilters, applyFilters, resetFilters });\n</script>')
-const cacheApi=load(readFileSync('src/utils/collection-map-cache.ts','utf8'))
-const storage=()=>{const values=new Map();return {getItem:key=>values.get(key)||null,setItem:(key,value)=>values.set(key,String(value)),removeItem:key=>values.delete(key),key:i=>[...values.keys()][i],get length(){return values.size}}}
-globalThis.localStorage=storage();globalThis.sessionStorage=storage();let scopeNumber=0
+source = source.replace('</script>', 'defineExpose({ filteredMedia, pageTotal, currentPage, pageError, loadPage, summaryError, clusterData, updateViewport, selectScope, openMedia, previewMedia, previewPosition, switchPreview, closePreview, draftFilters, applyFilters, resetFilters });\n</script>')
 const compiled = compileScript(parse(source).descriptor, { id: 'collection-pagination-test' }).content
 globalThis.window = { setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} }
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
 const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await Vue.nextTick(); await new Promise(resolve => setTimeout(resolve, 5)); await Vue.nextTick() }
-async function harness(records, options = {}) {
-  const calls = []
-  const scope=options.scope||String(++scopeNumber);localStorage.setItem('current_user',JSON.stringify({id:scope}));localStorage.setItem('access_token','test-'+scope);localStorage.setItem('active_dept_id','2')
-  let hook = options.hook
-  const component = load(compiled, {
-    vue: Vue,
-    '@/stores/user':{useUserStore:()=>({currentUser:{id:scope},activeDeptId:'2',token:'test-'+scope})},
-    '@/utils/collection-map-cache':cacheApi,
-    '@/components/FilterActions.vue': { default: {} },
+const calls=[], maps=[], summaries=[], user=Vue.reactive({activeDeptId:'2',token:'token'})
+let pending, nextError, missingFiles
+const component = load(compiled, {
+    vue:Vue,
+    '@/utils/collection-map-cache':load(readFileSync('src/utils/collection-map-cache.ts','utf8')),
+    '@/stores/user':{useUserStore:()=>user},
+    '@/components/FilterActions.vue':{},
     '@/components/collection/CollectionPhotoMap.vue':{},
-    '@/utils/collection-photo-map':{captureTime:entry=>Date.parse(entry.media.capturedAt.replace(' ','T'))||0},
-    '@/api/patrol': {
-      getUavFlightTaskOptions: async ({ pageNum }) => {
-        calls.push({ kind: 'tasks', pageNum })
-        return options.taskPage ? options.taskPage(pageNum) : { list: Object.keys(records).map(task), total: Object.keys(records).length }
-      },
-      getUavMediaSummary: async () => {
-        calls.push({ kind: 'summary' })
-        if (options.summaryFailure) throw new Error('summary unavailable')
-        const all=Object.values(records).flat(),videos=all.filter(row=>row.mediaType==='10'||/\.(mp4|mov)$/i.test(row.name)),photos=all.filter(row=>/\.(jpg|jpeg|png)$/i.test(row.name))
-        return { photoCount: photos.length, videoCount: videos.length }
-      },
-      getFlightTaskMedia: async params => {
-        calls.push({ kind: 'media', ...params })
-        const override = hook?.(params)
-        if (override) return override
-        const rows = (records[params.taskId] || []).filter(row => !params.mediaType || (params.mediaType === 'VIDEO' ? row.mediaType === '10' || /\.(mp4|mov)$/i.test(row.name) : row.mediaType !== '10' && !/\.(mp4|mov)$/i.test(row.name)))
-        return { list: rows.slice((params.pageNum - 1) * params.pageSize, params.pageNum * params.pageSize), total: rows.length }
-      },
+    '@/api/patrol':{
+      getUavFlightTaskOptions:async()=>({list:[first],total:1}),
+      getUavMediaSummary:async(dept,filter)=>{summaries.push(filter);return {totalCount:170000,taskCount:188,deviceCount:1}},
+    },
+    '@/api/collection-media':{
+      getMediaClusters:async(query,signal)=>{maps.push({query,signal});return {visibleCount:100,clusters:[]}},
+      getCollectionMediaPage:async(query,signal)=>{
+        calls.push({query,signal})
+        if(pending)return pending.promise
+        if(nextError){nextError=false;throw Error('page failed')}
+        if (missingFiles) {
+          const start = (query.pageNum - 1) * query.pageSize
+          return {total:missingFiles.length, entries:missingFiles.slice(start,start+query.pageSize).map(name=>({media:{...photo(name),name},task:first}))}
+        }
+        const total=query.hasLocation===false?2:query.clusterId?21:170000
+        const start=(query.pageNum-1)*query.pageSize
+        return {total,entries:Array.from({length:Math.min(total-start,query.pageSize)},(_,i)=>({media:photo(String(start+i)),task:first}))}
+      }
     },
     '@/utils/collection-media-pager': pagerApi,
     '@/api/flight-review': { flightReviewFileApiPath: path => path.replace(/^\/api/, '') },
     '@/api/client': { apiClient: { defaults: { baseURL: '/api' } }, isMockMode: () => true },
     '@/utils/video-transcode': { prepareTranscodedVideo: async () => { throw Error('Pagination tests must not submit live transcodes') } },
     '@/workspace-components/spot-identification/SharedVideoPlayer.vue': { default: {} },
+    '@/components/PhotoPreviewBar.vue': {},
     '@/workspace-components/spot-identification/PhotoLocationControl.vue': { default: {} },
   }).default
   component.render = () => null
   let vm
-  const props = Vue.reactive({ embedded: true, activeTab: 'collection' })
+  const props = Vue.reactive({ embedded: true })
   const app = renderer.createApp({ render: () => Vue.h(component, { ...props, ref: value => { if (value) vm = value } }) })
   app.mount({})
   await flush()
-  return { vm, calls, props, setHook(value) { hook = value }, close: () => app.unmount() }
+assert.equal(calls.length,1)
+assert.equal(calls[0].query.deptId,'2')
+assert.equal(calls[0].query.previewableOnly,true)
+assert.equal(vm.pageTotal,170000)
+assert.equal(vm.filteredMedia.length,20)
+const bounds={minLongitude:119.8,maxLongitude:120,minLatitude:32.4,maxLatitude:32.6,zoom:14}
+vm.updateViewport(bounds)
+vm.updateViewport({...bounds,zoom:16})
+await new Promise(r=>setTimeout(r,240))
+assert.equal(maps.length,1)
+assert.equal(maps[0].query.zoom,16)
+vm.updateViewport({...bounds,zoom:16})
+await new Promise(r=>setTimeout(r,210))
+assert.equal(maps.length,1,'Repeated viewport reuses cached clusters')
+assert.equal(calls.length,1,'Map moves cannot page through media')
+assert.equal(summaries.length,2,'Map moves do not refresh the global or missing-photo summary')
+assert(summaries.some(filter=>filter.mediaType==='PHOTO' && filter.hasLocation===false))
+missingFiles = ['a.MRK','b.rtk','c.obs','d.nav','e.SRT','f.mp4',...Array.from({length:22},(_,i)=>i+'.JPEG')]
+for (const scope of ['', '500_1_2']) {
+  vm.selectScope(scope);await flush()
+  assert.equal(vm.pageTotal,23)
+  assert.equal(vm.filteredMedia.length,20)
+  assert.equal(vm.filteredMedia[0].media.name,'f.mp4')
+  assert.equal(vm.filteredMedia[1].media.name,'0.JPEG')
 }
-const mediaCalls = calls => calls.filter(call => call.kind === 'media')
-
-// Entry is bounded; explicit load-more advances the cache, while return/tab-switch makes no request.
-{
- const rows=list('A',1001);const records={A:rows,B:list('B',2)}
- const h=await harness(records,{scope:'restore-test'})
- assert.equal(h.vm.filteredMedia.length,200);assert.equal(h.vm.hasMoreMedia,true)
- assert.deepEqual(mediaCalls(h.calls).map(c=>`${c.taskId}:${c.pageNum}`),['A:1'])
- await flush();assert.equal(mediaCalls(h.calls).length,1,'No automatic full scan after first batch')
- await h.vm.scanCollectionMap();assert.equal(h.vm.filteredMedia.length,400);assert.equal(mediaCalls(h.calls).length,2)
- h.vm.rememberMapView({center:[32.5,119.9],zoom:16,site:'saved',index:1})
- h.props.activeTab='recognition';await flush();h.props.activeTab='collection';await flush();assert.equal(mediaCalls(h.calls).length,2)
- h.close()
- const restored=await harness(records,{scope:'restore-test'})
- assert.equal(mediaCalls(restored.calls).length,0,'Returning restores images without refetching metadata');assert.equal(restored.calls.filter(c=>c.kind==='tasks').length,0,'Task options are restored too');assert.equal(restored.calls.filter(c=>c.kind==='summary').length,1,'Full count refreshes independently of map loading')
- assert.equal(restored.vm.filteredMedia.length,400);assert.equal(restored.vm.mapView.zoom,16)
- await restored.vm.scanCollectionMap();assert.deepEqual(mediaCalls(restored.calls).map(c=>c.pageNum),[3],'Load more resumes after restored pages')
- await restored.vm.loadTasks(true);assert.equal(restored.vm.filteredMedia.length,200,'Only explicit refresh starts a new sample')
- restored.close()
- const other=await harness(records,{scope:'different-user'});assert(other.calls.length>0,'Another user cannot reuse this account cache');other.close()
+vm.selectScope('missing');await flush()
+assert.equal(calls.at(-1).query.mediaType,'PHOTO')
+assert.equal(vm.pageTotal,22)
+assert.equal(vm.filteredMedia.length,20)
+assert.equal(vm.filteredMedia[0].media.name,'0.JPEG')
+await vm.loadPage(2)
+assert.deepEqual(vm.filteredMedia.map(item=>item.media.name),['20.JPEG','21.JPEG'])
+await vm.loadPage(1)
+assert.equal(vm.filteredMedia.at(-1).media.name,'19.JPEG')
+missingFiles=['video.mp4']
+vm.draftFilters.mediaTypeFilter='video'
+vm.applyFilters();await flush()
+vm.selectScope('missing');await flush()
+assert.equal(calls.at(-1).query.mediaType,'VIDEO')
+assert.equal(vm.filteredMedia[0].media.name,'video.mp4')
+missingFiles=undefined
+Object.assign(vm.draftFilters,{keyword:' test ',taskFilter:'123',deviceFilter:'sn',timeFilter:'7',mediaTypeFilter:'image'})
+vm.applyFilters();await flush()
+for(const filter of [summaries.at(-1),maps.at(-1).query,calls.at(-1).query]){
+  assert.equal(filter.keyword,'test')
+  assert.equal(filter.mediaType,'PHOTO')
+  assert.equal(filter.taskId,'123')
+  assert.equal(filter.droneSn,'sn')
+  assert.equal(filter.startTime,summaries.at(-1).startTime)
 }
-// Map changes automatically request one bounded batch, without a user load-more action.
-{
- const h=await harness({A:list('A',1001)})
- assert.equal(h.vm.mediaSummaryTotal,1001);assert.equal(h.vm.filteredMedia.length,200)
- h.vm.rememberMapView({center:[32.5,119.9],zoom:13})
- h.vm.rememberMapView({center:[32.5,119.9],zoom:14})
- h.vm.rememberMapView({center:[32.5,119.9],zoom:15})
- await new Promise(resolve=>setTimeout(resolve,400));await flush()
- assert.equal(h.vm.filteredMedia.length,400);assert.equal(mediaCalls(h.calls).length,2,'Rapid zoom events coalesce into one bounded request')
- h.vm.rememberMapView({center:[32.5,119.9],zoom:15,index:1})
- await new Promise(resolve=>setTimeout(resolve,400));assert.equal(mediaCalls(h.calls).length,2,'History selection is not a viewport request')
- assert.equal(h.vm.mediaSummaryTotal,1001,'Global count does not track loaded samples');h.close()
-}
-// Empty matches continue in bounded batches automatically until a result is found.
-{
- const h=await harness({A:list('A',1),B:list('B',1),C:[{...photo('late-video'),name:'late.mp4',mediaType:'10'}]})
- h.vm.draftFilters.mediaTypeFilter='video';h.vm.applyFilters();await flush()
- assert.equal(h.vm.filteredMedia.length,0)
- await new Promise(resolve=>setTimeout(resolve,400));await flush()
- assert.equal(h.vm.filteredMedia[0].media.id,'late-video','Video filter cannot stay empty just because the first two tasks contain no video')
- h.close()
-}
-// Selective queries remain bounded per batch and are cancellable.
-{
- const h=await harness({A:list('A',10000)})
- h.vm.draftFilters.keyword='not-found';h.vm.applyFilters();await new Promise(resolve=>setTimeout(resolve,330));await flush()
- assert.equal(h.vm.filteredMedia.length,0);assert.equal(h.vm.hasMoreMedia,true);assert(mediaCalls(h.calls).length<=3,'At most two new pages are read per user query')
- h.close()
-}
-// Images, videos and sidecars retain their original API filtering and preview capabilities.
-{
- const h=await harness({A:[photo('one'),{...photo('movie'),name:'movie.mp4',mediaType:'10'},{...photo('sidecar'),name:'log.MRK'}]})
- h.vm.draftFilters.mediaTypeFilter='image';h.vm.applyFilters();await flush();assert.equal(mediaCalls(h.calls).at(-1).mediaType,'PHOTO');assert.deepEqual(h.vm.filteredMedia.map(e=>e.media.id),['one']);assert.equal(h.vm.mapSummaryTotal,1,'Photo filter uses authoritative photo count, excluding videos and sidecars')
- const entry=h.vm.filteredMedia[0];h.vm.openMedia(entry.media,entry.task,h.vm.filteredMedia);assert.equal(h.vm.previewMedia.id,'one');await h.vm.switchPreview(1);assert.match(h.vm.previewNotice,/最后一条/)
- h.vm.draftFilters.mediaTypeFilter='video';h.vm.applyFilters();await flush();assert.equal(h.vm.previewMedia,undefined);assert.equal(mediaCalls(h.calls).at(-1).mediaType,'VIDEO');assert.equal(h.vm.filteredMedia[0].media.id,'movie');assert.equal(h.vm.mapSummaryTotal,1,'Video filter does not reuse the combined inventory count');h.close()
-}
-// Switching filters while an old page is pending cannot replace the new map data.
-{
- const wait=deferred();let blocked=true
- const h=await harness({A:list('A',501),B:[photo('B-only')]},{hook:({taskId,pageNum})=>taskId==='A'&&pageNum===2&&blocked?wait.promise:undefined})
- const scanning=h.vm.scanCollectionMap();await flush();assert.equal(h.vm.mediaScanLoading,true)
- h.vm.draftFilters.taskFilter='B';h.vm.applyFilters();await flush();assert.equal(h.vm.filteredMedia[0].media.id,'B-only')
- blocked=false;wait.resolve({list:[photo('late')],total:501});await scanning
- assert.equal(h.vm.filteredMedia[0].media.id,'B-only');assert.equal(h.vm.mediaScanLoading,false);h.close()
-}
-console.log('PASS: bounded entry/query loads, explicit continuation, zero-request restore, view/tab persistence, cache scope isolation, filters and stale-response protection')
+vm.selectScope('500_28970_11316');await flush()
+assert.equal(calls.at(-1).query.clusterId,'500_28970_11316')
+assert.equal(calls.at(-1).query.zoom,undefined)
+assert.equal(vm.pageTotal,21)
+vm.openMedia(vm.filteredMedia[19].media,first,vm.filteredMedia)
+nextError=true
+await vm.switchPreview(1)
+assert.equal(vm.currentPage,1)
+assert.equal(vm.previewMedia.id,'19')
+await vm.switchPreview(1)
+assert.equal(vm.currentPage,2)
+assert.equal(vm.previewPosition,21)
+assert.equal(vm.previewMedia.id,'20')
+const beforeEnd=calls.length
+await vm.switchPreview(1)
+assert.equal(calls.length,beforeEnd,'No extra media request beyond the final row')
+assert.equal(vm.filteredMedia.length,1)
+await vm.switchPreview(-1)
+assert.equal(vm.previewMedia.id,'19')
+assert.equal(calls.at(-1).query.clusterId,'500_28970_11316')
+vm.closePreview()
+vm.selectScope('500_1_3');await flush()
+const beforeReturn = calls.length
+vm.selectScope('500_28970_11316');await flush()
+await vm.loadPage(2)
+assert.equal(calls.length,beforeReturn,'Returning to a recent grid reuses both record pages')
+assert.equal(vm.filteredMedia[0].media.id,'20')
+vm.selectScope('500_1_3');await flush()
+pending=deferred()
+const stale=vm.loadPage(2)
+const previous=calls.at(-1)
+assert.equal(previous.query.pageNum,2)
+assert.equal(previous.signal.aborted,false)
+const late=pending;pending=undefined
+vm.selectScope('missing')
+late.resolve({entries:[],total:999});await stale;await flush()
+assert(previous.signal.aborted)
+assert.equal(calls.at(-1).query.hasLocation,false)
+assert.equal(calls.at(-1).query.clusterId,undefined)
+assert.equal(vm.pageTotal,2)
+user.activeDeptId='5';await flush()
+assert.equal(calls.at(-1).query.deptId,'5')
+assert.equal(calls.at(-1).query.taskId,undefined)
+app.unmount()
+console.log('PASS: bounded collection paging, filtered grid selection, cancellation and cross-page preview')

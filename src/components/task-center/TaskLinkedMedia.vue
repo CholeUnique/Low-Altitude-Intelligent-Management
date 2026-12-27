@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFillPage } from '@/composables/useFillPage'
 import { computed, ref, watch } from 'vue'
 import { getTaskEvidenceImages, type TaskEvidenceImage } from '@/api/governance-result'
 import { unbindGovernanceTaskMedia } from '@/api/governance-task'
@@ -11,9 +12,11 @@ const busyId = ref('')
 const selected = ref<TaskEvidenceImage>()
 const error = ref('')
 const expanded = ref(false)
-const page = ref(1), pageSize = 30
-const pageCount = computed(() => Math.max(1, Math.ceil(images.value.length / pageSize)))
-const visibleImages = computed(() => images.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const page = ref(1), pageSize = ref(30)
+const mediaPanel = ref<HTMLElement>()
+useFillPage(mediaPanel, page, pageSize, () => images.value.length, undefined, '.linked-media__item')
+const pageCount = computed(() => Math.max(1, Math.ceil(images.value.length / pageSize.value)))
+const visibleImages = computed(() => images.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 let version = 0
 async function load() {
   const current = ++version
@@ -48,8 +51,8 @@ function toggleExpanded() { expanded.value = !expanded.value; if (expanded.value
     <header><strong>任务关联影像</strong><span>{{ imageCount ?? 0 }} 项</span><button type="button" :aria-expanded="expanded" @click="toggleExpanded">{{ expanded ? '收起' : '查看' }}</button></header>
     <template v-if="expanded">
     <p v-if="loading">正在加载影像…</p><p v-else-if="!images.length">暂无已关联影像</p>
-    <div v-else class="linked-media__list"><div v-for="image in visibleImages" :key="image.id" class="linked-media__item"><span :title="image.fileName">{{ image.fileName }}</span><button v-if="editable" type="button" :disabled="!!busyId" @click="selected = image">解绑</button></div></div>
-    <nav v-if="pageCount > 1" class="linked-media__pages" aria-label="关联影像分页"><button type="button" :disabled="page === 1" @click="page--">上一页</button><span>{{ page }} / {{ pageCount }}</span><button type="button" :disabled="page === pageCount" @click="page++">下一页</button></nav>
+    <div v-else ref="mediaPanel" class="linked-media__list"><div v-for="image in visibleImages" :key="image.id" class="linked-media__item"><span :title="image.fileName">{{ image.fileName }}</span><button v-if="editable" type="button" :disabled="!!busyId" @click="selected = image">解绑</button></div></div>
+    <nav v-if="images.length" class="linked-media__pages" aria-label="关联影像分页"><span class="page-record-count">共 <b>{{ images.length }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span><button type="button" :disabled="page === 1" @click="page--">上一页</button><span>{{ page }} / {{ pageCount }}</span><button type="button" :disabled="page === pageCount" @click="page++">下一页</button></nav>
     <p v-if="error" role="alert">{{ error }}</p>
     </template>
     <div v-if="selected" class="linked-media__confirm" role="alertdialog" aria-label="确认解绑影像"><p>确认解绑“{{ selected.fileName }}”？素材文件不会被删除。</p><div><button type="button" :disabled="!!busyId" @click="selected = undefined">取消</button><button type="button" :disabled="!!busyId" @click="unbind">{{ busyId ? '正在解绑…' : '确认解绑' }}</button></div></div>

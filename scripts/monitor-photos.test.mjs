@@ -4,7 +4,7 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import { parse, compileScript } from '@vue/compiler-sfc'
 
-const source=readFileSync('src/workspace-components/land-supply/MonitorPhotos.vue','utf8').replace('</script>','defineExpose({open,close,navigatePhoto,photosPerRow,selectedIndex,page,pageSize,selected,image,error,loading,locationMedia,failedThumbs});\n</script>')
+const source=readFileSync('src/workspace-components/land-supply/MonitorPhotos.vue','utf8').replace('</script>','defineExpose({jumpTarget,jumpToPage,visiblePhotos,pageCount,open,close,navigatePhoto,photosPerRow,selectedIndex,page,pageSize,selected,image,error,loading,locationMedia,failedThumbs});\n</script>')
 const code=compileScript(parse(source).descriptor,{id:'monitor-photos'}).content
 let mode='ok', resolveSlow, revoked=[]
 const api=async id=>{if(mode==='error')throw new Error('后端本地无副本、三方签名已不可用');if(mode==='slow')return new Promise(resolve=>resolveSlow=resolve);return new Blob([String(id)],{type:'image/jpeg'})}
@@ -30,4 +30,23 @@ vm.navigatePhoto(1);assert.equal(vm.selectedIndex,6);assert.equal(vm.page,2,'切
 vm.navigatePhoto(-1);assert.equal(vm.selectedIndex,5);assert.equal(vm.page,1)
 await vm.open(photos[0]);vm.navigatePhoto(-1);assert.equal(vm.selectedIndex,0,'第一张不能继续向前切换')
 await vm.open(photos[7]);vm.navigatePhoto(1);assert.equal(vm.selectedIndex,7,'最后一张不能继续向后切换')
+vm.close()
+photos.push(...Array.from({length:629},(_,i)=>({mediaId:String(i+18)})))
+vm.pageSize=2
+await Vue.nextTick()
+assert.equal(vm.pageCount,319)
+vm.jumpTarget=319
+vm.jumpToPage()
+assert.equal(vm.page,319)
+assert.equal(vm.visiblePhotos.length,1)
+assert.equal(vm.jumpTarget,'')
+for(const invalid of ['',0,-1,1.5,320]){
+  vm.jumpTarget=invalid
+  vm.jumpToPage()
+  assert.equal(vm.page,319)
+}
+vm.jumpTarget=1
+vm.jumpToPage()
+assert.equal(vm.page,1)
+assert.equal(vm.visiblePhotos.length,2)
 app.unmount();console.log('PASS: monitor photo preview, missing coordinates, unavailable originals, and closing during loading')

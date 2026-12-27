@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FilterDateRange from '@/components/FilterDateRange.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { init, use, type EChartsType } from 'echarts/core'
 import { LineChart, PieChart } from 'echarts/charts'
@@ -324,22 +325,22 @@ onBeforeUnmount(() => {
 
 <template>
   <TaskCenterLayout class="task-overview-page" title="任务总览" hide-heading>
-    <div class="overview-filters" aria-label="任务总览筛选">
-      <div class="filter-row"><b>场景</b><div class="filter-options scene-options" aria-label="业务场景（可多选）"><button type="button" :aria-pressed="!filters.sceneCodes?.length" @click="toggleScene('')">全部</button><button v-for="item in scenes" :key="item.code" type="button" :aria-pressed="filters.sceneCodes?.includes(item.code)" @click="toggleScene(item.code)">{{ item.name }}<span v-if="filters.sceneCodes?.includes(item.code)" class="choice-remove" aria-hidden="true">×</span></button><button v-if="filters.sceneCodes?.length" type="button" class="filter-clear" @click="toggleScene('')">清除选择 ×</button><button type="button" class="filter-reset" @click="resetFilters">重置</button><span v-if="sceneLoading" role="status">读取中…</span></div></div>
-      <div class="filter-row"><b>时间</b><div class="filter-options" aria-label="任务创建时间"><button v-for="item in periods" :key="item.key" type="button" :aria-pressed="period===item.key" @click="choosePeriod(item.key)">{{ item.name }}</button><ElDatePicker v-if="period==='custom'" :model-value="filters.range" @update:model-value="customRange" type="daterange" value-format="YYYY-MM-DD" format="YYYY/MM/DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" unlink-panels popper-class="overview-date-popper" aria-label="任务创建时间范围" /></div></div>
-    </div>
-    <p v-if="filterError" class="overview-filter-error" role="alert">{{ filterError }}</p>
-    <div v-if="statisticsError || tasksError" class="error-banner" role="alert">
-      <span>部分数据加载失败：{{ [statisticsError, tasksError].filter(Boolean).join('；') }}</span>
-      <button type="button" @click="loadData">重新加载</button>
-    </div>
-
     <section class="kpi-grid" aria-label="任务关键指标">
       <article v-for="kpi in kpis" :key="kpi.label" class="kpi-card" :class="`is-${kpi.tone}`">
         <i>{{ kpi.icon }}</i>
         <div><span>{{ kpi.label }}</span><strong>{{ statisticsLoading ? '—' : (kpi.value ?? '—') }}</strong><small>{{ kpi.note }}</small></div>
       </article>
     </section>
+
+    <div class="overview-filters" aria-label="任务总览筛选">
+      <div class="filter-row"><div class="filter-options scene-options" aria-label="业务场景（可多选）"><button type="button" :aria-pressed="!filters.sceneCodes?.length" @click="toggleScene('')">全部场景</button><button v-for="item in scenes" :key="item.code" type="button" :aria-pressed="filters.sceneCodes?.includes(item.code)" @click="toggleScene(item.code)">{{ item.name }}<span v-if="filters.sceneCodes?.includes(item.code)" class="choice-remove" aria-hidden="true">×</span></button><button v-if="filters.sceneCodes?.length" type="button" class="filter-clear" @click="toggleScene('')">清除选择 ×</button><button type="button" class="filter-reset" @click="resetFilters">重置</button><span v-if="sceneLoading" role="status">读取中…</span></div></div>
+      <div class="filter-row"><div class="filter-options" aria-label="任务创建时间"><button v-for="item in periods" :key="item.key" type="button" :aria-pressed="period===item.key" @click="choosePeriod(item.key)">{{ item.name }}</button><FilterDateRange v-if="period==='custom'" :model-value="filters.range" @update:model-value="customRange" /></div></div>
+    </div>
+    <p v-if="filterError" class="overview-filter-error" role="alert">{{ filterError }}</p>
+    <div v-if="statisticsError || tasksError" class="error-banner" role="alert">
+      <span>部分数据加载失败：{{ [statisticsError, tasksError].filter(Boolean).join('；') }}</span>
+      <button type="button" @click="loadData">重新加载</button>
+    </div>
 
     <section class="overview-grid">
       <article class="panel trend-panel">
@@ -398,10 +399,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
-.overview-filters{flex:none;display:grid;gap:5px;margin-bottom:8px;padding:8px 10px;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-panel-background)}
+.overview-filters{flex:none;display:grid;gap:5px;padding:8px 10px;border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-panel-background)}
 .choice-remove{margin-left:7px;color:#ffc47d}.filter-clear{color:var(--ui-muted)!important}.filter-row{display:flex;align-items:center;gap:8px;min-width:0}.filter-row>b{flex:none;width:30px;font-size:12px;font-weight:500;color:var(--ui-muted)}.filter-options{display:flex;align-items:center;flex:1;min-width:0;gap:4px;flex-wrap:wrap}.filter-options button,.filter-reset{flex:none;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--ui-text);font:inherit;font-size:12px;line-height:20px;padding:2px 9px;cursor:pointer;white-space:nowrap}.filter-options button:hover{background:var(--ui-hover)}.filter-options button[aria-pressed=true]{color:#ffb45d;border-color:#f59a454d;background:#f59a4525;font-weight:600}.filter-options button:disabled{cursor:not-allowed;opacity:.65}.filter-reset{color:var(--ui-muted);border-color:var(--ui-border)}.scene-options{max-height:66px;overflow:auto;align-content:flex-start}.filter-options>span{font-size:12px;color:var(--ui-muted)}
-.filter-options :deep(.el-date-editor){flex:none;width:240px;height:28px;background:var(--ui-input);box-shadow:0 0 0 1px var(--ui-border) inset;--el-input-text-color:var(--ui-text);--el-text-color-regular:var(--ui-text)}.filter-options :deep(input),.filter-options :deep(.el-range-separator){color:var(--ui-text)}.overview-filter-error{flex:none;color:#ffb39e;font-size:12px;margin:0 0 5px}
-:global(.overview-date-popper){--el-bg-color-overlay:var(--ui-modal-background);--el-text-color-regular:var(--ui-text);--el-text-color-primary:var(--ui-text);--el-border-color-lighter:var(--ui-border);--el-fill-color-blank:var(--ui-modal-background);--el-datepicker-inrange-bg-color:#1a607480;background:var(--ui-modal-background)!important;color:var(--ui-text)}
+.overview-filter-error{flex:none;color:#ffb39e;font-size:12px;margin:0 0 5px}
 .overview-actions { display: flex; align-items: center; gap: 14px; }
 .overview-actions span { color: #8997a7; font-size: 12px; }
 .overview-actions button, .error-banner button {

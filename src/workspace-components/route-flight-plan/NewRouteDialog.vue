@@ -52,7 +52,7 @@ function onFileChange(event: Event) {
   if (!file) return
   if (!file.name.toLowerCase().endsWith('.kml')) {
     form.kmlName = ''
-    window.alert('仅支持 KML 格式')
+    submitMessage.value = '仅支持 KML 格式'
     return
   }
   form.kmlName = file.name
@@ -124,7 +124,7 @@ function submit() {
       <b>{{ form.kmlName || '格式支持：KML' }}</b>
       <small>{{ form.kmlName ? 'KML 文件已选择' : '请保证数据仅存在一个多边形' }}</small>
     </label>
-    <p v-if="submitMessage" class="submit-message">{{ submitMessage }}</p>
+    <OperationToast v-model="submitMessage" type="warning" />
 
     <template #footer>
       <button class="btn-cancel" @click="visible = false">取消</button>

@@ -6,6 +6,9 @@ import TaskCenterLayout from '@/layouts/TaskCenterLayout.vue'
 import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
 import TaskRangeThumbnail from '@/components/TaskRangeThumbnail.vue'
 import TaskWorkflowProgress from '@/components/task-center/TaskWorkflowProgress.vue'
+import OperationToast from '@/components/OperationToast.vue'
+import StatusConfirmDialog from '@/components/StatusConfirmDialog.vue'
+import { deleteAdminResource } from '@/api/admin-resources'
 import { collectPages } from '@/api/pagination'
 import { getTaskWorkflow } from '@/api/task-workflow'
 import { monitorDetail } from '@/api/monitor'
@@ -24,6 +27,12 @@ import { facilityTaskGeometry, isFacilityTask } from '@/utils/facility-task'
 const router = useRouter()
 const route = useRoute()
 const user = useUserStore()
+const actionNotice = ref('')
+const actionError = ref('')
+const deleteTarget = ref<GovernanceTask>()
+const deleteBusy = ref(false)
+/** 任务列表允许系统管理员和当前部门管理员删除任务；普通用户不显示删除入口。 */
+const canDeleteTasks = computed(() => user.currentUser?.role === 'ADMIN' || user.isActiveDepartmentAdmin)
 const keyword = ref('')
 const status = ref<GovernanceTaskStatus | ''>('')
 const priority = ref<number | ''>('')
@@ -366,6 +375,34 @@ async function loadHandlers(deptId?: string) {
 function openTask(task: GovernanceTask) {
   router.push(`/tasks/${task.id}`)
 }
+function requestDeleteTask(task: GovernanceTask) {
+  if (!canDeleteTasks.value || deleteBusy.value || taskLoading.value) return
+  actionNotice.value = ''
+  actionError.value = ''
+  deleteTarget.value = task
+}
+function cancelDeleteTask() {
+  if (!deleteBusy.value) deleteTarget.value = undefined
+}
+async function confirmDeleteTask() {
+  const task = deleteTarget.value
+  if (!task || deleteBusy.value || !canDeleteTasks.value) return
+  deleteBusy.value = true
+  actionNotice.value = ''
+  actionError.value = ''
+  try {
+    // 走管理后台的删除接口：逻辑删除并写入删除人/删除时间，任务才会进入可恢复的回收站。
+    await deleteAdminResource('task', String(task.id), String(task.deptId || selectedDeptId.value || user.activeDeptId || ''))
+    deleteTarget.value = undefined
+    actionNotice.value = `任务“${task.name}”已移入回收站`
+    await loadTasks()
+  } catch (reason) {
+    deleteTarget.value = undefined
+    actionError.value = reason instanceof Error ? reason.message : '删除任务失败，请稍后重试。'
+  } finally {
+    deleteBusy.value = false
+  }
+}
 function applyFilters() {
   keyword.value = draftFilters.keyword; status.value = draftFilters.status; priority.value = draftFilters.priority
   sceneFilter.value = draftFilters.sceneFilter; parentDeptId.value = draftFilters.parentDeptId; childDeptId.value = draftFilters.childDeptId; handlerFilter.value = draftFilters.handlerFilter
@@ -381,7 +418,10 @@ watch(loginParentDeptId, (rootId) => {
   draftFilters.parentDeptId = rootId
   if (!childDepartments.value.some((item) => item.id === draftFilters.childDeptId)) draftFilters.childDeptId = ''
 })
-watch([currentPage, requestPageSize], () => applyTaskRecords(projectedTasks.value, latestRequest))
+watch([currentPage, requestPageSize], () => {
+  if (tableElement.value) tableElement.value.scrollTop = 0
+  applyTaskRecords(projectedTasks.value, latestRequest)
+})
 watch(() => draftFilters.childDeptId || draftFilters.parentDeptId || user.activeDeptId, (deptId, oldDeptId) => {
   if (oldDeptId !== undefined && deptId !== oldDeptId) draftFilters.handlerFilter = ''
   void loadHandlers(deptId)
@@ -401,9 +441,8 @@ onMounted(async () => {
     tableObserver=new ResizeObserver(()=>{
       const table=tableElement.value
       if(!table)return
-      const header=table.querySelector('.task-table-head')?.getBoundingClientRect().height || 36
       const row=table.querySelector('.task-table-row:not(.task-table-head)')?.getBoundingClientRect().height || 68
-      if(table.clientHeight>header)requestPageSize.value=Math.max(1,Math.floor((table.clientHeight-header)/row))
+      if(table.clientHeight)requestPageSize.value=Math.max(1,Math.ceil(table.clientHeight/row))
     })
     tableObserver.observe(tableElement.value)
   }
@@ -416,15 +455,15 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
 
 <template>
   <TaskCenterLayout hide-heading class="task-list-page" title="任务列表" :subtitle="`${user.organization.name} · ${sceneFilter ? selectedScene?.name || '已选场景' : '全部场景'}`">
+    <OperationToast v-model="actionNotice" type="success" />
+    <OperationToast v-model="actionError" type="error" />
     <section class="task-filters">
       <label class="search-filter">
-        <span>搜索任务</span>
-        <span class="search-box"><i class="search-box__icon" aria-hidden="true"></i><input class="ui-filter-search" v-model="draftFilters.keyword" placeholder="任务名称、编号" @keyup.enter="applyFilters" /></span>
+        <span class="search-box"><i class="search-box__icon" aria-hidden="true"></i><input aria-label="搜索任务" class="ui-filter-search" v-model="draftFilters.keyword" placeholder="任务名称、编号" @keyup.enter="applyFilters" /></span>
       </label>
-      <label>所属场景<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.sceneFilter" :disabled="sceneLoading"><ElOption value="" :label="String(sceneLoading ? '场景字典加载中…' : '全部场景')" /><ElOption v-for="scene in sceneOptions" :key="scene.id" :value="scene.id" :label="String(scene.shortName)" /></ElSelect></label>
-      <label>任务状态<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.status"><ElOption value="" label="全部状态" /><ElOption :value="0" label="任务创建" /><ElOption :value="1" label="执行中" /><ElOption :value="2" label="待核查" /><ElOption :value="3" label="已失败" /><ElOption :value="4" label="已取消" /><ElOption :value="5" label="已完成" /></ElSelect></label>
-      <label>所属部门
-        <div class="department-filter department-filter--single">
+      <label><ElSelect aria-label="所属场景" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.sceneFilter" :disabled="sceneLoading"><ElOption value="" :label="String(sceneLoading ? '场景字典加载中…' : '全部场景')" /><ElOption v-for="scene in sceneOptions" :key="scene.id" :value="scene.id" :label="String(scene.shortName)" /></ElSelect></label>
+      <label><ElSelect aria-label="任务状态" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.status"><ElOption value="" label="全部状态" /><ElOption :value="0" label="任务创建" /><ElOption :value="1" label="执行中" /><ElOption :value="2" label="待核查" /><ElOption :value="3" label="已失败" /><ElOption :value="4" label="已取消" /><ElOption :value="5" label="已完成" /></ElSelect></label>
+      <label><div class="department-filter department-filter--single">
           <!-- 一级部门由当前登录身份决定，不在筛选栏显示；这里只筛选其下的二级部门。 -->
           <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.childDeptId" aria-label="所属二级部门" :disabled="departmentLoading || !childDepartments.length">
             <ElOption value="" label="全部二级部门" />
@@ -432,8 +471,8 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
           </ElSelect>
         </div>
       </label>
-      <label>当前处理人<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.handlerFilter" aria-label="当前处理人筛选" :disabled="taskLoading || handlerLoading"><ElOption value="" :label="String(handlerLoading ? '人员加载中…' : '全部处理人')" /><ElOption v-for="person in handlerOptions" :key="person.key" :value="person.key" :label="String(person.name)" /></ElSelect></label>
-      <label>优先级<ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.priority"><ElOption value="" label="全部优先级" /><ElOption :value="2" label="高" /><ElOption :value="1" label="中" /><ElOption :value="0" label="低" /></ElSelect></label>
+      <label><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.handlerFilter" aria-label="当前处理人筛选" :disabled="taskLoading || handlerLoading"><ElOption value="" :label="String(handlerLoading ? '人员加载中…' : '全部处理人')" /><ElOption v-for="person in handlerOptions" :key="person.key" :value="person.key" :label="String(person.name)" /></ElSelect></label>
+      <label><ElSelect aria-label="优先级" :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.priority"><ElOption value="" label="全部优先级" /><ElOption :value="2" label="高" /><ElOption :value="1" label="中" /><ElOption :value="0" label="低" /></ElSelect></label>
           <FilterActions @query="applyFilters" @reset="resetFilters" />
     </section>
     <p v-if="sceneError" class="scene-dictionary-error">场景字典加载失败：{{ sceneError }}。请检查登录状态与网络后刷新页面。</p>
@@ -441,29 +480,32 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
     <p v-if="handlerError" class="scene-dictionary-error" role="alert">处理人列表加载失败：{{ handlerError }} <button type="button" @click="loadHandlers(selectedDeptId)">重试</button></p>
     <p v-if="workflowError" class="scene-dictionary-error" role="alert">{{ workflowError }}</p>
 
-    <section ref="tableElement" class="task-table">
+    <section class="task-table">
       <div class="task-table-row task-table-head">
         <span>序号</span><span>任务名称</span><span>所属场景</span><span>当前状态</span><span>创建时间</span><span>当前处理人</span><span>创建单位 / 负责人</span><span>任务范围</span><span>任务进度</span><span>操作</span>
       </div>
-      <div v-for="(task, index) in taskRows" :key="task.id" class="task-table-row">
-        <span class="task-sequence">{{ (currentPage-1)*requestPageSize+index+1 }}</span><span class="task-name"><b :title="task.name">{{ task.name }}</b><small :title="task.taskNo">{{ task.taskNo }}</small></span>
-        <span><em class="scene-tag">{{ task.sceneName }}</em></span>
-        <span><em class="status-tag" :class="taskStatusClass(task)" :title="isMonitorScene(task.sceneCode) ? monitorStateLabel(task) : listDisplayTask(task).taskStatusDesc">{{ isMonitorScene(task.sceneCode) ? monitorStateLabel(task) : listDisplayTask(task).taskStatusDesc }}</em></span>
-        <span class="task-created" :title="formatTime(task.createTime)">{{ formatTime(task.createTime) }}</span>
-        <span class="task-handler" :title="handlerName(task)">{{ handlerName(task) }}</span>
-        <span class="task-owner"><b>{{ task.deptName }}</b><small v-if="task.assigneeName || task.assigneeId">{{ task.assigneeName || `负责人 #${task.assigneeId}` }}</small></span>
-        <span class="task-range">
-          <ElPopover v-if="taskRangeGeometries[task.id]" trigger="hover" placement="left" :width="350" :show-after="180" :hide-after="150" :persistent="false" popper-class="task-location-popover"><template #reference><button class="task-range-preview-trigger" :aria-label="`查看${task.name}的位置和坐标`"><TaskRangeThumbnail :geo-json="taskRangeGeometries[task.id]!" /></button></template><template #default><TaskLocationPreview :geo-json="taskRangeGeometries[task.id]" :title="task.name" /></template></ElPopover>
-          <i v-else class="range-thumb range-thumb--empty" :title="taskRangePreviewLoading ? '正在读取真实任务范围' : '暂无任务范围'">{{ taskRangePreviewLoading ? '…' : '—' }}</i>
-        </span>
-        <span><template v-if="isMonitorScene(task.sceneCode)"><TaskWorkflowProgress v-if="monitorStates[task.id] && monitorStates[task.id] !== 'unavailable' && monitorStates[task.id] !== 'error'" :task="monitorProgressTask(task)" compact /><span v-else>{{ monitorStateLabel(task) }}</span></template><TaskWorkflowProgress v-else :task="listDisplayTask(task)" compact /></span>
-        <span class="task-actions"><button @click="openTask(task)">查看</button></span>
+      <div ref="tableElement" class="task-table-body">
+        <div v-for="(task, index) in taskRows" :key="task.id" class="task-table-row">
+          <span class="task-sequence">{{ (currentPage-1)*requestPageSize+index+1 }}</span><span class="task-name"><b :title="task.name">{{ task.name }}</b><small :title="task.taskNo">{{ task.taskNo }}</small></span>
+          <span><em class="scene-tag">{{ task.sceneName }}</em></span>
+          <span><em class="status-tag" :class="taskStatusClass(task)" :title="isMonitorScene(task.sceneCode) ? monitorStateLabel(task) : listDisplayTask(task).taskStatusDesc">{{ isMonitorScene(task.sceneCode) ? monitorStateLabel(task) : listDisplayTask(task).taskStatusDesc }}</em></span>
+          <span class="task-created" :title="formatTime(task.createTime)">{{ formatTime(task.createTime) }}</span>
+          <span class="task-handler" :title="handlerName(task)">{{ handlerName(task) }}</span>
+          <span class="task-owner"><b>{{ task.deptName }}</b><small v-if="task.assigneeName || task.assigneeId">{{ task.assigneeName || `负责人 #${task.assigneeId}` }}</small></span>
+          <span class="task-range">
+            <ElPopover v-if="taskRangeGeometries[task.id]" trigger="hover" placement="left" :width="350" :show-after="180" :hide-after="150" :persistent="false" popper-class="task-location-popover"><template #reference><button class="task-range-preview-trigger" :aria-label="`查看${task.name}的位置和坐标`"><TaskRangeThumbnail :geo-json="taskRangeGeometries[task.id]!" /></button></template><template #default><TaskLocationPreview :geo-json="taskRangeGeometries[task.id]" :title="task.name" /></template></ElPopover>
+            <i v-else class="range-thumb range-thumb--empty" :title="taskRangePreviewLoading ? '正在读取真实任务范围' : '暂无任务范围'">{{ taskRangePreviewLoading ? '…' : '—' }}</i>
+          </span>
+          <span><template v-if="isMonitorScene(task.sceneCode)"><TaskWorkflowProgress v-if="monitorStates[task.id] && monitorStates[task.id] !== 'unavailable' && monitorStates[task.id] !== 'error'" :task="monitorProgressTask(task)" compact /><span v-else>{{ monitorStateLabel(task) }}</span></template><TaskWorkflowProgress v-else :task="listDisplayTask(task)" compact /></span>
+          <span class="task-actions"><button type="button" @click="openTask(task)">查看</button><button v-if="canDeleteTasks" type="button" class="task-action-delete" :disabled="deleteBusy || taskLoading" title="移入回收站" :aria-label="`删除任务 ${task.name}`" @click="requestDeleteTask(task)">删除</button></span>
+        </div>
+        <div v-if="taskLoading" class="empty-tasks">正在加载真实任务数据…</div>
+        <div v-if="taskError" class="empty-tasks task-load-error">{{ taskError }}</div>
+        <div v-else-if="!taskRows.length" class="empty-tasks">当前筛选条件下暂无任务</div>
       </div>
-      <div v-if="taskLoading" class="empty-tasks">正在加载真实任务数据…</div>
-      <div v-if="taskError" class="empty-tasks task-load-error">{{ taskError }}</div>
-      <div v-else-if="!taskRows.length" class="empty-tasks">当前筛选条件下暂无任务</div>
     </section>
-    <footer class="task-pagination"><span>共 <b>{{ taskTotal }}</b> 条记录　每页显示 <b>{{ requestPageSize }}</b> 条</span><div class="page-controls"><button :disabled="currentPage === 1" @click="setPage(currentPage - 1)">‹</button><template v-for="(item, index) in paginationItems" :key="`${item}-${index}`"><span v-if="item === 'ellipsis'">…</span><button v-else :class="{ active: currentPage === item }" @click="setPage(item)">{{ item }}</button></template><button :disabled="currentPage === pageCount" @click="setPage(currentPage + 1)">›</button><label>前往 <input v-model="gotoPage" inputmode="numeric" @keyup.enter="applyGoToPage" @blur="applyGoToPage" /> 页</label></div></footer>
+    <footer class="task-pagination"><span class="page-record-count">共 <b>{{ taskTotal }}</b> 条记录　每页显示 <b>{{ requestPageSize }}</b> 条</span><div class="page-controls"><button :disabled="currentPage === 1" @click="setPage(currentPage - 1)">‹</button><template v-for="(item, index) in paginationItems" :key="`${item}-${index}`"><span v-if="item === 'ellipsis'">…</span><button v-else :class="{ active: currentPage === item }" @click="setPage(item)">{{ item }}</button></template><button :disabled="currentPage === pageCount" @click="setPage(currentPage + 1)">›</button><label>前往 <input v-model="gotoPage" inputmode="numeric" @keyup.enter="applyGoToPage" @blur="applyGoToPage" /> 页</label></div></footer>
+    <StatusConfirmDialog :open="!!deleteTarget" action="delete" subject="任务" :target="deleteTarget ? `${deleteTarget.name}（${deleteTarget.taskNo}）` : ''" description="确认后该任务将移入回收站，可在后台「任务管理」中恢复；若任务已有成果数据，需先清理成果后才能删除。" :busy="deleteBusy" @cancel="cancelDeleteTask" @confirm="confirmDeleteTask" />
   </TaskCenterLayout>
 </template>
 
@@ -593,7 +635,8 @@ onBeforeUnmount(()=>{latestRequest++;latestRangePreviewRequest++;latestHandlerRe
    所以不要在这里改 grid-template-columns，改了也不会生效。 */
 .task-list-page .task-filters{grid-template-columns:minmax(130px,1.1fr) minmax(100px,.9fr) minmax(90px,.8fr) minmax(170px,1.4fr) minmax(100px,.9fr) minmax(76px,.65fr)}
 .task-list-page .task-filters select{min-width:0;width:100%}
-.task-list-page .task-table{overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
+#app .task-list-page .task-table{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
+#app .task-list-page .task-table-body{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 /* 九列：名称/场景/单位按内容弹性，状态/处理人/时间/范围/操作给足最小宽，进度拿走剩余空间。 */
 .task-list-page .task-table-head{flex:0 0 36px;height:36px;min-height:36px;max-height:36px}
 .task-list-page .task-table-row>span{padding:4px 5px;font-size:12px;line-height:16px;white-space:normal;overflow-wrap:anywhere}

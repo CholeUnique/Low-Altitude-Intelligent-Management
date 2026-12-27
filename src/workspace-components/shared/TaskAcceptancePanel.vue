@@ -78,7 +78,7 @@ const detailFields = computed(() => {
 .is-embedded .detail-pairs{grid-template-columns:100px minmax(0,1fr) 100px minmax(0,1fr);gap:10px 12px}
 @media(max-width:1050px){.is-embedded .detail-pairs{grid-template-columns:90px minmax(0,1fr)}}
 .acceptance-summary{flex-shrink:0;min-height:72px;margin-bottom:12px;grid-template-columns:repeat(6,minmax(0,1fr))}
-.acceptance-layout{display:grid;grid-template-columns:minmax(280px,.9fr) minmax(0,1.3fr);grid-template-rows:minmax(250px,1.15fr) minmax(200px,1fr);gap:12px;flex:1;min-height:462px}
+.acceptance-layout{display:grid;grid-template-columns:minmax(280px,.9fr) minmax(0,1.3fr);grid-template-rows:minmax(0,1.15fr) minmax(0,1fr);gap:12px;flex:1;min-height:0}
 .acceptance-layout>.ng-card{min-height:0;box-sizing:border-box}
 .acceptance-layout :deep(.imagery-comparison){height:100%;min-height:0;box-sizing:border-box}
 .acceptance-scroll{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding-right:4px}

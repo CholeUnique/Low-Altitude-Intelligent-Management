@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFillPage } from '@/composables/useFillPage'
 import { computed, onMounted, ref, watch } from 'vue'
 import FilterActions from '@/components/FilterActions.vue'
 import { getFlightPlans, getFlightTaskPage } from '@/api/patrol'
@@ -66,6 +67,7 @@ const filteredPlans = computed(() => plans.value.filter((plan) => {
     && (statusFilter.value === '' || plan.status === statusFilter.value)
     && (!deviceFilter.value || plan.sn === deviceFilter.value)
 }))
+useFillPage(listBody, listPage, listPageSize, () => filteredPlans.value.length, undefined, ':scope > article')
 const listPageCount = computed(() => Math.max(1, Math.ceil(filteredPlans.value.length / listPageSize.value)))
 const pagedPlans = computed(() => filteredPlans.value.slice((listPage.value - 1) * listPageSize.value, listPage.value * listPageSize.value))
 watch([keyword, statusFilter, deviceFilter, listPageSize, () => user.activeDeptId], () => { listPage.value = 1 })
@@ -244,7 +246,7 @@ watch(() => user.activeDeptId, () => void loadPlans())
       <div class="toolbar-leading">
         <div class="month-switch"><button type="button" aria-label="上个月" @click="moveMonth(-1)">‹</button><b>{{ monthTitle }}</b><button type="button" aria-label="下个月" @click="moveMonth(1)">›</button><button type="button" class="today" @click="goToday">今天</button></div>
       </div>
-      <div class="filters"><div class="plan-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" /></svg><input class="ui-filter-search" v-model="draftKeyword" @keyup.enter="applyFilters" aria-label="搜索飞行任务或计划" placeholder="搜索任务、计划、航线或设备" /></div><label>状态<ElSelect class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="draftStatusFilter"><ElOption value="" label="全部状态" /><ElOption v-for="status in availableStatuses" :key="status" :value="status" :label="String(statusLabel(status))" /></ElSelect></label><label>设备<ElSelect class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="draftDeviceFilter"><ElOption value="" label="全部设备" /><ElOption v-for="device in availableDevices" :key="device" :value="device" :label="String(device)" /></ElSelect></label><FilterActions @query="applyFilters" @reset="resetFilters" /><div class="mode-switch"><button type="button" :class="{ active: displayMode === 'calendar' }" @click="displayMode = 'calendar'">日历</button><button type="button" :class="{ active: displayMode === 'list' }" @click="displayMode = 'list'">列表</button></div></div>
+      <div class="filters"><div class="plan-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" /></svg><input class="ui-filter-search" v-model="draftKeyword" @keyup.enter="applyFilters" aria-label="搜索飞行任务或计划" placeholder="搜索任务、计划、航线或设备" /></div><label><ElSelect aria-label="状态" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="draftStatusFilter"><ElOption value="" label="全部状态" /><ElOption v-for="status in availableStatuses" :key="status" :value="status" :label="String(statusLabel(status))" /></ElSelect></label><label><ElSelect aria-label="设备" class="system-select" :empty-values="[null, undefined]" popper-class="system-select-options" v-model="draftDeviceFilter"><ElOption value="" label="全部设备" /><ElOption v-for="device in availableDevices" :key="device" :value="device" :label="String(device)" /></ElSelect></label><FilterActions @query="applyFilters" @reset="resetFilters" /><div class="mode-switch"><button type="button" :class="{ active: displayMode === 'calendar' }" @click="displayMode = 'calendar'">日历</button><button type="button" :class="{ active: displayMode === 'list' }" @click="displayMode = 'list'">列表</button></div></div>
     </section>
 
     <div v-if="warning" class="data-warning" role="status">{{ warning }}</div>
@@ -282,9 +284,8 @@ watch(() => user.activeDeptId, () => void loadPlans())
         <div v-if="!filteredPlans.length" class="empty">暂无符合条件的飞行排期</div>
       </div>
       <footer class="plan-list-pagination" aria-label="飞行排期分页">
-        <span>共 {{ filteredPlans.length }} 条</span>
+        <span class="page-record-count">共 <b>{{ filteredPlans.length }}</b> 条记录　每页显示 <b>{{ listPageSize }}</b> 条</span>
         <div class="plan-list-pagination__controls">
-          <label>每页 <ElSelect v-model="listPageSize" class="system-select plan-list-page-size" popper-class="system-select-options" aria-label="每页显示条数"><ElOption v-for="size in [10, 20, 50, 100]" :key="size" :value="size" :label="`${size} 条`" /></ElSelect></label>
           <button type="button" :disabled="listPage <= 1" @click="listPage--">上一页</button>
           <span>第 {{ listPage }} / {{ listPageCount }} 页</span>
           <button type="button" :disabled="listPage >= listPageCount" @click="listPage++">下一页</button>

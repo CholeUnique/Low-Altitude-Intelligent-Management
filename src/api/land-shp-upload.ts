@@ -13,7 +13,7 @@ export function uploadedLandGeometryIssue(geometry:unknown) {
 
 export interface LandUploadDataset {
   id:string;datasetNo:string;datasetName:string;featureCount:number;topicCode?:string
-  shareScope?:string;convertTime?:string;convertTarget?:string;uploadTime?:string
+  remark?:string;shareScope?:string;convertTime?:string;convertTarget?:string;uploadTime?:string
   hasTopicObjects?:boolean;importStateUnknown?:boolean
 }
 export function landObjectType(scene:LandShpSceneCode, purpose?:'SCOPE') {
@@ -36,10 +36,30 @@ export function landShpFiles(files:File[],maxBytes:number|null=50*1024*1024) {
   if(maxBytes!==null&&files.reduce((sum,file)=>sum+file.size,0)>maxBytes)throw new Error(`文件组总大小不能超过 ${Math.round(maxBytes/1024/1024)}MB。`)
   return parts
 }
-export async function uploadLandShp(deptId:string,scene:LandShpSceneCode,files:File[],datasetName:string):Promise<LandUploadDataset> {
+export type DatasetImages = { beforeImageId:string; afterImageId:string }
+export function datasetImages(dataset:LandUploadDataset):DatasetImages|undefined {
+  try {
+    const pair=JSON.parse(dataset.remark||'{}').landRecognition
+    if(pair?.beforeImageId && pair.afterImageId && pair.beforeImageId!==pair.afterImageId)return pair
+  } catch { /* 旧数据集可能使用普通文本备注 */ }
+}
+
+export async function readDatasetImages(deptId:string,scene:LandShpSceneCode,id:string) {
+  for(let pageNum=1;;pageNum++){
+    const page=await apiClient.post<never,{records:LandUploadDataset[];total:number}>('/v1/biz/upload/page',{
+      deptId,shareScope:'TOPIC',topicCode:scene,pageNum,pageSize:200,
+    })
+    const dataset=page.records.find(item=>item.topicCode===scene&&String(item.id)===id)
+    if(dataset)return datasetImages(dataset)
+    if(!page.records.length||pageNum*200>=Number(page.total)||!Number.isFinite(Number(page.total)))return
+  }
+}
+
+export async function uploadLandShp(deptId:string,scene:LandShpSceneCode,files:File[],datasetName:string,images?:DatasetImages):Promise<LandUploadDataset> {
   landObjectType(scene);if(!files.length)throw new Error('请选择 Shapefile 文件组。')
   const form=new FormData()
   files.forEach(file=>form.append('files',file))
+  if(images)form.append('remark',JSON.stringify({landRecognition:images}))
   form.append('shareScope','TOPIC');form.append('topicCode',scene)
   if(deptId)form.append('deptId',deptId)
   if(datasetName.trim())form.append('datasetName',datasetName.trim())
@@ -48,7 +68,7 @@ export async function uploadLandShp(deptId:string,scene:LandShpSceneCode,files:F
   if(result.topicCode&&result.topicCode!==scene)throw new Error('数据已保存，但返回的专题不一致，已停止导入，请联系后端核对。')
   return {...result,id:String(result.id)}
 }
-export async function importLandDataset(deptId:string,scene:LandShpSceneCode,datasetId:string,nameField?:string,purpose?:'SCOPE') {
+export async function importLandDataset(deptId:string,scene:LandShpSceneCode,datasetId:string,nameField?:string,purpose?:'SCOPE',images?:DatasetImages) {
   if(!/^\d+$/.test(datasetId))throw new Error('无效的数据集编号。')
   // Topic import does not reliably set the generic upload convertTime. Check actual source references.
   let read=0
@@ -59,7 +79,8 @@ export async function importLandDataset(deptId:string,scene:LandShpSceneCode,dat
     if(!page.records.length&&read<Number(page.total))throw new Error('关联图斑列表不完整，暂不能确认是否重复导入。')
     read+=page.records.length;if(read>=Number(page.total))break
   }
-  return apiClient.post<never,number>('/v1/biz/topic/object/import-from-dataset',{deptId,datasetId,topicCode:scene,objectType:landObjectType(scene,purpose),nameField:nameField||undefined},{timeout:120000})
+  return apiClient.post<never,number>('/v1/biz/topic/object/import-from-dataset',{deptId,datasetId,topicCode:scene,objectType:landObjectType(scene,purpose),nameField:nameField||undefined,
+    ...(images && purpose!=='SCOPE' ? {beforeImageId:images.beforeImageId,afterImageId:images.afterImageId} : {})},{timeout:120000})
 }
 export async function savedLandDatasets(deptId:string,scene:LandShpSceneCode) {
   landObjectType(scene)

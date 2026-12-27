@@ -81,8 +81,11 @@ const View = load(compileScript(descriptor, { id: 'collection-test', inlineTempl
   '@/utils/collection-map-cache':{collectionMapScope:()=>'',readCollectionMapCache:()=>undefined,writeCollectionMapCache(){},clearCollectionMapCache(){}},
   '@/components/collection/CollectionPhotoMap.vue':{__esModule:true,default:Vue.defineComponent({props:['entries','source'],emits:['scan','srt','preview'],setup(props,{emit,slots}){return ()=>Vue.h('section',{},[...props.entries.map(entry=>Vue.h('article',{},[Vue.h('button',{class:'media-card-open',onClick:()=>emit('preview',entry)},[Vue.h('img',{src:props.source(entry),alt:`${entry.media.name} 视频缩略图`})]),...(entry.media.mediaType==='10'||entry.media.mediaType==='video'||/\.(mp4|mov)$/i.test(entry.media.name)?[Vue.h('button',{class:'media-card-srt',onClick:()=>emit('srt',entry)},'SRT 信息')]:[])])),...(slots.overlay?.()||[])])}})}, '@/utils/collection-photo-map':{captureTime:entry=>Date.parse(entry.media.capturedAt.replace(' ','T'))||0},
   '@/components/FilterActions.vue': { __esModule: true, default: {} },
+  '@/api/collection-media': {
+    getCollectionMediaPage: async () => ({entries:[{media:videoA,task:taskA},{media:videoB,task:taskB},{media:imageA,task:taskA},{media:noUrlVideo,task:taskA}],total:4}),
+  },
   '@/api/patrol': {
-    getUavMediaSummary: async () => ({ photoCount: 1, videoCount: 3 }),
+    getUavMediaSummary: async () => ({ totalCount:4, photoCount: 1, videoCount: 3 }),
     getUavFlightTaskOptions: async () => ({ list: [taskA, taskB], total: 2 }),
     getFlightTaskMedia: async ({ taskId }) => ({ list: taskId === taskA.id ? [videoA, imageA, noUrlVideo, attachment] : [videoB], total: taskId === taskA.id ? 4 : 1 }),
   },
@@ -98,10 +101,13 @@ const View = load(compileScript(descriptor, { id: 'collection-test', inlineTempl
     return force?'http://localhost/compatible.mp4':'http://localhost/original.mp4'
   } },
   '@/workspace-components/spot-identification/SharedVideoPlayer.vue': { __esModule: true, default: SharedPlayer },
+  '@/components/PhotoPreviewBar.vue': load(compileScript(parse(readFileSync('src/components/PhotoPreviewBar.vue', 'utf8')).descriptor, {
+    id: 'photo-bar-test', inlineTemplate: true,
+  }).content, { vue: Vue }),
   '@/workspace-components/spot-identification/PhotoLocationControl.vue': { __esModule: true, default: PhotoLocation },
   '@/workspace-components/spot-identification/SrtInfoDialog.vue': { __esModule: true, default: SrtDialog },
 }).default
-const root = node('root'), props = Vue.reactive({ embedded: true, activeTab: 'collection' })
+const root = node('root'), props = Vue.reactive({ embedded: true })
 let vm
 const app = renderer.createApp({ setup: () => () => Vue.h(View, { ...props, ref: value => { if (value) vm = value } }) })
 app.mount(root)
@@ -112,7 +118,7 @@ const byClass = name => all(root, item => String(item.props.class || '').split('
 const click = item => item.props.onClick({ stopPropagation() {} })
 const allEntries=vm.filteredMedia
 vm.filteredMedia=allEntries.slice(0,1);await flush()
-assert.equal(all(byClass('complete-card')[0],item=>item.type==='b')[0].text,'4','The full count stays visible while the map holds only one loaded sample')
+assert.equal(all(byClass('image-card')[0],item=>item.type==='b')[0].text,'4','The full count stays visible while the map holds only one loaded sample')
 vm.filteredMedia=allEntries;await flush()
 assert.equal(byClass('media-card-srt').length, 3, 'Only videos get SRT actions, including videos without playback URLs')
 const localThumbnail = all(root, item => item.type === 'img' && item.props.alt === `${videoA.name} 视频缩略图`)[0]
@@ -140,7 +146,7 @@ assert.equal(overlayInstances.at(-1).props.media.taskId, taskA.id)
 assert.equal(Vue.toRaw(overlayInstances.at(-1).props.video), firstVideo)
 assert.equal(overlayInstances.at(-1).props.fullscreen, true)
 assert.equal(overlayInstances.at(-1).props.liveLocation, true, 'Collected-data playback enables live addresses instead of pause-only lookup')
-assert(overlayInstances.at(-1).props.mediaList.some(item => item.fileName.endsWith('.SRT')))
+assert(overlayInstances.at(-1).props.mediaList.every(item=>item.taskId===taskA.id),'Telemetry only receives current page media from the selected task')
 await firstVideo.play(); await Vue.nextTick()
 assert.equal(overlayInstances.at(-1).props.playbackStarted, true, 'Collection player remembers initial play just like the review player')
 vm.switchPreview(1); await flush()
@@ -171,6 +177,12 @@ assert.equal(vm.videoPlaybackFailed, true)
 assert.equal(byClass('stub-overlay').length, 0, 'Playback failure destroys the old collaboration panel')
 vm.openMedia(imageA, taskA, [{ media: imageA, task: taskA }]); await flush()
 assert.equal(byClass('preview-image-stage').length, 1)
+assert.equal(byClass('photo-bar').length, 1)
+assert.equal(byClass('original')[0].props.disabled, true, '未提供原图时不能下载缩略图')
+const original = { ...imageA, id: 'original', originalUrl: '/full/photo.jpg' }
+vm.openMedia(original, taskA, [{ media: original, task: taskA }]); await flush()
+assert.equal(byClass('original')[0].props.href, original.originalUrl)
+assert.equal(byClass('original')[0].props.download, original.name)
 assert.equal(byClass('collaboration-toggle').length, 0, 'Image preview never offers drone-video collaboration')
 assert.equal(byClass('stub-overlay').length, 0)
 vm.openSrtInfo(noUrlVideo, taskA); await flush()
@@ -198,7 +210,7 @@ vm.retryVideoPlayback(); await flush()
 assert.equal(preparationCalls.length,4)
 assert.equal(preparationCalls.at(-1).force,false,'Retry a missing original through the file interface rather than enqueueing a transcode')
 mockMode = true
-props.activeTab = 'recognition'; await flush()
+vm.closePreview(); await flush()
 assert.equal(vm.previewMedia, undefined)
 assert.equal(vm.srtContext, undefined)
 app.unmount()

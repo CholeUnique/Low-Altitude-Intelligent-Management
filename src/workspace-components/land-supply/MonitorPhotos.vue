@@ -5,7 +5,7 @@ import type { FlightReviewMedia } from '@/api/flight-review'
 import { getMatchedUavMediaImage } from '@/api/uav-media-match'
 import PhotoLocationControl from '@/workspace-components/spot-identification/PhotoLocationControl.vue'
 
-const props = defineProps<{ photos: MonitorPhoto[]; token: string }>()
+const props = defineProps<{ photos: MonitorPhoto[]; token: string; showPageJump?: boolean }>()
 const emit = defineEmits<{ 'thumbnails-settled': [] }>()
 const selected = ref<MonitorPhoto>(), image = ref(''), error = ref(''), loading = ref(false)
 const failedThumbs = ref<Record<string, boolean>>({})
@@ -14,6 +14,15 @@ const page = ref(1)
 const photosContainer = ref<HTMLElement>()
 const pageSize = ref(6)
 const pageCount = computed(() => Math.max(1, Math.ceil(props.photos.length / pageSize.value)))
+const jumpTarget = ref<number | ''>('')
+const canJump = computed(() => typeof jumpTarget.value === 'number' && Number.isInteger(jumpTarget.value)
+  && jumpTarget.value >= 1 && jumpTarget.value <= pageCount.value)
+function jumpToPage() {
+  if (!canJump.value) return
+  page.value = Number(jumpTarget.value)
+  jumpTarget.value = ''
+}
+watch([page, pageSize, () => props.photos], () => { jumpTarget.value = '' })
 const visiblePhotos = computed(() => props.photos.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 const selectedIndex = computed(() => selected.value ? props.photos.findIndex(photo => toRaw(photo) === toRaw(selected.value)) : -1)
 let sizeObserver: ResizeObserver | undefined
@@ -143,7 +152,19 @@ onBeforeUnmount(() => { sizeObserver?.disconnect(); clearThumbnails(); close(); 
       <small>{{ photo.shootTime?.replace('T', ' ') || '拍摄时间未知' }}</small>
     </button>
   </div>
-  <nav v-if="pageCount > 1" class="photo-pages" aria-label="监测照片分页"><span>第 {{ page }} / {{ pageCount }} 页 · 共 {{ photos.length }} 张</span><button type="button" :disabled="page <= 1" @click="page--">上一页</button><button type="button" :disabled="page >= pageCount" @click="page++">下一页</button></nav>
+  <nav v-if="photos.length" class="photo-pages" :class="{ 'with-jump': showPageJump }" aria-label="监测照片分页">
+    <span class="page-record-count">共 <b>{{ photos.length }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span>
+    <span aria-live="polite">{{ showPageJump ? page + ' / ' + pageCount : '第 ' + page + ' / ' + pageCount + ' 页' }}</span>
+    <div class="photo-page-actions">
+      <button type="button" :disabled="page <= 1" @click="page--">上一页</button>
+      <button type="button" :disabled="page >= pageCount" @click="page++">下一页</button>
+      <form v-if="showPageJump" @submit.prevent="jumpToPage">
+        <input v-model.number="jumpTarget" type="number" inputmode="numeric" min="1" :max="pageCount"
+          required placeholder="页码" :aria-label="'跳转页码，1 至 ' + pageCount + ' 页'" />
+        <button type="submit" :disabled="!canJump">跳转</button>
+      </form>
+    </div>
+  </nav>
   <Teleport to="body"><div v-if="selected" class="preview" role="dialog" aria-modal="true" aria-label="监测照片预览" @click.self="close" @wheel="zoom" @pointermove="move" @pointerup="up" @pointercancel="up" @dblclick.self="reset">
     <button class="close" type="button" aria-label="关闭照片预览" @click="close">×</button>
     <button class="preview-nav preview-nav--previous" type="button" aria-label="上一张照片" :disabled="selectedIndex <= 0" @click="navigatePhoto(-1)">‹</button>
@@ -160,6 +181,19 @@ onBeforeUnmount(() => { sizeObserver?.disconnect(); clearThumbnails(); close(); 
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,100px),1fr));gap:8px;margin-top:12px}.photo{display:grid;gap:4px;min-width:0;padding:0;border:0;color:#6d8a98;background:transparent;text-align:left;font:inherit;font-size:11px;cursor:pointer}.thumbnail{display:grid;width:100%;height:80px;place-items:center;overflow:hidden;border-radius:4px;background:#eaf1f4;color:#829ba6;text-align:center;line-height:1.6}.thumbnail img{width:100%;height:100%;object-fit:cover}.photo small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview{position:fixed;z-index:4000;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:55px;background:rgba(0,12,22,.94);color:#def2f5}.preview>img{max-width:100%;max-height:100%;object-fit:contain;user-select:none;touch-action:none}.close{position:absolute;z-index:10;top:20px;right:25px;width:38px;height:38px;border:1px solid #558193;border-radius:6px;background:#15394f;color:#fff;font-size:26px;cursor:pointer}.preview-error{text-align:center}.preview-error button{padding:7px 14px;border:1px solid #558193;border-radius:4px;color:white;background:#15394f;cursor:pointer}.preview footer{position:absolute;bottom:18px;left:20px;right:20px;text-align:center;font-size:13px;pointer-events:none}.preview footer small{display:block;margin-top:5px;color:#9bb9c5}
 </style>
 <style scoped>
-.photo-pages{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;margin-top:10px;color:#91b6c7;font-size:10px;white-space:nowrap}.photo-pages span{flex:1 1 auto;min-width:0}.photo-pages button{flex:none;padding:3px 5px;border:1px solid #54889c;border-radius:4px;color:#cceaf4;background:#16445a;font-size:10px;white-space:nowrap;cursor:pointer}.photo-pages button:disabled{opacity:.45;cursor:default}
+.photo-pages{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;margin-top:10px;color:#91b6c7;font-size:10px;white-space:nowrap}.photo-pages:not(.with-jump) span{flex:1 1 auto;min-width:0}.photo-pages button{flex:none;padding:3px 5px;border:1px solid #54889c;border-radius:4px;color:#cceaf4;background:#16445a;font-size:10px;white-space:nowrap;cursor:pointer}.photo-pages button:disabled{opacity:.45;cursor:default}
+.photo-page-actions,.photo-page-actions form { display:flex; align-items:center; gap:4px; }
+.photo-pages.with-jump { flex-wrap:wrap; justify-content:space-between; row-gap:7px; font-size:12px; }
+.with-jump .photo-page-actions { flex:1 0 100%; flex-wrap:wrap; gap:6px; }
+.with-jump button { height:28px; padding:0 6px; font-size:12px; }
+.with-jump button:enabled:hover { border-color:var(--ui-accent); background:var(--ui-selected); }
+.photo-page-actions form { margin:0 0 0 auto; }
+.photo-page-actions input {
+  box-sizing:border-box; width:50px; height:28px; padding:0 3px; appearance:textfield;
+  border:1px solid var(--ui-border); border-radius:5px; text-align:center;
+  background:var(--ui-input); color:var(--ui-body); font-size:12px;
+}
+.photo-page-actions input::-webkit-inner-spin-button { appearance:none; }
+.photo-page-actions input:focus-visible { outline:1px solid var(--ui-accent); }
 .preview-nav{position:absolute;z-index:10;top:50%;transform:translateY(-50%);width:46px;height:72px;border:1px solid #558193;border-radius:6px;background:#15394fcc;color:#fff;font-size:42px;line-height:1;cursor:pointer}.preview-nav--previous{left:18px}.preview-nav--next{right:18px}.preview-nav:disabled{opacity:.35;cursor:default}
 </style>

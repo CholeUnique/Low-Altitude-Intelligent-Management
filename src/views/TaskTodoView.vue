@@ -126,14 +126,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <TaskCenterLayout class="task-todo-page" title="我的待办" hide-heading>
+  <TaskCenterLayout class="task-todo-page" title="我的任务" hide-heading>
     <div class="todo-layout">
       <main class="todo-main">
         <section class="todo-filters">
-          <label class="search-control">搜索任务<div><span>⌕</span><input class="ui-filter-search" v-model="draftFilters.keyword" placeholder="任务名称、编号、场景或部门" @keyup.enter="applyFilters" /></div></label>
-          <label>业务场景<ElSelect v-model="draftFilters.selectedScene" aria-label="按待办场景筛选" popper-class="todo-filter-options"><ElOption label="全部场景" value="" /><ElOption v-for="scene in sceneOptions" :key="scene.code" :value="scene.code" :label="scene.name" /></ElSelect></label>
-          <label>处理类型<ElSelect v-model="draftFilters.processType" aria-label="处理类型" popper-class="todo-filter-options"><ElOption label="全部类型" value="" /><ElOption label="已处理" value="handled" /><ElOption label="待处理" value="pending" /><ElOption label="场景任务" value="scene" /><ElOption label="已结案" value="archived" /></ElSelect></label>
-          <label>排序方式<ElSelect v-model="draftFilters.deadlineSort" aria-label="待办排序方式" popper-class="todo-filter-options"><ElOption label="默认排序" value="default" /><ElOption label="截止时间由近到远" value="asc" /><ElOption label="截止时间由远到近" value="desc" /></ElSelect></label>
+          <label class="search-control"><div><span>⌕</span><input aria-label="搜索任务" class="ui-filter-search" v-model="draftFilters.keyword" placeholder="任务名称、编号、场景或部门" @keyup.enter="applyFilters" /></div></label>
+          <label><ElSelect :empty-values="[null, undefined]" v-model="draftFilters.selectedScene" aria-label="按待办场景筛选" popper-class="todo-filter-options"><ElOption label="全部场景" value="" /><ElOption v-for="scene in sceneOptions" :key="scene.code" :value="scene.code" :label="scene.name" /></ElSelect></label>
+          <label><ElSelect :empty-values="[null, undefined]" v-model="draftFilters.processType" aria-label="处理类型" popper-class="todo-filter-options"><ElOption label="全部类型" value="" /><ElOption label="已处理" value="handled" /><ElOption label="待处理" value="pending" /><ElOption label="场景任务" value="scene" /><ElOption label="已结案" value="archived" /></ElSelect></label>
+          <label><ElSelect v-model="draftFilters.deadlineSort" aria-label="待办排序方式" popper-class="todo-filter-options"><ElOption label="默认排序" value="default" /><ElOption label="截止时间由近到远" value="asc" /><ElOption label="截止时间由远到近" value="desc" /></ElSelect></label>
                   <FilterActions @query="applyFilters" @reset="resetFilters" />
         </section>
 

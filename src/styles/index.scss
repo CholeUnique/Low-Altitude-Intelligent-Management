@@ -195,3 +195,8 @@ a { color: inherit; text-decoration: none; }
   text-align: center;
 }
 
+/* 画笔尖端对应落点，覆盖地图图层自身的抓手和点击光标，保留控件光标。 */
+[data-map-drawing="true"],
+[data-map-drawing="true"].leaflet-container .leaflet-pane * {
+  cursor: url('../assets/map-drawing-pen.svg') 4 28, crosshair !important;
+}

@@ -1,8 +1,16 @@
 {
   "title": "TzScene 用户认证与管理 API",
   "version": "v1.0.0",
-  "count": 250,
+  "count": 256,
   "rows": [
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/abnormal/admin/batch-delete",
+      "tags": "图斑资源-管理后台",
+      "summary": "批量删除图斑（管理后台）",
+      "req": "BizAbnormalIdsReq",
+      "res": "BaseRspVoid"
+    },
     {
       "method": "POST",
       "path": "/api/v1/biz/abnormal/admin/delete",
@@ -26,6 +34,14 @@
       "summary": "图斑管理分页（含回收站）",
       "req": "BizAbnormalAdminPageReq",
       "res": "BaseRspPageVOBizAbnormalVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/abnormal/admin/purge",
+      "tags": "图斑资源-管理后台",
+      "summary": "彻底删除图斑（物理，不可恢复）",
+      "req": "BizAbnormalIdReq",
+      "res": "BaseRspVoid"
     },
     {
       "method": "POST",
@@ -263,7 +279,7 @@
       "method": "POST",
       "path": "/api/v1/biz/recognition/spot/reclamation/create",
       "tags": "智能识别-异常图斑",
-      "summary": "复垦图斑新增并创建监测任务（一步式）",
+      "summary": "监测图斑新增并创建监测任务（一步式）",
       "req": "BizSpotReclamationCreateReq",
       "res": "BaseRspBizSpotReclamationCreateVO"
     },
@@ -509,6 +525,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/biz/task/admin/batch-delete",
+      "tags": "业务任务-管理后台",
+      "summary": "批量删除任务（管理后台）",
+      "req": "BizTaskIdsReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/biz/task/admin/delete",
       "tags": "业务任务-管理后台",
       "summary": "删除任务（管理后台）",
@@ -538,6 +562,14 @@
       "summary": "任务管理分页（含回收站）",
       "req": "BizTaskAdminPageReq",
       "res": "BaseRspPageVOBizTaskVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/admin/purge",
+      "tags": "业务任务-管理后台",
+      "summary": "彻底删除任务（物理，不可恢复）",
+      "req": "BizTaskIdReq",
+      "res": "BaseRspVoid"
     },
     {
       "method": "POST",
@@ -711,8 +743,8 @@
       "method": "POST",
       "path": "/api/v1/biz/topic/object/geojson",
       "tags": "专题分析-自规局专题对象",
-      "summary": "专题对象 GeoJSON（FeatureCollection）",
-      "req": "TopicPageReq",
+      "summary": "专题对象 GeoJSON（FeatureCollection，地图概览）",
+      "req": "TopicGeojsonReq",
       "res": ""
     },
     {
@@ -855,7 +887,7 @@
       "method": "POST",
       "path": "/api/v1/dept/options",
       "tags": "部门管理",
-      "summary": "部门下拉选项",
+      "summary": "部门下拉选项（公开）",
       "req": "",
       "res": "BaseRspListDeptOptionVO"
     },
@@ -909,6 +941,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/map/service/master/status",
+      "tags": "地图服务",
+      "summary": "总状态启停（管理员）",
+      "req": "MapServiceStatusReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/map/service/region/tree",
       "tags": "地图服务",
       "summary": "地图服务行政区划树",
@@ -919,7 +959,7 @@
       "method": "POST",
       "path": "/api/v1/map/service/status",
       "tags": "地图服务",
-      "summary": "启用/停用地图服务（管理员）",
+      "summary": "首页展示开关（管理员）",
       "req": "MapServiceStatusReq",
       "res": "BaseRspVoid"
     },
@@ -1506,6 +1546,14 @@
       "summary": "按坐标匹配最近图片（二进制流）",
       "req": "UavMediaMatchReq",
       "res": "string"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/page",
+      "tags": "无人机-媒体素材",
+      "summary": "素材全局搜索分页",
+      "req": "UavMediaSearchReq",
+      "res": "BaseRspPageVOUavMediaSearchItemVO"
     },
     {
       "method": "POST",

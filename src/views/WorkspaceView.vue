@@ -50,7 +50,7 @@ function returnToPrevious() {
 
 const sceneId = computed(() => String(route.params.sceneId || ''))
 const task = ref<PortalTask>()
-const landLocation=ref<{taskId:string;taskName:string;geometry?:import('@/api/governance-task').TaskGeometryFeatureCollection}>()
+const landLocation=ref<{taskId:string;taskName:string;deptId?:string;geometry?:import('@/api/governance-task').TaskGeometryFeatureCollection}>()
 const taskLoading = ref(false)
 const taskError = ref('')
 const workspaceSceneId = computed(() => resolveWorkspaceSceneId(backendTask.value?.sceneCode || sceneId.value, backendTask.value?.sceneName))
@@ -115,6 +115,16 @@ const headerTodos=ref<MyWorkflowTask[]>([]),headerNoticeError=ref('')
 const useDefaultTemplate = computed(() => !isLandWorkspace.value && !isNonGrainWorkspace.value && isDefaultWorkflow(contextFlow.value))
 const backendTask = ref<import('@/api/governance-task').GovernanceTask>()
 const reclamationWorkbenchAccess = useTaskWorkbenchAccess(computed(() => isMonitorWorkspace.value ? backendTask.value?.id : undefined), computed(() => backendTask.value?.sceneCode))
+/**
+ * 工具球是所有工作台（含各专题、各部门场景）的公共入口。
+ * 土地监管工作台由 LandSupervisionWorkspace 自己加载任务、不会写入 task，因此不能只看 task 是否为空。
+ */
+const showWorkspaceToolBall = computed(() => {
+  if (!route.params.taskId) return false
+  if (isLandWorkspace.value) return true
+  if (!task.value || taskError.value) return false
+  return !isMonitorWorkspace.value || reclamationWorkbenchAccess.value
+})
 const currentScene = computed(() => getScene(user.organization, workspaceSceneId.value))
 let taskRequestVersion = 0
 
@@ -133,8 +143,14 @@ async function loadTaskContext() {
   taskLoading.value = true
   try {
     const detail = await getGovernanceTaskDetail(taskId)
+    if (version !== taskRequestVersion) return
+    if (isMonitorScene(sceneId.value) && (String(detail?.task.id) !== taskId ||
+      detail?.task.sceneCode?.trim().toUpperCase() !== sceneId.value.trim().toUpperCase())) {
+      taskError.value = '未找到该专题下的监测任务，请核对任务编号和所属专题。'
+      return
+    }
     const scene = resolveWorkspaceSceneId(detail?.task.sceneCode || sceneId.value, detail?.task.sceneName)
-    const workflow = scene === 'land-supply-inspection' ? undefined : await getTaskWorkflow(taskId)
+    const workflow = isMonitorScene(detail?.task.sceneCode) || scene === 'land-supply-inspection' ? undefined : await getTaskWorkflow(taskId)
     if (version !== taskRequestVersion) return
     contextFlow.value = workflow
     backendTask.value = detail?.task
@@ -321,7 +337,7 @@ onMounted(() => void loadTaskContext())
     <main class="empty-body"><div class="empty-card"><h2>正在加载任务工作台…</h2></div></main>
   </div>
 
-  <div v-else-if="!taskError && task && isMonitorWorkspace && !reclamationWorkbenchAccess" class="workspace workspace-empty"><main class="empty-body"><div class="empty-card"><h2>正在核实监测权限或无权进入</h2><p>监测工作台仅对当前部门已配置的场景负责人开放。</p><button @click="returnToPrevious">返回</button></div></main></div>
+  <div v-else-if="!taskError && task && isMonitorWorkspace && !reclamationWorkbenchAccess" class="workspace workspace-empty"><main class="empty-body"><div class="empty-card"><h2>正在核实监测权限或无权进入</h2><p>监测工作台对系统管理员、任务所属部门管理员及场景负责人开放。</p><button @click="returnToPrevious">返回</button></div></main></div>
 
   <SupplyMonitoringWorkspace
     v-else-if="!taskError && task && (isMonitorWorkspace || isSupplyWorkspace)"
@@ -330,6 +346,7 @@ onMounted(() => void loadTaskContext())
     :task-name="task.name"
     :dept-id="backendTask?.deptId"
     :scene-code="backendTask?.sceneCode || sceneId"
+    @location="landLocation=$event"
   />
 
   <FarmlandFacilitiesWorkspace
@@ -394,7 +411,7 @@ onMounted(() => void loadTaskContext())
       </div>
     </main>
   </div>
-</div><WorkspaceToolBall v-if="route.params.taskId&&!taskError&&!isMonitorWorkspace&&!isSupplyWorkspace" :key="`${user.activeDeptId}:${route.params.taskId}`" :task-name="task?.name||landLocation?.taskName" :geometry="landLocation?.taskId===String(route.params.taskId)?landLocation.geometry:undefined" :task-id="String(route.params.taskId)" :dept-id="backendTask?.deptId||user.activeDeptId" /></div>
+</div><WorkspaceToolBall v-if="showWorkspaceToolBall" :key="`${user.activeDeptId}:${route.params.taskId}`" :task-name="task?.name||landLocation?.taskName" :geometry="landLocation?.taskId===String(route.params.taskId)?landLocation.geometry:undefined" :task-id="String(route.params.taskId)" :dept-id="backendTask?.deptId||landLocation?.deptId||user.activeDeptId" /></div>
 </template>
 
 <style scoped lang="scss">

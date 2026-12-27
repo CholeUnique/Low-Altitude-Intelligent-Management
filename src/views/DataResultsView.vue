@@ -1,57 +1,266 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import FilterActions from '@/components/FilterActions.vue'
 import CollectionPhotoMap from '@/components/collection/CollectionPhotoMap.vue'
+import { collectionMapScope, readCollectionMapCache, writeCollectionMapCache, type CollectionMapView } from '@/utils/collection-map-cache'
 import { useUserStore } from '@/stores/user'
-import { collectionMapScope, readCollectionMapCache, writeCollectionMapCache, clearCollectionMapCache, type CollectionMapView } from '@/utils/collection-map-cache'
-import { captureTime } from '@/utils/collection-photo-map'
-import { getFlightTaskMedia, getUavFlightTaskOptions, getUavMediaSummary, type UavFlightTaskOption } from '@/api/patrol'
-import { createCollectionMediaPager, type CollectionMediaEntry, type CollectionMediaFilter } from '@/utils/collection-media-pager'
+import { getUavFlightTaskOptions, getUavMediaSummary, type UavMediaSummary, type UavFlightTaskOption } from '@/api/patrol'
+import { getMediaClusters, getCollectionMediaPage, type RawPage, type ClusterResult, type MediaFilter, type MediaViewport } from '@/api/collection-media'
+import type { CollectionMediaEntry } from '@/utils/collection-media-pager'
 import type { FlightReviewMedia } from '@/api/flight-review'
 import { flightReviewFileApiPath } from '@/api/flight-review'
 import { apiClient, isMockMode } from '@/api/client'
 import { prepareTranscodedVideo, originalVideoUrl, type VideoPreparationState } from '@/utils/video-transcode'
 import type { LiveMediaItem } from '@/mocks/patrol-live'
 import SharedVideoPlayer from '@/workspace-components/spot-identification/SharedVideoPlayer.vue'
+import PhotoPreviewBar from '@/components/PhotoPreviewBar.vue'
 import PhotoLocationControl from '@/workspace-components/spot-identification/PhotoLocationControl.vue'
 
 const SrtInfoDialog = defineAsyncComponent(() => import('@/workspace-components/spot-identification/SrtInfoDialog.vue'))
 
-type DataTab = 'collection' | 'recognition'
 
-const props = withDefaults(defineProps<{ embedded?: boolean; activeTab?: DataTab }>(), { embedded: false, activeTab: 'collection' })
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const user=useUserStore()
-const mapView=ref<CollectionMapView>()
-let cacheScope='',restoringCache=false,cacheTime=0
-let autoMapTimer:ReturnType<typeof setTimeout>|undefined
-let previousViewport=''
-const keyword = ref('')
+const draftFilters = reactive({ keyword: '', mediaTypeFilter: '', taskFilter: '', timeFilter: '', deviceFilter: '' })
+const sessionScope = () => collectionMapScope(apiClient.defaults.baseURL || '/api')
+const restored = readCollectionMapCache(sessionScope())
+if (restored) Object.assign(draftFilters, restored.filters)
+let savedFilters = { ...draftFilters }
+const mapVersion = ref(0)
+const mapView = shallowRef<CollectionMapView | undefined>(restored?.view)
+function rememberView(view: CollectionMapView) {
+  mapView.value = view
+  writeCollectionMapCache(sessionScope(), { view, filters: savedFilters })
+}
 const mediaTypeFilter = ref('')
-const taskFilter = ref('')
-const timeFilter = ref('')
-const deviceFilter = ref('')
-const statusFilter = ref('')
-const draftFilters = reactive({ keyword: '', mediaTypeFilter: '', taskFilter: '', timeFilter: '', deviceFilter: '', statusFilter: '' })
-function applyFilters() { keyword.value = draftFilters.keyword; mediaTypeFilter.value = draftFilters.mediaTypeFilter; taskFilter.value = draftFilters.taskFilter; timeFilter.value = draftFilters.timeFilter; deviceFilter.value = draftFilters.deviceFilter; statusFilter.value = draftFilters.statusFilter; currentPage.value = 1 }
-function resetFilters() { Object.assign(draftFilters, { keyword: '', mediaTypeFilter: '', taskFilter: '', timeFilter: '', deviceFilter: '', statusFilter: '' }); applyFilters() }
-const loading = ref(false)
-const mediaScanLoading = ref(false)
-const summaryError = ref('')
-const error = ref('')
 const tasks = ref<UavFlightTaskOption[]>([])
-const total = ref(0)
-const mediaSummaryTotal = ref<number>()
-const photoSummaryTotal = ref<number>(),videoSummaryTotal = ref<number>()
+const taskError = ref('')
+const summaryError = ref('')
+const clusterError = ref('')
+const pageError = ref('')
+const summary = shallowRef<UavMediaSummary>()
+const clusterData = shallowRef<ClusterResult>()
 const filteredMedia = shallowRef<CollectionMediaEntry[]>([])
-const inventoryEntries=shallowRef<CollectionMediaEntry[]>([]),inventoryReady=ref(false),inventoryLoading=ref(false)
-/** 索引数量与素材统计不一致时的提示；不阻断页面。 */
-const inventoryCountNotice = ref('')
-let inventoryController:AbortController|undefined
-let inventoryFingerprint=''
-const hasMoreMedia = ref(true)
-const mediaCacheVersion = ref(0)
+const missingPhotoCount = ref<number>()
+const allMediaCount = ref<number>()
+// 只在当前筛选会话内复用，查询、重置、切换身份都会失效。
+const viewportCache = new Map<string, { expires: number; result: ClusterResult }>()
+type RecordPage = { entries: CollectionMediaEntry[]; total: number }
+function newGridCache() {
+  return {
+    expires: Date.now() + 30000,
+    skippedFiles: new Set<number>(),
+    mixedPages: new Map<string, RawPage>(),
+    pages: new Map<number, RecordPage>(),
+  }
+}
+const recentGrids = new Map<string, ReturnType<typeof newGridCache>>()
+let grid = newGridCache()
+const pageSize = 20
 const currentPage = ref(1)
-const pageSize = ref(40)
+const pageTotal = ref(0)
+const pageLoading = ref(false)
+const clusterLoading = ref(false)
+const recordScope = ref('')
+const missingCount = computed(() => {
+  if (missingPhotoCount.value != null) return missingPhotoCount.value
+  return mediaTypeFilter.value ? clusterData.value?.unlocatedCount : undefined
+})
+const selectedIndex = ref(0)
+let applied: MediaFilter = {}
+let viewport: MediaViewport | undefined
+let mapTimer: ReturnType<typeof setTimeout> | undefined
+let summaryRequest: AbortController | undefined
+let clusterRequest: AbortController | undefined
+let pageRequest: AbortController | undefined
+
+function applyFilters() {
+  recentGrids.clear()
+  viewportCache.clear()
+  const { keyword, deviceFilter, taskFilter, timeFilter } = draftFilters
+  savedFilters = { ...draftFilters }
+  writeCollectionMapCache(sessionScope(), { view: mapView.value, filters: savedFilters })
+  mediaTypeFilter.value = draftFilters.mediaTypeFilter
+  const start = new Date(Date.now() - Number(timeFilter) * 86400000)
+  applied = {
+    deptId: user.activeDeptId || undefined,
+    keyword: keyword.trim() || undefined,
+    mediaType: mediaTypeFilter.value === 'video' ? 'VIDEO' : mediaTypeFilter.value === 'image' ? 'PHOTO' : undefined,
+    droneSn: deviceFilter || undefined, taskId: taskFilter || undefined,
+    startTime: timeFilter ? new Date(start.getTime() - start.getTimezoneOffset() * 60000).toISOString().slice(0, 19) : undefined,
+    previewableOnly: true,
+  }
+  closePreview()
+  allMediaCount.value = undefined
+  summary.value = undefined
+  clusterData.value = undefined
+  void loadSummary()
+  void loadClusters()
+  selectScope('')
+}
+function resetFilters() {
+  Object.assign(draftFilters, { keyword: '', mediaTypeFilter: '', taskFilter: '', timeFilter: '', deviceFilter: '' })
+  applyFilters()
+}
+async function loadSummary() {
+  summaryRequest?.abort()
+  const { signal } = summaryRequest = new AbortController()
+  missingPhotoCount.value = undefined
+  if (!applied.mediaType) {
+    // 全部类型的聚合数含伴随文件，单独取无定位照片统计，不遍历素材。
+    void getUavMediaSummary(applied.deptId, { ...applied, mediaType: 'PHOTO', hasLocation: false }, signal)
+      .then(result => { if (!signal.aborted && missingPhotoCount.value == null) missingPhotoCount.value = result.unlocatedCount ?? result.totalCount })
+      .catch(() => { /* 统计不可用时仍允许打开分页列表 */ })
+  }
+  summaryError.value = ''
+  try {
+    const result = await getUavMediaSummary(applied.deptId, applied, signal)
+    if (!signal.aborted) summary.value = result
+  } catch {
+    if (!signal.aborted) summaryError.value = '素材统计读取失败'
+  }
+}
+function updateViewport(bounds: MediaViewport) {
+  viewport = bounds
+  clearTimeout(mapTimer)
+  clusterRequest?.abort()
+  const hit = viewportCache.get(JSON.stringify(bounds))
+  if (hit && hit.expires > Date.now()) {
+    clusterData.value = { ...hit.result }
+    clusterLoading.value = false
+    clusterError.value = ''
+    return
+  }
+  mapTimer = setTimeout(loadClusters, 150)
+}
+async function loadClusters() {
+  clearTimeout(mapTimer)
+  clusterRequest?.abort()
+  if (!viewport) { clusterLoading.value = false; return }
+  const key = JSON.stringify(viewport)
+  const { signal } = clusterRequest = new AbortController()
+  clusterLoading.value = true
+  clusterError.value = ''
+  try {
+    const data = await getMediaClusters({ ...applied, ...viewport }, signal)
+    if (signal.aborted) return
+    clusterData.value = data
+    viewportCache.delete(key)
+    if (viewportCache.size >= 5) viewportCache.delete(viewportCache.keys().next().value!)
+    viewportCache.set(key, { result: data, expires: Date.now() + 15000 })
+  } catch (reason) {
+    if (!signal.aborted) {
+      clusterData.value = undefined
+      clusterError.value = reason instanceof Error ? reason.message : '地图聚合读取失败'
+    }
+  } finally {
+    if (!signal.aborted) clusterLoading.value = false
+  }
+}
+// 空字符串为全部成果，missing 单独查询无定位记录，其他值为服务端网格 ID。
+function selectScope(scope: string) {
+  const hit = recentGrids.get(scope)
+  grid = hit && hit.expires > Date.now() ? hit : newGridCache()
+  if (scope && scope !== 'missing') {
+    recentGrids.delete(scope)
+    if (recentGrids.size >= 8) recentGrids.delete(recentGrids.keys().next().value!)
+    recentGrids.set(scope, grid)
+  }
+  recordScope.value = scope
+  currentPage.value = 1
+  pageTotal.value = 0
+  selectedIndex.value = 0
+  filteredMedia.value = []
+  void loadPage(1)
+}
+const photoExtensions = new Set(['JPG', 'JPEG', 'PNG', 'WEBP', 'GIF', 'BMP', 'TIF', 'TIFF', 'HEIC', 'HEIF', 'AVIF'])
+const videoExtensions = new Set(['MP4', 'MOV', 'M4V', 'AVI', 'MKV', 'WEBM', 'MPG', 'MPEG', 'TS', 'MTS', 'M2TS', 'WMV', 'FLV', '3GP'])
+async function filteredPage(scope: string, pageNum: number, signal: AbortSignal) {
+  const { skippedFiles, mixedPages } = grid
+  const mediaType = applied.mediaType ?? (scope === 'missing' ? 'PHOTO' : undefined)
+  const spatial = scope === 'missing' ? { hasLocation: false } : scope ? { clusterId: scope } : {}
+  // 服务端先筛照片和视频。若仍混入辅助文件，只记录其原始位置，按需补齐当前页。
+  let offset = (pageNum - 1) * pageSize
+  for (const skipped of [...skippedFiles].sort((a, b) => a - b)) {
+    if (skipped > offset) break
+    offset++
+  }
+  const entries: CollectionMediaEntry[] = []
+  let total: number
+  // 防止接口忽略类型条件时一次遍历整个素材库。
+  let remainingRequests = 16
+  do {
+    if (!remainingRequests--) throw new Error('素材筛选返回过多无效文件，请检查服务端类型筛选。')
+    const rawPage = Math.floor(offset / pageSize) + 1
+    const data = await getCollectionMediaPage({
+      ...applied, ...spatial, mediaType, pageNum: rawPage, pageSize,
+    }, signal, mixedPages)
+    signal.throwIfAborted()
+    total = data.total
+    const start = offset % pageSize
+    if (start >= data.entries.length) break
+    for (const item of data.entries.slice(start)) {
+      const ext = mediaExtension(item.media)
+      const video = videoExtensions.has(ext)
+      if ((mediaType !== 'PHOTO' && video) || (mediaType !== 'VIDEO' && photoExtensions.has(ext))) {
+        if (video) item.media.mediaType = '10'
+        entries.push(item)
+      }
+      else skippedFiles.add(offset)
+      offset++
+      if (entries.length === pageSize) break
+    }
+  } while (entries.length < pageSize && offset < total)
+  return { entries, total: Math.max(0, total - skippedFiles.size) }
+}
+let retryPage = 1
+async function loadPage(pageNum: number, index = 0, fromPreview = false): Promise<boolean> {
+  pageRequest?.abort()
+  const { signal } = pageRequest = new AbortController()
+  pageLoading.value = true
+  pageError.value = ''
+  const scope = recordScope.value
+  try {
+    if (grid.expires <= Date.now()) {
+      grid = newGridCache()
+      if (recentGrids.has(scope)) recentGrids.set(scope, grid)
+    }
+    const cached = grid.pages.get(pageNum)
+    const data = cached ?? await filteredPage(scope, pageNum, signal)
+    if (signal.aborted) return false
+    if (!cached && scope && scope !== 'missing') {
+      if (grid.pages.size >= 4) grid.pages.delete(grid.pages.keys().next().value!)
+      grid.pages.set(pageNum, data)
+    }
+    const last = Math.max(1, Math.ceil(data.total / pageSize))
+    if (pageNum > last && !fromPreview) return loadPage(last)
+    if (fromPreview && !data.entries[index]) throw new Error('素材列表已变化，请返回列表刷新。')
+    filteredMedia.value = data.entries
+    currentPage.value = pageNum
+    pageTotal.value = data.total
+    if (!scope) allMediaCount.value = data.total
+    if (scope === 'missing' && applied.mediaType !== 'VIDEO') missingPhotoCount.value = data.total
+    selectedIndex.value = index
+    return true
+  } catch (reason) {
+    if (!signal.aborted) {
+      if (fromPreview) throw reason
+      retryPage = pageNum
+      pageError.value = reason instanceof Error ? reason.message : '素材分页读取失败'
+    }
+    return false
+  } finally {
+    if (!signal.aborted) pageLoading.value = false
+  }
+}
+function selectRecord(index: number) {
+  if (pageLoading.value) return
+  const absolute = (currentPage.value - 1) * pageSize + index
+  if (absolute < 0 || absolute >= pageTotal.value) return
+  if (index >= 0 && index < filteredMedia.value.length) selectedIndex.value = index
+  else void loadPage(Math.floor(absolute / pageSize) + 1, absolute % pageSize)
+}
+
 const previewMedia = ref<LiveMediaItem>()
 const previewTask = ref<UavFlightTaskOption>()
 const previewItems = ref<CollectionMediaEntry[]>([])
@@ -91,38 +300,18 @@ let previewDragOriginX = 0
 let previewDragOriginY = 0
 let videoLoadTimer: number | undefined
 let loadVersion = 0
-let queryVersion = 0
 let previewVersion = 0
-let filterTimer: ReturnType<typeof setTimeout> | undefined
-let pager: ReturnType<typeof createCollectionMediaPager> | undefined
-let previewFilter: CollectionMediaFilter | undefined
 
 const deviceOptions = computed(() => [...new Map(tasks.value.filter(item => item.droneSn).map(item => [item.droneSn!, { sn: item.droneSn!, name: item.deviceName }] as const)).values()])
 const taskOptions = computed(() => [...new Map(tasks.value.map((item) => [item.id, item.name])).entries()])
-function currentFilter(): CollectionMediaFilter {
-  const query = keyword.value.trim().toLowerCase()
-  const cutoff = timeFilter.value ? Date.now() - Number(timeFilter.value) * 86400000 : 0
-  const selectedTask = taskFilter.value
-  const selectedDevice = deviceFilter.value
-  const selectedType = mediaTypeFilter.value
-  return {
-    droneSn: selectedDevice || undefined,
-    mediaType: selectedType === 'video' ? 'VIDEO' : selectedType === 'image' ? 'PHOTO' : undefined,
-    task: task => !selectedTask || task.id === selectedTask,
-    media: (media, task) => {
-      if (selectedType === 'image' ? !isPhotoMedia(media) : selectedType === 'video' ? !isVideoMedia(media) : !isAerialMedia(media)) return false
-      const taskMatches = `${task.name}${task.waylineName}${task.deviceName}${task.id}`.toLowerCase().includes(query)
-      if (query && !taskMatches && !media.name.toLowerCase().includes(query)) return false
-      return !cutoff || mediaTimestamp(media, task) >= cutoff
-    },
-  }
-}
-const deviceCount = computed(() => deviceOptions.value.length)
-const mapSummaryTotal=computed(()=>{
-  // A department total cannot be relabelled as a keyword/task/date subset count.
-  if(keyword.value||taskFilter.value||timeFilter.value||deviceFilter.value||statusFilter.value)return hasMoreMedia.value?undefined:filteredMedia.value.length
-  return mediaTypeFilter.value==='image'?photoSummaryTotal.value:mediaTypeFilter.value==='video'?videoSummaryTotal.value:mediaSummaryTotal.value
+const mediaSummaryTotal = computed(() => {
+  if (allMediaCount.value != null) return allMediaCount.value
+  const stats = summary.value
+  if (mediaTypeFilter.value) return stats?.totalCount ?? clusterData.value?.totalCount
+  if (stats?.photoCount != null && stats.videoCount != null) return stats.photoCount + stats.videoCount
+  return undefined
 })
+const previewPosition = computed(() => (currentPage.value - 1) * pageSize + previewIndex.value + 1)
 const previewImageStyle = computed(() => ({
   transform: `translate3d(${previewOffsetX.value}px, ${previewOffsetY.value}px, 0) scale(${previewScale.value})`,
 }))
@@ -136,9 +325,7 @@ function toReviewMedia(media: LiveMediaItem, task: UavFlightTaskOption): FlightR
     longitude: media.longitude, latitude: media.latitude }
 }
 function taskReviewMedia(task: UavFlightTaskOption) {
-  void mediaCacheVersion.value
-  if(inventoryReady.value)return inventoryEntries.value.filter(entry=>entry.task.id===task.id).map(entry=>toReviewMedia(entry.media,entry.task))
-  return (pager?.taskMedia(task.id, previewFilter?.droneSn, previewFilter?.mediaType) || []).map(media => toReviewMedia(media, task))
+  return filteredMedia.value.filter(entry => entry.task.id === task.id).map(entry => toReviewMedia(entry.media,entry.task))
 }
 function openSrtInfo(media: LiveMediaItem, task: UavFlightTaskOption) {
   if (!isVideoMedia(media)) return
@@ -151,95 +338,7 @@ function mediaExtension(media: LiveMediaItem) {
 }
 function isVideoMedia(media: LiveMediaItem) {
   const declaredType = String(media.mediaType || '').toUpperCase()
-  return declaredType === '10' || ['MP4', 'MOV', 'M4V', 'AVI', 'MKV', 'WEBM'].includes(mediaExtension(media)) || declaredType.includes('VIDEO')
-}
-function isPhotoMedia(media: LiveMediaItem) {
-  if (isVideoMedia(media)) return false
-  const extension = mediaExtension(media)
-  if (extension) return ['JPG', 'JPEG', 'PNG', 'WEBP', 'BMP', 'TIF', 'TIFF', 'HEIC', 'HEIF'].includes(extension)
-  const type = String(media.mediaType || '').trim().toUpperCase()
-  return type === 'PHOTO' || type === 'IMAGE' || type.startsWith('IMAGE/')
-}
-function isAerialMedia(media: LiveMediaItem) {
-  return isVideoMedia(media) || isPhotoMedia(media)
-}
-async function loadSummary(version: number) {
-  try {
-    const summary = await getUavMediaSummary()
-    if (version !== loadVersion) return
-    if (summary.photoCount === undefined || summary.videoCount === undefined) throw new Error('素材统计暂未提供')
-    mediaSummaryTotal.value = summary.photoCount + summary.videoCount
-    photoSummaryTotal.value=summary.photoCount;videoSummaryTotal.value=summary.videoCount
-    saveMapCache()
-    if(tasks.value.length)void prepareInventory()
-  } catch {
-    if (version === loadVersion) summaryError.value = '素材统计暂时无法读取'
-  }
-}
-function applyInventoryFilter(){
-  const filter=currentFilter()
-  filteredMedia.value=inventoryEntries.value.filter(entry=>filter.task(entry.task)&&(!filter.droneSn||entry.task.droneSn===filter.droneSn)&&filter.media(entry.media,entry.task))
-  hasMoreMedia.value=false;mediaCacheVersion.value++
-}
-async function prepareInventory(){
-  if(isMockMode()||!tasks.value.length||mediaSummaryTotal.value===undefined)return
-  const fingerprint=JSON.stringify([cacheScope,mediaSummaryTotal.value,tasks.value.map(task=>[task.id,task.status,task.createTime])])
-  if(fingerprint===inventoryFingerprint&&(inventoryLoading.value||inventoryReady.value))return
-  inventoryController?.abort()
-  const controller=new AbortController(),version=loadVersion,scope=cacheScope
-  inventoryController=controller;inventoryFingerprint=fingerprint;inventoryLoading.value=true;inventoryReady.value=false
-  clearTimeout(autoMapTimer)
-  try{
-    const {loadCollectionInventory}=await import('@/utils/collection-inventory')
-    const entries=await loadCollectionInventory({scope,tasks:tasks.value,total:mediaSummaryTotal.value,signal:controller.signal,request:getFlightTaskMedia})
-    if(controller.signal.aborted||version!==loadVersion||scope!==cacheScope)return
-    // 索引来自“按任务逐个读取素材”，统计来自 media-summary，两者口径本就不同：
-    // 统计不含 other 类型；任务分页按部门级联排除；已清理/未下载素材在两边处理也不同。
-    // 因此数量不一致只作为提示，不能阻断整页——索引本身已通过分页完整性校验。
-    const aerial=entries.filter(entry=>isAerialMedia(entry.media))
-    inventoryCountNotice.value=aerial.length===mediaSummaryTotal.value
-      ? ''
-      : `位置索引 ${aerial.length} 项与素材统计 ${mediaSummaryTotal.value} 项不一致（任务排除范围或素材类型口径不同），地图按已读取的 ${aerial.length} 项索引展示。`
-    inventoryEntries.value=entries.sort((a,b)=>captureTime(b)-captureTime(a))
-    inventoryReady.value=true;queryVersion++;mediaScanLoading.value=false;clearTimeout(autoMapTimer);error.value=''
-    applyInventoryFilter();saveMapCache()
-  }catch(reason){
-    if(!controller.signal.aborted&&version===loadVersion)error.value=reason instanceof Error?reason.message:'完整成果位置索引读取失败'
-    controller.abort()
-  }finally{if(inventoryController===controller)inventoryLoading.value=false}
-}
-function saveMapCache(){
- if(!pager||!cacheScope||cacheScope!==collectionMapScope(apiClient.defaults.baseURL||'/api'))return
- // The complete metadata lives in IndexedDB. Session storage only holds a small
- // first-frame sample plus UI state, so saving a pan never serializes 70k records.
- writeCollectionMapCache(cacheScope,{time:cacheTime||Date.now(),tasks:tasks.value,total:total.value,summary:mediaSummaryTotal.value,photoCount:photoSummaryTotal.value,videoCount:videoSummaryTotal.value,entries:inventoryReady.value?filteredMedia.value.slice(0,200):filteredMedia.value,more:inventoryReady.value?true:hasMoreMedia.value,pager:inventoryReady.value?[]:pager.snapshot(),filters:{keyword:keyword.value,mediaTypeFilter:mediaTypeFilter.value,taskFilter:taskFilter.value,timeFilter:timeFilter.value,deviceFilter:deviceFilter.value,statusFilter:statusFilter.value},view:mapView.value})
-}
-function rememberMapView(view:CollectionMapView){
- mapView.value=view;saveMapCache()
- const viewport=`${view.zoom}:${view.center[0].toFixed(4)}:${view.center[1].toFixed(4)}`
- const moved=!!previousViewport&&previousViewport!==viewport;previousViewport=viewport
- if(!moved||view.zoom<14||!hasMoreMedia.value||mediaScanLoading.value||inventoryLoading.value||props.activeTab!=='collection')return
- clearTimeout(autoMapTimer)
- autoMapTimer=setTimeout(()=>{if(!mediaScanLoading.value&&hasMoreMedia.value&&props.activeTab==='collection')void scanCollectionMap()},350)
-}
-async function scanCollectionMap() {
- if(inventoryReady.value){applyInventoryFilter();return}
- if(inventoryFingerprint&&!inventoryLoading.value&&!inventoryReady.value&&!isMockMode())void prepareInventory()
- if(!pager||props.activeTab!=='collection'||mediaScanLoading.value)return
- const currentPager=pager,version=++queryVersion,filter=currentFilter(),scope=cacheScope
- mediaScanLoading.value=true;error.value=''
- try{
-   const result=await currentPager.readUntil(filteredMedia.value.length+200,filter,()=>version===queryVersion&&scope===collectionMapScope(apiClient.defaults.baseURL||'/api')&&props.activeTab==='collection',undefined,2)
-   if(result&&version===queryVersion){filteredMedia.value=[...result.entries].sort((a,b)=>captureTime(b)-captureTime(a));hasMoreMedia.value=result.hasMore;mediaCacheVersion.value++;cacheTime=Date.now();saveMapCache()}
- }catch(reason){if(version===queryVersion)error.value=reason instanceof Error?reason.message:'地图成果读取失败'}
- finally{if(version===queryVersion){mediaScanLoading.value=false
-   // Empty bounded batches must continue automatically (e.g. tasks containing photos only
-   // while VIDEO is selected). Stop on a match/error; never require a load-more button.
-   if(!error.value&&(!inventoryLoading.value||mediaTypeFilter.value==='video')&&(!filteredMedia.value.length||mediaTypeFilter.value==='video')&&hasMoreMedia.value&&props.activeTab==='collection'){
-     clearTimeout(autoMapTimer)
-     autoMapTimer=setTimeout(()=>{if(version===queryVersion&&!mediaScanLoading.value)void scanCollectionMap()},350)
-   }
- }}
+  return declaredType === '10' || videoExtensions.has(mediaExtension(media)) || declaredType.includes('VIDEO')
 }
 function localMediaUrl(media: LiveMediaItem) {
   if (!media.localFileUrl) return ''
@@ -253,7 +352,7 @@ function localMediaUrl(media: LiveMediaItem) {
     return url.href
   } catch { return '' }
 }
-function localThumbnailUrl(media: LiveMediaItem) {
+function localThumbnailUrl(media: Pick<LiveMediaItem, 'id' | 'localThumbnailUrl'>) {
   if (!media.localThumbnailUrl) return ''
   try {
     const path = new URL(media.localThumbnailUrl, window.location.origin).pathname.replace(/^\/api(?=\/v1\/uav\/media\/thumb\/)/, '')
@@ -266,7 +365,12 @@ function localThumbnailUrl(media: LiveMediaItem) {
     return url.href
   } catch { return '' }
 }
-function mediaSource(media: LiveMediaItem) { return localThumbnailUrl(media) || media.thumbnail || localMediaUrl(media) || media.originalUrl || '' }
+function mediaSource(media: LiveMediaItem) {
+  // 缩略图缺失时也不能把原视频或整页原图作为列表封面下载。
+  return localThumbnailUrl(media) || media.thumbnail || (media.localFileUrl && !isVideoMedia(media)
+    ? localThumbnailUrl({ id: media.id, localThumbnailUrl: '/api/v1/uav/media/thumb/' + media.id })
+    : '')
+}
 function videoSource(media: LiveMediaItem) { return localMediaUrl(media) || media.originalUrl || '' }
 function videoDownloadUrl(media: LiveMediaItem) {
   if (isMockMode()) return videoSource(media)
@@ -283,12 +387,6 @@ function mediaCacheHint(media?: LiveMediaItem) {
   if (media.downloadStatus === 3) return '后端缓存原文件失败'
   if (media.downloadStatus === 0) return '后端尚未缓存原文件'
   return ''
-}
-function mediaTimestamp(media: LiveMediaItem, task: UavFlightTaskOption) {
-  const captured = Date.parse((media.capturedAt || '').replace(' ', 'T'))
-  if (Number.isFinite(captured)) return captured
-  const created = Date.parse(task.createTime.replace(' ', 'T'))
-  return Number.isFinite(created) ? created : 0
 }
 function resetPreviewTransform() {
   previewScale.value = 1
@@ -340,13 +438,16 @@ async function startVideoPlayback(media: LiveMediaItem, forceTranscode = false) 
   }
 }
 function openMedia(media: LiveMediaItem, task: UavFlightTaskOption, items: CollectionMediaEntry[]) {
-  if (!media.originalUrl && !media.thumbnail && !media.localFileUrl && !media.transcodeFileUrl) return
+  if (!media.originalUrl && !media.thumbnail && !media.localFileUrl && !media.transcodeFileUrl) {
+    previewNotice.value = '当前素材没有可用的预览地址。'
+    return
+  }
   previewVersion++
-  previewFilter = currentFilter()
   previewSwitching.value = false
   previewNotice.value = ''
-  previewItems.value = items.filter(({ media: item }) => item.originalUrl || item.thumbnail || item.localFileUrl || item.transcodeFileUrl)
+  previewItems.value = items
   previewIndex.value = previewItems.value.findIndex((item) => item.task.id === task.id && item.media.id === media.id)
+  selectedIndex.value = previewIndex.value
   const entry = previewItems.value[previewIndex.value]
   previewMedia.value = entry?.media || media
   previewTask.value = entry?.task || task
@@ -356,9 +457,9 @@ function openMedia(media: LiveMediaItem, task: UavFlightTaskOption, items: Colle
 }
 function closePreview() {
   previewVersion++
+  if (previewSwitching.value) { pageRequest?.abort(); pageLoading.value = false }
   previewSwitching.value = false
   previewNotice.value = ''
-  previewFilter = undefined
   srtContext.value = undefined
   previewMedia.value = undefined
   previewTask.value = undefined
@@ -370,15 +471,22 @@ function closePreview() {
 async function switchPreview(step: number) {
   if (!previewItems.value.length || previewSwitching.value) return
   const version = previewVersion
-  const query = queryVersion
-  const active = () => version === previewVersion && query === queryVersion
-  let index = previewIndex.value + step
-  if (index < 0) { previewNotice.value = '已经是第一条素材'; return }
+  const active = () => version === previewVersion
+  const absolute = previewPosition.value - 1 + step
+  if (absolute < 0 || absolute >= pageTotal.value) {
+    previewNotice.value = absolute < 0 ? '已经是第一条素材' : '已经是最后一条素材'
+    return
+  }
   previewSwitching.value = true
   previewNotice.value = ''
   try {
-    if(index >= previewItems.value.length && hasMoreMedia.value){previewNotice.value=mediaScanLoading.value?'更多成果正在读取，请稍后再切换':'尚有未读取成果，请返回地图重试读取';return}
-    if (!active()) return
+    const page = Math.floor(absolute / pageSize) + 1
+    const index = absolute % pageSize
+    if (page !== currentPage.value) {
+      if (!await loadPage(page, index, true) || !active()) return
+      previewItems.value = filteredMedia.value
+    }
+    selectedIndex.value = index
     const entry = previewItems.value[index]
     if (!entry) { previewNotice.value = '已经是最后一条可预览素材'; return }
     previewIndex.value = index
@@ -394,13 +502,6 @@ async function switchPreview(step: number) {
     if (version === previewVersion) previewSwitching.value = false
   }
 }
-watch(filteredMedia,entries=>{
-  if(!previewMedia.value||!previewTask.value)return
-  const key=`${previewTask.value.id}:${previewMedia.value.id}`
-  const items=entries.filter(({media})=>media.originalUrl||media.thumbnail||media.localFileUrl||media.transcodeFileUrl)
-  const index=items.findIndex(({media,task})=>`${task.id}:${media.id}`===key)
-  if(index>=0){previewItems.value=items;previewIndex.value=index}
-})
 function markVideoReady() {
   window.clearTimeout(videoLoadTimer)
   videoPlaybackReady.value = true
@@ -440,8 +541,9 @@ function zoomPreview(event: WheelEvent) {
   const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15
   const nextScale = Math.min(8, Math.max(1, oldScale * factor))
   if (nextScale === oldScale) return
-  const relativeX = event.clientX - window.innerWidth / 2
-  const relativeY = event.clientY - window.innerHeight / 2
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const relativeX = event.clientX - bounds.left - bounds.width / 2
+  const relativeY = event.clientY - bounds.top - bounds.height / 2
   previewOffsetX.value = relativeX - (relativeX - previewOffsetX.value) * (nextScale / oldScale)
   previewOffsetY.value = relativeY - (relativeY - previewOffsetY.value) * (nextScale / oldScale)
   previewScale.value = nextScale
@@ -478,147 +580,93 @@ function handlePreviewKey(event: KeyboardEvent) {
   else return
   event.preventDefault()
 }
-async function loadTasks(force=false) {
-  const scope=collectionMapScope(apiClient.defaults.baseURL||'/api')
-  if(scope!==cacheScope){inventoryController?.abort();inventoryFingerprint='';inventoryReady.value=false;inventoryLoading.value=false;inventoryEntries.value=[]}
-  if(force)clearCollectionMapCache(scope)
-  const cached=force?undefined:readCollectionMapCache(scope)
-  cacheScope=scope
-  if(cached){
-    restoringCache=true
-    closePreview();tasks.value=cached.tasks;total.value=cached.total;mediaSummaryTotal.value=cached.summary;filteredMedia.value=cached.entries;hasMoreMedia.value=cached.more;mapView.value=cached.view;cacheTime=cached.time
-    photoSummaryTotal.value=cached.photoCount;videoSummaryTotal.value=cached.videoCount
-    pager=createCollectionMediaPager(tasks.value,getFlightTaskMedia,200);pager.restore(cached.pager)
-    keyword.value=cached.filters.keyword||'';mediaTypeFilter.value=cached.filters.mediaTypeFilter||'';taskFilter.value=cached.filters.taskFilter||'';timeFilter.value=cached.filters.timeFilter||'';deviceFilter.value=cached.filters.deviceFilter||'';statusFilter.value=cached.filters.statusFilter||''
-    Object.assign(draftFilters,cached.filters);loading.value=false;mediaScanLoading.value=false;void loadSummary(++loadVersion);await nextTick();restoringCache=false
-    if((!filteredMedia.value.length||mediaTypeFilter.value==='video')&&hasMoreMedia.value)void scanCollectionMap()
-    if(mediaSummaryTotal.value!==undefined)void prepareInventory()
-    return
-  }
-  mapView.value=undefined;previousViewport='';cacheTime=0
-  closePreview()
+async function loadTasks() {
   const version = ++loadVersion
-  queryVersion++
-  clearTimeout(filterTimer)
-  pager = undefined
-  loading.value = true
-  mediaScanLoading.value = false
-  filteredMedia.value = []
-  hasMoreMedia.value = true
-  currentPage.value = 1
-  mediaSummaryTotal.value = undefined
-  photoSummaryTotal.value=undefined;videoSummaryTotal.value=undefined
-  inventoryController?.abort();inventoryFingerprint='';inventoryReady.value=false;inventoryLoading.value=false;inventoryEntries.value=[]
-  summaryError.value = ''
-  error.value = ''
-  void loadSummary(version)
+  taskError.value = ''
   try {
-    const result = await getUavFlightTaskOptions({ pageNum: 1, pageSize: 200 })
+    const result = await getUavFlightTaskOptions({ pageNum: 1, pageSize: 200, deptId: user.activeDeptId || undefined })
     if (version !== loadVersion) return
     const taskList = [...result.list]
-    // 下拉选项只读取任务元信息，不提前请求这些任务的素材。
     for (let pageNum = 2; taskList.length < result.total; pageNum++) {
-      const next = await getUavFlightTaskOptions({ pageNum, pageSize: 200 })
+      const next = await getUavFlightTaskOptions({ pageNum, pageSize: 200, deptId: user.activeDeptId || undefined })
       if (version !== loadVersion) return
-      if (!next.list.length) throw new Error('任务列表读取不完整，请重试')
       const known = new Set(taskList.map(task => task.id))
       const added = next.list.filter(task => !known.has(task.id))
       if (!added.length) throw new Error('任务分页未返回新的记录，请重试')
       taskList.push(...added)
     }
-    tasks.value = [...new Map(taskList.map(task => [task.id, task])).values()].sort((a,b)=>Date.parse(b.createTime.replace(' ','T'))-Date.parse(a.createTime.replace(' ','T')))
-    total.value = result.total
-    pager = createCollectionMediaPager(tasks.value, getFlightTaskMedia, 200)
-    await scanCollectionMap()
-    if(mediaSummaryTotal.value!==undefined)void prepareInventory()
-  } catch (reason) {
-    if (version !== loadVersion) return
-    tasks.value = []
-    total.value = 0
-    error.value = reason instanceof Error ? reason.message : '采集任务读取失败'
-  } finally {
-    if (version === loadVersion) loading.value = false
+    tasks.value = taskList
+  } catch {
+    if (version === loadVersion) taskError.value = '采集任务选项读取失败'
   }
 }
-
-watch([keyword, mediaTypeFilter, taskFilter, timeFilter, deviceFilter, statusFilter, pageSize], (next, previous) => {
-  if(restoringCache)return
-  closePreview()
-  queryVersion++
-  mediaScanLoading.value=false
-  clearTimeout(filterTimer)
-  filteredMedia.value = []
-  mapView.value=undefined
-  previousViewport=''
-  clearTimeout(autoMapTimer)
-  hasMoreMedia.value = true
-  currentPage.value = 1
-  if(inventoryReady.value){applyInventoryFilter();return}
-  if (!pager) return
-  if (next[0] !== previous[0]) filterTimer = setTimeout(() => { void scanCollectionMap() }, 300)
-  else void scanCollectionMap()
+function retryData() {
+  if (taskError.value) void loadTasks()
+  if (summaryError.value) void loadSummary()
+  if (clusterError.value) void loadClusters()
+  if (pageError.value) void loadPage(retryPage)
+}
+watch(() => [user.currentUser?.id, user.activeDeptId, user.token], () => {
+  tasks.value = []
+  mapVersion.value++
+  viewport = undefined
+  mapView.value = undefined
+  resetFilters()
+  void loadTasks()
 })
-watch(() => props.activeTab, (tab) => {
-  if (tab !== 'collection') {
-    closePreview()
-    queryVersion++
-    clearTimeout(filterTimer)
-    clearTimeout(autoMapTimer)
-    mediaScanLoading.value = false
-    return
-  }
-  if (!tasks.value.length && !loading.value) void loadTasks()
-  else if(!inventoryReady.value)void prepareInventory()
-  // Returning to this tab restores existing data without a request.
-})
-watch(()=>[user.currentUser?.id,user.activeDeptId,user.token],()=>{queryVersion++;loadVersion++;closePreview();pager=undefined;filteredMedia.value=[];tasks.value=[];if(props.activeTab==='collection')void loadTasks()})
 onMounted(() => {
   window.addEventListener('keydown', handlePreviewKey)
-  if(props.activeTab==='collection')void loadTasks()
+  applyFilters()
+  void loadTasks()
 })
 onBeforeUnmount(() => {
-  inventoryController?.abort()
-  saveMapCache()
-  loadVersion += 1
-  queryVersion++
+  loadVersion++
   previewVersion++
-  clearTimeout(filterTimer)
-  clearTimeout(autoMapTimer)
+  clearTimeout(mapTimer)
+  summaryRequest?.abort()
+  clusterRequest?.abort()
+  pageRequest?.abort()
   videoTranscodeAbort?.abort()
   window.clearTimeout(videoLoadTimer)
   window.removeEventListener('keydown', handlePreviewKey)
 })
+
 </script>
 
 <template>
   <div class="results-page" :class="{ embedded: props.embedded }">
 
     <main>
-      <section v-if="props.activeTab === 'collection'" class="collection-page">
+      <section class="collection-page">
         <header class="collection-heading">
           <div class="summary-strip">
-            <div class="summary-card total-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="17" rx="2" /><path d="M9 3v3h6V3M8 11h3m-3 4h3m3-4h3m-3 4h3" /></svg></i><span><small>采集任务总数</small><strong><b>{{ total || tasks.length }}</b><em>个</em></strong><p>当前已接入的飞行采集任务</p></span></div>
-            <div class="summary-card image-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="15" height="15" rx="2" /><path d="M18 18v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h1" /><circle cx="16.5" cy="7.5" r="1.2" /><path d="m7 16 3.3-3.4 2.5 2 2.1-2.2L19 16" /></svg></i><span><small>素材总数</small><strong><b>{{ mediaSummaryTotal ?? '—' }}</b><em v-if="mediaSummaryTotal !== undefined">项</em></strong><p>{{ summaryError || '全部图片与视频素材' }}</p></span></div>
-            <div class="summary-card device-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="2" /><circle cx="19" cy="5" r="2" /><circle cx="5" cy="19" r="2" /><circle cx="19" cy="19" r="2" /><path d="m6.5 6.5 4 4m7-4-4 4m-7 7 4-4m7 4-4-4" /><rect x="10" y="10" width="4" height="4" rx="1" /></svg></i><span><small>采集设备</small><strong><b>{{ deviceCount }}</b><em>台</em></strong><p>参与数据采集的设备数量</p></span></div>
-            <div class="summary-card complete-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l3 3v15H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" /><path d="M15 3v4h3M8 11h7m-7 4h7m-7 4h5" /></svg></i><span><small title="当前部门全部图片与视频成果总数，不随地图分批加载改变">已载入成果</small><strong><b>{{ mediaSummaryTotal ?? '—' }}</b><em v-if="mediaSummaryTotal !== undefined">项</em></strong><p>全部成果，地图按层级逐步显示</p></span></div>
+            <div class="summary-card total-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="17" rx="2" /><path d="M9 3v3h6V3M8 11h3m-3 4h3m3-4h3m-3 4h3" /></svg></i><span><small>采集任务总数</small><strong><b>{{ summary?.taskCount ?? '—' }}</b><em>个</em></strong><p>当前已接入的飞行采集任务</p></span></div>
+            <div class="summary-card image-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="15" height="15" rx="2" /><path d="M18 18v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h1" /><circle cx="16.5" cy="7.5" r="1.2" /><path d="m7 16 3.3-3.4 2.5 2 2.1-2.2L19 16" /></svg></i><span><small>素材总数</small><strong :title="summaryError || undefined"><b>{{ mediaSummaryTotal ?? '—' }}</b><em v-if="mediaSummaryTotal !== undefined">项</em></strong></span></div>
+            <div class="summary-card device-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="2" /><circle cx="19" cy="5" r="2" /><circle cx="5" cy="19" r="2" /><circle cx="19" cy="19" r="2" /><path d="m6.5 6.5 4 4m7-4-4 4m-7 7 4-4m7 4-4-4" /><rect x="10" y="10" width="4" height="4" rx="1" /></svg></i><span><small>采集设备</small><strong><b>{{ summary?.deviceCount ?? '—' }}</b><em>台</em></strong><p>参与数据采集的设备数量</p></span></div>
+            <div class="summary-card complete-card"><i aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l3 3v15H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" /><path d="M15 3v4h3M8 11h7m-7 4h7m-7 4h5" /></svg></i><span><small>当前视野素材</small><strong><b>{{ clusterData?.visibleCount ?? "—" }}</b><em>项</em></strong><p>当前地图范围内有定位的素材</p></span></div>
           </div>
         </header>
         <header class="collection-toolbar">
           <input class="ui-filter-search" v-model="draftFilters.keyword" aria-label="搜索任务或数据名称" placeholder="搜索任务或数据名称..." @keyup.enter="applyFilters" />
-          <label class="select-control"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.mediaTypeFilter" aria-label="数据类型"><ElOption value="" label="数据类型" /><ElOption value="video" label="视频" /><ElOption value="image" label="图片" /></ElSelect></label>
-          <label class="select-control"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.taskFilter"><ElOption value="" label="任务名称" /><ElOption v-for="[id, name] in taskOptions" :key="id" :value="id" :label="String(name)" /></ElSelect></label>
-          <label class="select-control"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.timeFilter"><ElOption value="" label="采集时间" /><ElOption value="1" label="最近 1 天" /><ElOption value="7" label="最近 7 天" /><ElOption value="30" label="最近 30 天" /></ElSelect></label>
-          <label class="select-control"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.deviceFilter"><ElOption value="" label="飞行设备" /><ElOption v-for="item in deviceOptions" :key="item.sn" :value="item.sn" :label="item.name" /></ElSelect></label>
-          <label class="select-control status-select" title="等待后端提供状态码枚举"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.statusFilter" disabled><ElOption value="" label="状态（待后端枚举）" /></ElSelect></label>
+          <label class="select-control"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.mediaTypeFilter" aria-label="数据类型"><ElOption value="" label="全部类型" /><ElOption value="video" label="视频" /><ElOption value="image" label="图片" /></ElSelect></label>
+          <label class="select-control"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.taskFilter" aria-label="任务名称"><ElOption value="" label="全部任务" /><ElOption v-for="[id, name] in taskOptions" :key="id" :value="id" :label="String(name)" /></ElSelect></label>
+          <label class="select-control"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.timeFilter" aria-label="采集时间"><ElOption value="" label="全部时间" /><ElOption value="1" label="最近 1 天" /><ElOption value="7" label="最近 7 天" /><ElOption value="30" label="最近 30 天" /></ElSelect></label>
+          <label class="select-control"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="draftFilters.deviceFilter" aria-label="飞行设备"><ElOption value="" label="全部设备" /><ElOption v-for="item in deviceOptions" :key="item.sn" :value="item.sn" :label="item.name" /></ElSelect></label>
                   <FilterActions @query="applyFilters" @reset="resetFilters" />
         </header>
 
-        <div v-if="loading" class="page-state">正在读取采集任务…</div>
-        <template v-else>
-          <div v-if="error" class="collection-map-error" role="alert"><span>{{ error }}</span><button @click="pager ? scanCollectionMap() : loadTasks(true)">重试读取</button></div>
-          <!-- 口径差异只提示，不影响地图与筛选结果。 -->
-          <div v-else-if="inventoryCountNotice" class="collection-map-notice" role="status"><span>{{ inventoryCountNotice }}</span></div>
-          <CollectionPhotoMap :total="mapSummaryTotal" :media-type="mediaTypeFilter" :initial-view="mapView" @view-change="rememberMapView" :entries="filteredMedia" :loading="mediaScanLoading||inventoryLoading" :complete="inventoryReady||!hasMoreMedia" :source="entry=>mediaSource(entry.media)" :original="entry=>localMediaUrl(entry.media)||entry.media.originalUrl||''" @preview="entry=>openMedia(entry.media,entry.task,filteredMedia)" @srt="entry=>openSrtInfo(entry.media,entry.task)"><template #overlay>
+        <div v-if="taskError || summaryError || clusterError || pageError" class="collection-map-error" role="alert">
+          <span>{{ [taskError, summaryError, clusterError, pageError].filter(Boolean).join(' · ') }}</span>
+          <button @click="retryData">重试读取</button>
+        </div>
+        <CollectionPhotoMap :key="mapVersion" :initial-view="mapView" @view-change="rememberView" :media-type="mediaTypeFilter" :entries="filteredMedia" :clusters="clusterData" :missing-count="missingCount"
+          :scope="recordScope" :page="currentPage" :page-size="pageSize" :total="pageTotal" :selected-index="selectedIndex"
+          :loading="pageLoading" :cluster-loading="clusterLoading" :source="entry=>mediaSource(entry.media)"
+          :thumbnail="cluster=>localThumbnailUrl({ id:String(cluster.latestMediaId), localThumbnailUrl:cluster.thumbnailUrl })"
+          @viewport="updateViewport" @scope="selectScope" @page="loadPage" @select="selectRecord"
+          @preview="entry=>openMedia(entry.media,entry.task,filteredMedia)" @srt="entry=>openSrtInfo(entry.media,entry.task)">
+          <template #overlay>
+    <OperationToast v-model="previewNotice" type="info" />
     <div v-if="previewMedia" class="preview-mask" :class="{ 'is-video': isVideoMedia(previewMedia) }" role="dialog" aria-modal="true" @click.self="closePreview">
       <button class="preview-close" title="关闭预览（Esc）" aria-label="关闭预览" @click="closePreview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
       <button class="preview-nav preview-prev" :disabled="previewSwitching" title="上一张（← / ↑）" aria-label="上一张" @click.stop="switchPreview(-1)">‹</button>
@@ -648,14 +696,14 @@ onBeforeUnmount(() => {
         <PhotoLocationControl v-if="previewReviewMedia" :key="previewReviewMedia.id" :media="previewReviewMedia" fullscreen />
       </div>
       <button class="preview-nav preview-next" :disabled="previewSwitching" title="下一张（→ / ↓）" aria-label="下一张" @click.stop="switchPreview(1)">›</button>
-      <p v-if="previewNotice" class="preview-notice" role="status">{{ previewNotice }}</p>
-      <footer class="preview-caption"><strong>{{ previewMedia.name }}</strong><span>{{ previewIndex + 1 }} / {{ previewItems.length }}{{ hasMoreMedia ? '+' : '' }}</span><small>{{ isVideoMedia(previewMedia) ? '方向键切换　Esc 退出' : `滚轮缩放　拖拽平移　双击复位　${Math.round(previewScale * 100)}%` }}</small><small v-if="isVideoMedia(previewMedia) && mediaCacheHint(previewMedia)" class="preview-cache-hint" :title="mediaCacheHint(previewMedia)">{{ mediaCacheHint(previewMedia) }}</small><a v-if="isVideoMedia(previewMedia) && videoDownloadUrl(previewMedia)" class="preview-video-download" :href="videoDownloadUrl(previewMedia)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" download>下载原视频</a></footer>
+      <PhotoPreviewBar v-if="!isVideoMedia(previewMedia)" :name="previewMedia.name" :time="previewMedia.capturedAt"
+        :index="previewPosition" :total="pageTotal" :scale="previewScale"
+        :url="localMediaUrl(previewMedia) || previewMedia.originalUrl" :notice="mediaCacheHint(previewMedia)" @reset="resetPreviewTransform" />
+      <footer v-else class="preview-caption"><strong>{{ previewMedia.name }}</strong><span>{{ previewPosition }} / {{ pageTotal }}</span><small>方向键切换　Esc 退出</small><small v-if="mediaCacheHint(previewMedia)" class="preview-cache-hint" :title="mediaCacheHint(previewMedia)">{{ mediaCacheHint(previewMedia) }}</small><a v-if="isVideoMedia(previewMedia) && videoDownloadUrl(previewMedia)" class="preview-video-download" :href="videoDownloadUrl(previewMedia)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" download>下载原视频</a></footer>
     </div>
     <SrtInfoDialog v-if="srtContext" :plan-name="srtContext.planName" :media="srtContext.media" @close="srtContext = undefined" />
           </template></CollectionPhotoMap>
-        </template>
       </section>
-      <div v-else class="page-state">识别成果暂不可用</div>
     </main>
 
 
@@ -664,7 +712,7 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .search-control input:focus::placeholder { opacity: 0; }
-.results-page{width:100%;height:100dvh;min-height:0;display:flex;flex-direction:column;color:#243550;background:#f2f6fb;font-family:var(--ui-font)}.results-page.embedded{height:100%}.results-page>main{min-height:0;flex:1;overflow:hidden}.collection-page{height:100%;min-height:0;display:flex;flex-direction:column;padding:16px 20px 12px;overflow:hidden}.collection-toolbar{display:grid;grid-template-columns:minmax(340px,4fr) repeat(4,minmax(0,1fr));align-items:center;gap:14px;margin-bottom:16px}.search-control,.select-control{height:44px;display:flex;align-items:center;overflow:hidden;border:1px solid #dbe3ed;border-radius:7px;background:#fff;box-shadow:0 1px 2px #24405d0a}.search-control i,.select-control i{width:42px;flex:0 0 42px;color:#647590;font-size:21px;font-style:normal;text-align:center}.search-control input,.select-control select{min-width:0;height:100%;flex:1;border:0;outline:0;color:#34445e;background:#fff;font-size:14px}.search-control input::placeholder{color:#8996a9}.select-control select{padding:0 28px 0 3px;cursor:pointer}.toolbar-actions{display:flex;justify-content:flex-end;gap:12px}.toolbar-actions button{height:46px;padding:0 18px;border:1px solid #477bf3;border-radius:6px;color:#3470eb;background:#fff;font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer}.toolbar-actions button.primary{color:#fff;background:linear-gradient(135deg,#435ff3,#2f7bf5);box-shadow:0 5px 14px #3868ef2e}.toolbar-actions b{margin-right:7px;font-size:20px;font-weight:400;vertical-align:-1px}.task-groups{min-height:0;flex:1;display:flex;flex-direction:column;gap:12px;overflow-y:auto;padding-right:2px}.task-group{flex:0 0 auto;overflow:hidden;border:1px solid #e0e7ef;border-radius:9px;background:#fff;box-shadow:0 2px 8px #263f6410}.task-group__header{width:100%;height:56px;display:grid;grid-template-columns:19px 25px minmax(220px,1fr) auto auto 6px auto 6px minmax(130px,auto) 24px;align-items:center;gap:8px;padding:0 14px;border:0;color:#53627a;background:#fff;text-align:left;cursor:pointer}.task-group__header .chevron{color:#31425c;font-size:27px;font-style:normal;transform:rotate(0);transition:.18s}.task-group.expanded .chevron{transform:rotate(90deg)}.task-group__header .folder{color:#477ff3;font-size:20px;font-style:normal}.task-group__header strong{overflow:hidden;color:#243550;font-size:16px;text-overflow:ellipsis;white-space:nowrap}.task-group__header em{padding:5px 9px;border-radius:4px;color:#3475e8;background:#eaf2ff;font-size:12px;font-style:normal}.task-group__header em.complete{color:#2a9874;background:#e4f7ef}.task-group__header em.running{color:#3282e6;background:#e5f1ff}.task-group__header span{white-space:nowrap}.task-group__header small{color:#c6cfdb}.task-group__header>b{border:0;color:#4c5c75;background:transparent;font-size:20px;text-align:center}.task-group__body{padding:10px 16px 16px;border-top:1px solid #edf1f5}.media-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}.media-card{min-width:0;overflow:hidden;padding:0;border:1px solid #dfe6ee;border-radius:6px;color:#283950;background:#fff;box-shadow:0 3px 10px #263e5b17;text-align:left;cursor:pointer;transition:.18s}.media-card:hover{border-color:#79a6ff;box-shadow:0 6px 16px #376cb62b;transform:translateY(-2px)}.media-preview{height:130px;display:grid;place-items:center;overflow:hidden;color:#8291a5;background:linear-gradient(135deg,#dfe8ef,#cbd9e4)}.media-preview img{width:100%;height:100%;object-fit:cover}.media-card>div:last-child{position:relative;padding:10px 12px}.media-card strong{display:block;padding-right:30px;overflow:hidden;font-size:14px;text-overflow:ellipsis;white-space:nowrap}.media-card b{position:absolute;top:6px;right:9px;color:#53627a;font-size:15px}.media-card small{display:block;margin-top:6px;color:#8895a7;font-size:12px}.group-state,.page-state{min-height:120px;display:grid;place-items:center;color:#7b899b}.page-state{height:100%}.error-state{color:#c4515b}.error-state button{margin-left:10px;padding:6px 10px;border:1px solid #d58087;border-radius:4px;color:#b9434d;background:#fff;cursor:pointer}.collection-pagination{height:52px;flex:0 0 52px;display:flex;align-items:end;justify-content:space-between;color:#718096;font-size:13px}.collection-pagination nav{display:flex;align-items:center;gap:7px}.collection-pagination select,.collection-pagination button,.collection-pagination input{height:34px;border:1px solid #d5deea;border-radius:5px;color:#53627a;background:#fff}.collection-pagination select{padding:0 25px 0 10px}.collection-pagination button{min-width:34px;padding:0 9px;cursor:pointer}.collection-pagination button.active{color:#fff;border-color:#3678ef;background:#3678ef}.collection-pagination button:disabled{opacity:.45;cursor:not-allowed}.collection-pagination label{margin-left:10px}.collection-pagination input{width:43px;margin:0 5px;text-align:center}.data-notice{position:fixed;z-index:60;top:92px;left:50%;padding:10px 18px;border-radius:5px;color:#fff;background:#243853e8;box-shadow:0 6px 20px #1c2d4866;transform:translateX(-50%)}.notice-enter-active,.notice-leave-active{transition:.2s}.notice-enter-from,.notice-leave-to{opacity:0;transform:translate(-50%,-8px)}.preview-mask{position:fixed;z-index:80;inset:0;display:grid;grid-template-rows:minmax(0,1fr) auto;place-items:center;padding:48px;background:#07111de8}.preview-mask img{max-width:92vw;max-height:82vh;object-fit:contain}.preview-mask strong{padding-top:12px;color:#fff}.preview-close{position:absolute;top:22px;right:28px;border:0;color:#fff;background:transparent;font-size:38px;cursor:pointer}
+.results-page{width:100%;height:100dvh;min-height:0;display:flex;flex-direction:column;color:#243550;background:#f2f6fb;font-family:var(--ui-font)}.results-page.embedded{height:100%}.results-page>main{min-height:0;flex:1;overflow:hidden}.collection-page{height:100%;min-height:0;display:flex;flex-direction:column;padding:16px 20px 12px;overflow:hidden}.collection-toolbar{display:grid;grid-template-columns:minmax(340px,4fr) repeat(4,minmax(0,1fr));align-items:center;gap:14px;margin-bottom:16px}.search-control,.select-control{height:44px;display:flex;align-items:center;overflow:hidden;border:1px solid #dbe3ed;border-radius:7px;background:#fff;box-shadow:0 1px 2px #24405d0a}.search-control i,.select-control i{width:42px;flex:0 0 42px;color:#647590;font-size:21px;font-style:normal;text-align:center}.search-control input,.select-control select{min-width:0;height:100%;flex:1;border:0;outline:0;color:#34445e;background:#fff;font-size:14px}.search-control input::placeholder{color:#8996a9}.select-control select{padding:0 28px 0 3px;cursor:pointer}.toolbar-actions{display:flex;justify-content:flex-end;gap:12px}.toolbar-actions button{height:46px;padding:0 18px;border:1px solid #477bf3;border-radius:6px;color:#3470eb;background:#fff;font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer}.toolbar-actions button.primary{color:#fff;background:linear-gradient(135deg,#435ff3,#2f7bf5);box-shadow:0 5px 14px #3868ef2e}.toolbar-actions b{margin-right:7px;font-size:20px;font-weight:400;vertical-align:-1px}.task-groups{min-height:0;flex:1;display:flex;flex-direction:column;gap:12px;overflow-y:auto;padding-right:2px}.task-group{flex:0 0 auto;overflow:hidden;border:1px solid #e0e7ef;border-radius:9px;background:#fff;box-shadow:0 2px 8px #263f6410}.task-group__header{width:100%;height:56px;display:grid;grid-template-columns:19px 25px minmax(220px,1fr) auto auto 6px auto 6px minmax(130px,auto) 24px;align-items:center;gap:8px;padding:0 14px;border:0;color:#53627a;background:#fff;text-align:left;cursor:pointer}.task-group__header .chevron{color:#31425c;font-size:27px;font-style:normal;transform:rotate(0);transition:.18s}.task-group.expanded .chevron{transform:rotate(90deg)}.task-group__header .folder{color:#477ff3;font-size:20px;font-style:normal}.task-group__header strong{overflow:hidden;color:#243550;font-size:16px;text-overflow:ellipsis;white-space:nowrap}.task-group__header em{padding:5px 9px;border-radius:4px;color:#3475e8;background:#eaf2ff;font-size:12px;font-style:normal}.task-group__header em.complete{color:#2a9874;background:#e4f7ef}.task-group__header em.running{color:#3282e6;background:#e5f1ff}.task-group__header span{white-space:nowrap}.task-group__header small{color:#c6cfdb}.task-group__header>b{border:0;color:#4c5c75;background:transparent;font-size:20px;text-align:center}.task-group__body{padding:10px 16px 16px;border-top:1px solid #edf1f5}.media-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}.media-card{min-width:0;overflow:hidden;padding:0;border:1px solid #dfe6ee;border-radius:6px;color:#283950;background:#fff;box-shadow:0 3px 10px #263e5b17;text-align:left;cursor:pointer;transition:.18s}.media-card:hover{border-color:#79a6ff;box-shadow:0 6px 16px #376cb62b;transform:translateY(-2px)}.media-preview{height:130px;display:grid;place-items:center;overflow:hidden;color:#8291a5;background:linear-gradient(135deg,#dfe8ef,#cbd9e4)}.media-preview img{width:100%;height:100%;object-fit:cover}.media-card>div:last-child{position:relative;padding:10px 12px}.media-card strong{display:block;padding-right:30px;overflow:hidden;font-size:14px;text-overflow:ellipsis;white-space:nowrap}.media-card b{position:absolute;top:6px;right:9px;color:#53627a;font-size:15px}.media-card small{display:block;margin-top:6px;color:#8895a7;font-size:12px}.group-state,.page-state{min-height:120px;display:grid;place-items:center;color:#7b899b}.page-state{height:100%}.error-state{color:#c4515b}.error-state button{margin-left:10px;padding:6px 10px;border:1px solid #d58087;border-radius:4px;color:#b9434d;background:#fff;cursor:pointer}.collection-pagination{height:52px;flex:0 0 52px;display:flex;align-items:end;justify-content:space-between;color:#718096;font-size:13px}.collection-pagination nav{display:flex;align-items:center;gap:7px}.collection-pagination select,.collection-pagination button,.collection-pagination input{height:34px;border:1px solid #d5deea;border-radius:5px;color:#53627a;background:#fff}.collection-pagination select{padding:0 25px 0 10px}.collection-pagination button{min-width:34px;padding:0 9px;cursor:pointer}.collection-pagination button.active{color:#fff;border-color:#3678ef;background:#3678ef}.collection-pagination button:disabled{opacity:.45;cursor:not-allowed}.collection-pagination label{margin-left:10px}.collection-pagination input{width:43px;margin:0 5px;text-align:center}.data-notice{position:fixed;z-index:60;top:92px;left:50%;padding:10px 18px;border-radius:5px;color:#fff;background:#243853e8;box-shadow:0 6px 20px #1c2d4866;transform:translateX(-50%)}.notice-enter-active,.notice-leave-active{transition:.2s}.notice-enter-from,.notice-leave-to{opacity:0;transform:translate(-50%,-8px)}
 @media(max-width:1500px){.collection-toolbar{grid-template-columns:minmax(240px,2fr) repeat(4,minmax(0,1fr));gap:9px}.toolbar-actions button{padding:0 12px}.media-grid{gap:11px}.media-preview{height:112px}.task-group__header{grid-template-columns:17px 23px minmax(180px,1fr) auto auto 4px auto 4px minmax(110px,auto) 22px}}
 @media(max-width:1180px){.collection-toolbar{grid-template-columns:repeat(4,minmax(0,1fr))}.collection-toolbar .search-control{grid-column:1/-1}.media-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.task-group__header small,.task-group__header span:nth-of-type(2){display:none}}
 
@@ -691,15 +739,12 @@ onBeforeUnmount(() => {
 .summary-card.image-card i { color:#d99a25; background:#fff4d9; }
 .summary-card.device-card i { color:#3a83e8; background:#e8f1ff; }
 .summary-card.complete-card i { color:#20ae87; background:#e3f8f1; }
-.collection-toolbar { grid-template-columns:minmax(260px,2fr) repeat(5,minmax(0,1fr)); gap:12px; margin-bottom:14px; padding:11px; border:1px solid #dfe7f0; border-radius:10px; background:#ffffffd6; box-shadow:0 4px 16px #263e5d12; }
+.collection-toolbar { grid-template-columns:minmax(260px,2fr) repeat(4,minmax(0,1fr)) auto; gap:12px; margin-bottom:14px; padding:11px; border:1px solid #dfe7f0; border-radius:10px; background:#ffffffd6; box-shadow:0 4px 16px #263e5d12; }
 .search-control,.select-control { border-color:#d7e1ec; box-shadow:0 1px 3px #294b710d; transition:border-color .18s,box-shadow .18s; }
 .select-control select { width:100%; padding-left:15px; color:#3f526d; font-weight:500; }
-.select-control:hover:not(.status-select) { background:#315f91; border-color:#315f91; }
+.select-control:hover { background:#315f91; border-color:#315f91; }
 .select-control:hover select { color:#fff; background:transparent; }
 .select-control:hover select option { color:#3f526d; background:#fff; }
-.status-select { opacity:.62; background:#eef2f7; cursor:not-allowed; }
-.status-select select:disabled { color:#7e8b9d; background:#eef2f7; cursor:not-allowed; }
-.status-select:hover select:disabled { color:#7e8b9d; background:#eef2f7; }
 .search-control:focus-within,.select-control:focus-within { border-color:#6b9cf6; box-shadow:0 0 0 3px #4d84ee18; }
 .toolbar-actions button { border-radius:7px; transition:transform .18s,box-shadow .18s,background .18s; }
 .toolbar-actions button:hover { box-shadow:0 6px 15px #315fae21; transform:translateY(-1px); }
@@ -758,34 +803,29 @@ onBeforeUnmount(() => {
 .collection-pagination button.active { box-shadow:0 4px 10px #3678ef40; }
 .collection-pagination select:hover { color:#fff; background:#315f91; }
 .collection-pagination select:hover option { color:#53627a; background:#fff; }
-.preview-mask { z-index:1000; display:flex; align-items:center; justify-content:center; padding:76px 110px 86px; background:rgba(3,11,22,.94); backdrop-filter:blur(5px); }
-.preview-image-stage { position:relative; width:calc(100vw - 220px); height:calc(100vh - 162px); display:flex; align-items:center; justify-content:center; overflow:hidden; cursor:zoom-in; touch-action:none; user-select:none; }
+.preview-mask { position:fixed; inset:0; z-index:2000; display:flex; flex-direction:column; padding:0; background:#081822; }
+.preview-image-stage { position:relative; flex:1; min-height:0; width:100%; display:flex; align-items:center; justify-content:center; overflow:hidden; cursor:zoom-in; touch-action:none; user-select:none; }
 .preview-image-stage.zoomed { cursor:grab; }
 .preview-image-stage.dragging { cursor:grabbing; }
-.preview-image-stage img { width:auto; height:auto; max-width:100%; max-height:100%; border-radius:3px; object-fit:contain; box-shadow:0 16px 55px #000b; transform-origin:center; transition:transform .08s ease-out; will-change:transform; pointer-events:none; }
+.preview-image-stage img { width:100%; height:100%; max-width:none; max-height:none; object-fit:contain; transform-origin:center; transition:transform .08s ease-out; will-change:transform; pointer-events:none; }
 .preview-image-stage.dragging img { transition:none; }
 .preview-video-stage { position:relative; width:calc(100vw - 220px); height:calc(100vh - 162px); display:flex; align-items:center; justify-content:center; overflow:hidden; background:#02060a; box-shadow:0 16px 55px #000b; }
-.preview-mask.is-video { flex-direction:column; padding:0; background:#081822; }
 .preview-mask.is-video .preview-video-stage { flex:1; min-height:0; width:100%; height:auto; box-shadow:none; }
 .preview-mask.is-video .preview-caption { position:static; flex:none; justify-content:flex-start; width:100%; min-height:50px; box-sizing:border-box; padding:8px 17px; border-top:1px solid #203949; color:#e6f4f8; background:#102735; }
-.preview-mask.is-video .preview-close { top:14px; right:14px; }
-.preview-mask.is-video .preview-nav { width:44px; height:52px; font-size:35px; line-height:1; }
-.preview-mask.is-video .preview-prev { left:24px; }
-.preview-mask.is-video .preview-next { right:24px; }
 .video-loading { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; color:#b9c8d5; background:#07111ddd; font-size:13px; pointer-events:none; }
 .video-loading i { width:32px; height:32px; border:3px solid #648399; border-top-color:#58c7ff; border-radius:50%; animation:video-loading-spin .8s linear infinite; }
 .preview-video-download { flex:none; margin-left:auto; padding:0; border:0; color:#168eae; background:transparent; font-size:12px; font-weight:700; text-decoration:none; white-space:nowrap; cursor:pointer; }
 .preview-video-download:hover { color:#168eae; }
 @keyframes video-loading-spin { to { transform:rotate(360deg); } }
-.preview-close { z-index:12; top:24px; right:30px; width:32px; height:32px; display:grid; place-items:center; padding:0; border:1px solid #8eb9c9; border-radius:4px; color:#dff4fc; background:#0b3449e8; box-shadow:0 3px 10px #00152355; transition:.18s; }
+.preview-close { position:absolute; cursor:pointer; z-index:12; top:14px; right:14px; width:32px; height:32px; display:grid; place-items:center; padding:0; border:1px solid #8eb9c9; border-radius:4px; color:#dff4fc; background:#0b3449e8; box-shadow:0 3px 10px #00152355; transition:.18s; }
 .preview-close:hover { border-color:#7fc9ff; background:#24669a; }
 .preview-close svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
-.preview-nav { position:absolute; z-index:2; top:50%; width:54px; height:78px; border:1px solid #ffffff40; border-radius:9px; color:#fff; background:#102238b8; box-shadow:0 8px 24px #0005; font-size:52px; font-weight:200; line-height:60px; cursor:pointer; transform:translateY(-50%); transition:.18s; }
-.preview-nav:hover { border-color:#7fc9ff; background:#2677b5; transform:translateY(-50%) scale(1.05); }
+.preview-nav { position:absolute; z-index:4; top:calc(50% - 25px); width:44px; height:52px; border:1px solid #ffffff66; border-radius:7px; color:#fff; background:#0b3449b8; font-size:35px; line-height:1; cursor:pointer; transform:translateY(-50%); }
+.preview-nav:hover { background:#187f9f; }
 .preview-nav:disabled { opacity:.5; cursor:wait; }
 .preview-notice { position:absolute; z-index:13; left:50%; bottom:70px; max-width:calc(100% - 80px); transform:translateX(-50%); margin:0; padding:10px 16px; border:1px solid #5d8fa5; border-radius:6px; color:#e6f4f8; background:#102d40ed; font-size:13px; text-align:center; pointer-events:none; }
-.preview-prev { left:28px; }
-.preview-next { right:28px; }
+.preview-prev { left:24px; }
+.preview-next { right:24px; }
 .preview-caption { position:absolute; right:100px; bottom:24px; left:100px; display:flex; align-items:center; justify-content:center; gap:18px; color:#fff; text-shadow:0 2px 6px #000; }
 .preview-caption strong { min-width:0; max-width:56vw; overflow:hidden; padding:0; font-size:15px; text-overflow:ellipsis; white-space:nowrap; }
 .preview-caption span { padding:4px 10px; border-radius:12px; background:#ffffff1d; font-size:12px; }
@@ -805,7 +845,7 @@ onBeforeUnmount(() => {
   .summary-card { min-height:68px; padding:8px 11px; }
   .summary-card i { width:34px; height:34px; flex-basis:34px; }
   .summary-card p { display:none; }
-  .collection-toolbar { grid-template-columns:minmax(230px,1.8fr) repeat(5,minmax(0,1fr)); gap:8px; padding:8px; }
+  .collection-toolbar { grid-template-columns:minmax(230px,1.8fr) repeat(4,minmax(0,1fr)) auto; gap:8px; padding:8px; }
   .collection-media-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .toolbar-actions { gap:8px; }
   .toolbar-actions button { padding:0 11px; }
@@ -824,5 +864,4 @@ onBeforeUnmount(() => {
 </style>
 
 <style scoped>
-.preview-mask{z-index:2000}
 </style>

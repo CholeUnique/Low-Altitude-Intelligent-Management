@@ -824,7 +824,7 @@ const statisticsCollapsed = ref(false)
 
 <template>
   <section ref="root" class="geographic-topics" data-map-labels="layer" :class="{ 'is-farmland': isFarmland }" :style="{ '--details-width':isFarmland?(resultLayerKeys.length?'min(500px, calc(100% - 50px))':'min(300px, calc(100% - 50px))'):undefined }" aria-label="专题地图">
-    <div ref="canvas" class="topic-map" :class="{'topic-map--drawing':drawingToolActive}"></div>
+    <div ref="canvas" class="topic-map" :data-map-drawing="drawingToolActive" :class="{'topic-map--drawing':drawingToolActive}"></div>
     <div class="topic-map-reference">
       <OverviewMapScale :map="toolsMap" />
     </div>
@@ -922,7 +922,7 @@ const statisticsCollapsed = ref(false)
 .disclosure-triangle{display:block;flex:none;width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid #8cb8c8;transition:transform .18s ease;transform:rotate(0)}.disclosure-triangle.expanded{transform:rotate(90deg)}
 .layer-selection-actions{display:flex;flex:none;align-items:center;gap:8px;margin:0}.layer-selection-actions label{gap:4px;font-size:12px;white-space:nowrap}.layer-selection-actions input[type=checkbox]{width:12px;height:12px}
 .legend-layer-content{padding:12px 5px 6px 10px;border-left:1px solid #6d9bac25;margin-left:10px}.legend-group .display-mode{gap:10px;margin-bottom:6px}.legend-group .display-mode label{font-size:12px}
-.topic-inspector-rail{position:absolute;z-index:525;top:var(--left-panel-top);bottom:60px;right:20px;width:300px;display:flex;flex-direction:column;gap:12px;pointer-events:none}.topic-inspector-rail>*{pointer-events:auto}.topic-farmland-stat{display:flex;flex-direction:column;min-height:0;flex:0 1 auto;max-height:100%;padding:14px;border:1px solid #74cce32b;border-radius:10px;background:linear-gradient(135deg,#143c4bef,#082535ee);box-shadow:0 10px 30px #00131b55;backdrop-filter:blur(18px)}.topic-farmland-stat>header{font-size:14px;line-height:22px;font-weight:600;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid #7395a229}.topic-farmland-stat .topic-statistics{flex:1}.has-details .topic-farmland-stat{max-height:44%}.topic-map.topic-map--drawing.leaflet-grab{cursor:crosshair!important}
+.topic-inspector-rail{position:absolute;z-index:525;top:var(--left-panel-top);bottom:60px;right:20px;width:300px;display:flex;flex-direction:column;gap:12px;pointer-events:none}.topic-inspector-rail>*{pointer-events:auto}.topic-farmland-stat{display:flex;flex-direction:column;min-height:0;flex:0 1 auto;max-height:100%;padding:14px;border:1px solid #74cce32b;border-radius:10px;background:linear-gradient(135deg,#143c4bef,#082535ee);box-shadow:0 10px 30px #00131b55;backdrop-filter:blur(18px)}.topic-farmland-stat>header{font-size:14px;line-height:22px;font-weight:600;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid #7395a229}.topic-farmland-stat .topic-statistics{flex:1}.has-details .topic-farmland-stat{max-height:44%}
 .topic-identify-status{top:auto;bottom:8px;max-width:280px}
 @media(max-width:1100px){.topic-legend{width:var(--details-width);max-height:none}.topic-inspector-rail{width:280px}}
 @media(prefers-reduced-motion:reduce){.disclosure-triangle{transition:none}}

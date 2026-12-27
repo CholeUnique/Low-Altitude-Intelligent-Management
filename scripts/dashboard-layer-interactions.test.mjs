@@ -9,6 +9,34 @@ const names = ['groupKind','sortedServiceGroups','paneForMapService','syncMapSer
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text)).map(node => node.getText(ast)).join('\n')
 const group = (id,kind) => ({id,name:id,kind,source:{id,type:kind},layers:[{id,arcGisGeometryType:kind==='vector'?'esriGeometryPolygon':undefined}]})
 const groups = {value:[group('v1','vector'),group('v2','vector'),group('i1','imagery'),group('i2','imagery')]}
+const periodFns = ast.statements.filter(node => ts.isFunctionDeclaration(node) &&
+  ['regionPeriods','periodState','togglePeriod'].includes(node.name?.text)).map(node => node.getText(ast)).join('\n')
+const shown = { value: ['east'] }
+const periods = new Function('visibleMapServiceIds', `
+  const mapServiceRequestVersion=1, map=null, periodBusy=()=>false
+  const toggleMapService=async layer=>visibleMapServiceIds.value.push(layer.id)
+  const toggleMapServiceGroupVisibility=async group=>{
+    visibleMapServiceIds.value=visibleMapServiceIds.value.filter(id=>id!==group.id)
+  }
+  ${compile(periodFns)}
+  return {regionPeriods,periodState,togglePeriod}
+`)(shown)
+const images = ['east','west','other','legacy'].map(id => ({
+  ...group(id,'imagery'), source:{dataType:'IMAGE',regionCode:id==='other'?'B':'A',mapPeriod:id==='legacy'?null:'P1'}
+}))
+const [batch, legacy] = periods.regionPeriods('IMAGE',{code:'A',periods:[
+  {mapPeriod:'P1',mapPeriodName:'第一期',services:[{id:'hidden'}]}
+]},images)
+assert.equal(batch.name,'第一期')
+assert.deepEqual(batch.groups.map(g=>g.id), ['east','west'])
+assert.equal(legacy.name,'未分组')
+assert.notEqual(batch.key,periods.regionPeriods('IMAGE',{code:'B'},images)[0].key)
+assert.equal(periods.periodState(batch.groups),'mixed')
+await periods.togglePeriod(batch.groups)
+assert.deepEqual(shown.value,['east','west'])
+await periods.togglePeriod(batch.groups)
+assert.deepEqual(shown.value,[])
+
 const order = ['v1','i1','v2','i2']
 const panes = new Map(), paintOrder=[]
 const map = {getPane:name=>panes.get(name),createPane:name=>{const pane={style:{},parentElement:{appendChild:()=>paintOrder.push(name)}};panes.set(name,pane);return pane}}

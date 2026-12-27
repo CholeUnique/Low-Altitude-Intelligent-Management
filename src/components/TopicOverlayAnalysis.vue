@@ -394,7 +394,7 @@ const coverageMetrics=[['areaA','上传范围总面积'],['overlapArea','范围�
     </form>
   </dialog>
     <TopicAnalysisProgress v-if="busy" title="后端空间分析运行中" :message="stage" :progress="analysisProgress" can-stop @stop="stopWaiting()" />
-    <div v-if="notice" class="overlay-toast" :class="{'is-error':failed}" :role="failed?'alert':'status'"><span>{{ failed?'!':'✓' }}</span><p>{{ notice }}</p><button type="button" aria-label="关闭分析提示" @click="notice=''">×</button></div>
+    <OperationToast v-model="notice" :type="failed ? 'error' : 'success'" />
   </Teleport>
 </template>
 

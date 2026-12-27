@@ -8,7 +8,7 @@ const emit = defineEmits<{ openAll: []; openTask: [task: MyWorkflowTask] }>()
 
 <template>
   <div class="workbench-notice-shell">
-    <button class="workbench-notice" type="button" aria-label="我的待办通知" title="前往我的待办" @click="emit('openAll')">
+    <button class="workbench-notice" type="button" aria-label="我的任务通知" title="前往我的任务" @click="emit('openAll')">
       <DashboardSymbol name="notification" /><i v-if="tasks.length" class="notice-dot" aria-label="有其他待办任务"></i>
     </button>
     <div class="workbench-notices">

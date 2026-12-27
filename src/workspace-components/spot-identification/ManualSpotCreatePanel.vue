@@ -72,7 +72,20 @@ const boundaryReady = computed(() => props.coordinates.length >= 3)
 const draftLocation = computed(() => boundaryReady.value ? { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, geometry: { type: 'Polygon', coordinates: [props.coordinates.concat([props.coordinates[0]!])] }, properties: {} }] } : undefined)
 const canSubmit = computed(() => Boolean(selectedSceneCode.value && abnormalType.value && title.value.trim() && boundaryReady.value
   && (!props.topicMode || description.value.trim()) && (!props.reclamationMonitor || monitorTimesValid.value) && selectedMapServiceIds.value.length >= props.minMapServices && !props.drawing && !submitting.value && !props.disabled))
+const panelTitle = computed(() => {
+  if (!props.reclamationMonitor) return '新增异常图斑'
+  return props.sceneCode === 'LAND_SUPPLY_POST_SUPERVISE' ? '新增供后监测任务' : '新增复垦监测任务'
+})
+const titleLabel = computed(() => props.reclamationMonitor ? '监测任务名称' : '图斑标题')
+const drawButton = computed(() => {
+  if (props.reclamationMonitor) return boundaryReady.value ? '重新绘制' : '绘制范围'
+  return boundaryReady.value ? '重绘' : '绘制'
+})
 const drawStatus = computed(() => {
+  if (props.reclamationMonitor) {
+    if (props.drawing) return `正在绘制监测范围 · ${props.coordinates.length} 个点`
+    return boundaryReady.value ? '监测范围已绘制' : '请绘制监测范围'
+  }
   if (!props.drawing && boundaryReady.value) return `已绘制 ${props.coordinates.length} 个边界点`
   if (!props.drawing) return '尚未绘制图斑边界'
   if (props.drawingPeriod) return `正在第 ${props.drawingPeriod} 期影像绘制 · ${props.coordinates.length} 个点`
@@ -111,12 +124,12 @@ function validate() {
   if (abnormalTypesLoading.value) return '正在读取当前场景的异常类型。'
   if (abnormalTypesError.value) return abnormalTypesError.value
   if (!abnormalType.value) return '请选择异常类型。'
-  if (!title.value.trim()) return '请填写图斑标题。'
+  if (!title.value.trim()) return `请填写${titleLabel.value}。`
   if (props.topicMode && !description.value.trim()) return '请填写疑似问题描述。'
-  if (selectedMapServiceIds.value.length < props.minMapServices) return `请至少选择 ${props.minMapServices} 个参考影像地图服务。`
-  if (props.singleMapService && selectedMapServiceIds.value.length !== 1) return '请选择一期参考影像。'
+  if (selectedMapServiceIds.value.length < props.minMapServices) return props.reclamationMonitor ? '请选择一期监测参考影像。' : `请至少选择 ${props.minMapServices} 个参考影像地图服务。`
+  if (props.singleMapService && selectedMapServiceIds.value.length !== 1) return props.reclamationMonitor ? '请选择一期监测参考影像。' : '请选择一期参考影像。'
   if (props.reclamationMonitor && !monitorTimesValid.value) return '请填写四个有效监测时间，并确保按顺序排列且相邻时间间隔超过 7 天。'
-  if (!boundaryReady.value) return '请先点击“绘制”，并在影像窗口中点选至少 3 个边界点。'
+  if (!boundaryReady.value) return `请先点击“${drawButton.value}”，并在影像窗口中点选至少 3 个边界点。`
   return ''
 }
 
@@ -152,7 +165,7 @@ async function submitSpot() {
     description.value = ''
     foundTime.value = ''
   } catch (error) {
-    submitError.value = recognitionSpotServiceError(error, '异常图斑新增失败。') + (pendingReclamation.value ? ' 创建结果尚未确认，请使用下方按钮重试同一请求，避免重复创建。' : '')
+    submitError.value = recognitionSpotServiceError(error, props.reclamationMonitor ? '监测任务创建失败。' : '异常图斑新增失败。') + (pendingReclamation.value ? ' 创建结果尚未确认，请使用下方按钮重试同一请求，避免重复创建。' : '')
   } finally {
     submitting.value = false
   }
@@ -202,21 +215,21 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
       <label><span>违法类型 <em>*</em></span><ElSelect v-model="abnormalType" class="system-select" popper-class="system-select-options" placeholder="请选择违法类型" :disabled="submitting || abnormalTypesLoading" aria-label="违法类型"><ElOption v-for="item in abnormalTypes" :key="item.value" :value="item.value" :label="item.label" /></ElSelect><small v-if="abnormalTypesError" role="alert">{{ abnormalTypesError }}</small></label>
       <label>发现时间<SpotDateTimePicker v-if="!submitting" v-model="foundTime" /><input v-else :value="foundTime" disabled /></label>
       <label><span>疑似问题描述 <em>*</em></span><textarea v-model="description" rows="4" maxlength="1000" required :disabled="submitting" /></label>
-      <p>{{ sceneCode === 'FOREST_LAW_ENFORCE' ? '保存后可直接生成核查任务，疑似问题由工作台核查确认。' : '保存后可在专题中查看和处理图斑。' }}</p>
-      <p v-if="submitError" class="land-error" role="alert">{{ submitError }}</p>
+      <p>{{ sceneCode === 'FOREST_LAW_ENFORCE' || sceneCode === 'ILLEGAL_LAND_EARLY_WARN' ? '保存后可直接生成核查任务，疑似问题由工作台核查确认。' : '保存后可在专题中查看和处理图斑。' }}</p>
+      <OperationToast v-model="submitError" type="error" />
       <button class="primary" :disabled="!canSubmit">＋ {{ submitting ? '正在保存…' : '保存识别图斑' }}</button>
     </form>
     <TaskLocationPreview v-if="!drawing && draftLocation" :geo-json="draftLocation" title="图斑位置" :destination-name="title" header-navigation hide-zoom-controls />
   </template>
   <section v-else class="manual-spot-panel panel">
     <div class="manual-spot-heading">
-      <span>新增异常图斑</span>
+      <span>{{ panelTitle }}</span>
       <button type="button" class="cancel-create" :disabled="submitting || !!pendingReclamation" @click="emit('cancel-drawing')">取消</button>
     </div>
     <div class="manual-spot-form" :inert="submitting||disabled||!!pendingReclamation">
       <div class="geometry-card field--wide" :class="{ ready: boundaryReady, drawing }">
         <div><b>{{ drawStatus }}</b><small v-if="drawing" class="drawing-tip">点选至少三个边界点，右键或点击“完成绘制”结束。</small></div>
-        <button v-if="!drawing" type="button" :disabled="!drawingAvailable" @click="emit('start-drawing')">{{ boundaryReady ? '重绘' : '绘制' }}</button>
+        <button v-if="!drawing" type="button" :disabled="!drawingAvailable" @click="emit('start-drawing')">{{ drawButton }}</button>
         <button v-else class="cancel" type="button" :disabled="submitting" @click="emit('cancel-drawing')">取消</button>
       </div>
       <div v-if="drawing" class="drawing-actions field--wide">
@@ -227,14 +240,14 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
       <label class="field field--wide"><span>所属场景 <WorkbenchRequiredMark /></span><ElSelect class="system-select" popper-class="system-select-options" :empty-values="[null, undefined]" v-model="selectedSceneCode" :disabled="fixedScene"><ElOption value="" disabled label="请选择所属场景" /><ElOption v-for="scene in scenes" :key="scene.id" :value="scene.code" :label="scene.name" /></ElSelect></label>
       <label class="field"><span>异常类型 <WorkbenchRequiredMark /></span><ElSelect class="system-select" popper-class="system-select-options" :empty-values="[null, undefined]" v-model="abnormalType" :disabled="!selectedSceneCode || abnormalTypesLoading"><ElOption value="" disabled :label="abnormalTypesLoading ? '正在读取异常类型…' : '请选择异常类型'" /><ElOption v-for="item in abnormalTypes" :key="item.value" :value="item.value" :label="item.label" /></ElSelect><small v-if="abnormalTypesError" class="field-error">{{ abnormalTypesError }}</small></label>
       <label class="field"><span>发现时间</span><SpotDateTimePicker v-model="foundTime" placeholder="选择时间" compact /></label>
-      <label class="field field--wide"><span>图斑标题 <WorkbenchRequiredMark /></span><input v-model="title" maxlength="100" placeholder="请输入图斑标题" /></label>
+      <label class="field field--wide"><span>{{ titleLabel }} <WorkbenchRequiredMark /></span><input v-model="title" maxlength="100" :placeholder="'请输入' + titleLabel" /></label>
       <div class="reference-services field--wide" role="group" aria-labelledby="reference-services-label">
-        <span id="reference-services-label" class="reference-services__label">参考影像地图服务 <WorkbenchRequiredMark /></span>
+        <span id="reference-services-label" class="reference-services__label">{{ reclamationMonitor ? '监测参考影像' : '参考影像地图服务' }} <WorkbenchRequiredMark /></span>
         <div class="reference-services__content">
         <div v-if="mapServices.length" class="reference-service-list">
           <label v-for="service in mapServices" :key="service.id"><input :type="singleMapService ? 'radio' : 'checkbox'" :name="singleMapService ? 'reclamation-imagery' : undefined" :disabled="drawing && !singleMapService" :checked="selectedMapServiceIds.some((id) => String(id) === String(service.id))" @change="toggleMapServiceSelection(service.id, ($event.target as HTMLInputElement).checked)" /><span :title="service.name">{{ service.name }}</span><small v-if="!singleMapService && selectedMapServiceIds.some((id) => String(id) === String(service.id))">第 {{ selectedMapServiceIds.findIndex((id) => String(id) === String(service.id)) + 1 }} 期</small></label>
         </div>
-        <small v-else>暂无影像地图服务</small>
+        <small v-else>{{ reclamationMonitor ? '暂无监测参考影像' : '暂无影像地图服务' }}</small>
         </div>
       </div>
       <div v-if="reclamationMonitor" class="monitor-node-fields field--wide">
@@ -243,11 +256,11 @@ function toggleMapServiceSelection(serviceId: string | number, checked: boolean)
         <label v-for="(node, index) in monitorNodes" :key="node.name"><span>{{ node.name }}</span><SpotDateTimePicker v-model="node.time" :aria-label="`${node.name}监测时间`" compact /><small v-if="invalidMonitorIntervals[index]" class="field-error" role="alert">“{{ node.name }}”须晚于“{{ monitorNodes[index - 1]?.name }}”超过 7 天。</small></label>
       </div>
       <label class="field field--wide"><span>图斑描述</span><textarea v-model="description" maxlength="500" placeholder="请输入图斑描述"></textarea></label>
-      <p v-if="submitError" class="submit-message submit-message--error">{{ submitError }}</p>
-      <p v-if="submitSuccess" class="submit-message submit-message--success">{{ submitSuccess }}</p>
-      <button class="submit-button field--wide" type="button" :disabled="!canSubmit" @click="submitSpot">{{ submitting ? '正在提交…' : '新增异常图斑' }}</button>
+      <OperationToast v-model="submitError" type="error" />
+      <OperationToast v-model="submitSuccess" type="success" />
+      <button class="submit-button field--wide" type="button" :disabled="!canSubmit" @click="submitSpot">{{ submitting ? '正在提交…' : reclamationMonitor ? '创建监测任务' : '新增异常图斑' }}</button>
     </div>
-    <div v-if="pendingReclamation" class="retry-reclamation" role="alert"><p>{{ submitError }}</p><button type="button" class="submit-button" :disabled="submitting" @click="submitSpot">{{ submitting ? '正在重试…' : '重试创建' }}</button></div>
+    <div v-if="pendingReclamation" class="retry-reclamation" role="alert"><p>监测任务创建结果尚未确认，请重试原请求。</p><button type="button" class="submit-button" :disabled="submitting" @click="submitSpot">{{ submitting ? '正在重试…' : '重试创建' }}</button></div>
   </section>
 </template>
 

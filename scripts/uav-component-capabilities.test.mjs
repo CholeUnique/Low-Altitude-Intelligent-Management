@@ -156,6 +156,9 @@ function mount(path, dependencies, expose) {
     '@/stores/user': { useUserStore: () => user }, '@/utils/uav-component-capabilities': capabilities,
     '@/api/pagination': load(readFileSync('src/api/pagination.ts', 'utf8'), {}),
     '@/workspace-components/shared/component-feedback': feedback,
+    '@/components/PanelListPager.vue': {},
+    '@element-plus/icons-vue': { FullScreen: {} },
+    '@/composables/usePanelList': { usePanelList: () => ({ page: Vue.ref(1), size: Vue.ref(10), rows: Vue.computed(() => []), reset() {}, reveal() {} }) },
     '@/api/patrol': {
       getRoutes: async () => ({ list: [] }), getLiveStreams: async () => ({ list: [] }),
       getUavFlightTaskOptions: async ({ pageNum }) => ({ list: pageNum === 1 ? tasks.slice(0, 2) : tasks.slice(2), total: tasks.length }),

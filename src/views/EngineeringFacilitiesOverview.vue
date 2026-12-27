@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFillPage } from '@/composables/useFillPage'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -78,7 +79,7 @@ async function updateMapServices(ids: string[]) {
 const mapElement = ref<HTMLElement>(), listElement = ref<HTMLElement>()
 const scaleMap = shallowRef<L.Map>()
 const listOpen = ref(true)
-const pageSize = 12
+const pageSize = ref(12)
 const selected = computed(() => facilities.value.find(item => item.key === selectedKey.value))
 function facilityCoordinates(geometry?: GeoJSON.Geometry | null) {
   if (!geometry) return undefined
@@ -128,10 +129,10 @@ const filtered = computed(() => {
   const q = keyword.value.trim().toLocaleLowerCase()
   return facilities.value.filter(item => (!q || `${item.name} ${item.category} ${item.record.facilityNo || ''} ${item.record.villageName || ''} ${item.record.projectName || ''}`.toLocaleLowerCase().includes(q)) && (!typeFilter.value || item.category === typeFilter.value) && (!statusFilter.value || item.record.bizStatus === statusFilter.value))
 })
-const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)))
-const pageRows = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
+const pageRows = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 watch([keyword, typeFilter, statusFilter], () => { page.value = 1 })
-watch(page, () => { listElement.value?.scrollTo({ top: 0 }) })
+useFillPage(listElement, page, pageSize, () => filtered.value.length, undefined, '.facility-item')
 let version = 0, map: L.Map | undefined, featureGroup: L.LayerGroup | undefined, selectionGroup: L.LayerGroup | undefined, boundaryLayer: L.GeoJSON | undefined, facilityRenderer: L.Canvas | undefined, observer: ResizeObserver | undefined
 let fitted = false
 let photoMarker: L.Marker | undefined
@@ -251,7 +252,7 @@ function selectFromRoute() {
   selectionNotice.value = item.geometry ? '' : '该设施暂无地图位置，已显示设施详情。'
   keyword.value = ''; typeFilter.value = ''; statusFilter.value = ''
   const index = facilities.value.findIndex(entry => entry.key === facilityId)
-  if (index >= 0) void nextTick(() => { page.value = Math.floor(index / pageSize) + 1 })
+  if (index >= 0) void nextTick(() => { page.value = Math.floor(index / pageSize.value) + 1 })
   void selectFacility(item)
 }
 function closeFacilityDetail() {
@@ -302,7 +303,7 @@ onBeforeUnmount(() => { version++; clearMapServices(); observer?.disconnect(); c
     <OverviewMapScale :map="scaleMap" />
     <TopicMapLegend :groups="legendGroups" />
     <div v-if="pending || partial" class="status-toast" :class="{'is-error':partial}" :role="partial ? 'alert' : 'status'"><template v-if="partial">设施数据读取失败：{{ error }} <button type="button" @click="load">重试</button></template><template v-else>正在读取设施台账…</template></div>
-    <div v-else-if="selectionNotice" class="status-toast" role="status">{{ selectionNotice }} <button type="button" aria-label="关闭提示" @click="selectionNotice = ''">×</button></div>
+    <OperationToast v-model="selectionNotice" type="warning" />
     <button class="facility-drawer-toggle" :class="{ collapsed: !listOpen }" type="button" :aria-label="listOpen ? '收起设施清单' : '展开设施清单'" :title="listOpen ? '收起设施清单' : '展开设施清单'" :aria-expanded="listOpen" @click="listOpen = !listOpen">{{ listOpen ? '‹' : '›' }}</button>
     <aside class="facility-drawer" :class="{'is-collapsed':!listOpen}" :aria-hidden="!listOpen" :inert="!listOpen" aria-label="设施清单">
       <div class="drawer-header"><div><small>FACILITY DIRECTORY</small><h2>工程设施 <span>{{ filtered.length.toLocaleString() }}</span></h2></div></div>
@@ -311,7 +312,7 @@ onBeforeUnmount(() => { version++; clearMapServices(); observer?.disconnect(); c
         <div class="filters"><label class="search-field"><span aria-hidden="true">⌕</span><input class="ui-filter-search" v-model="keyword" type="search" placeholder="搜索名称、编号、项目或行政村" aria-label="搜索设施" /></label><div class="filter-row"><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="statusFilter" aria-label="设施状态"><ElOption value="" label="全部状态" /><ElOption value="NORMAL" label="正常" /><ElOption value="ABNORMAL" label="异常" /><ElOption value="CHECKING" label="核查中" /><ElOption value="DISCARDED" label="废弃" /></ElSelect><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="typeFilter" aria-label="设施分类"><ElOption value="" label="全部分类" /><ElOption v-for="[name,count] in types" :key="name" :value="name" :label="String(name) + '（' + String(count) + '）'" /></ElSelect></div></div>
         <div class="list-heading"><b>设施清单</b><span>点击定位</span></div>
         <div ref="listElement" class="facility-list"><button v-for="item in pageRows" :key="item.key" type="button" class="facility-item" :class="{active:selectedKey===item.key}" @click="selectFacility(item)"><span class="facility-symbol" :style="{color:categoryColor(item.category)}">{{ item.geometryType }}</span><span class="facility-copy"><strong :title="item.name">{{ item.name }}</strong><small>{{ item.category }} · {{ item.record.bizStatusName || item.record.bizStatus || '状态未知' }}</small></span><span v-if="!item.geometry" class="facility-action">无位置</span></button><p v-if="!pageRows.length" class="empty">{{ pending ? '正在读取设施…' : '暂无符合条件的设施' }}</p></div>
-        <footer><span>{{ pageSize }} 条/页　{{ page }} / {{ pages }} 页</span><div><button type="button" :disabled="page<=1" @click="page--">上一页</button><button type="button" :disabled="page>=pages" @click="page++">下一页</button></div></footer>
+        <footer><span class="page-record-count">共 <b>{{ filtered.length }}</b> 条记录　每页显示 <b>{{ pageSize }}</b> 条</span><div><span>{{ page }} / {{ pages }} 页</span><button type="button" :disabled="page<=1" @click="page--">上一页</button><button type="button" :disabled="page>=pages" @click="page++">下一页</button></div></footer>
       </div>
     </aside>
     <aside v-if="selected" class="category-panel" :class="{'is-collapsed':detailsCollapsed}" aria-label="要素详情">
