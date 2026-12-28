@@ -32,12 +32,21 @@ function readableRemark(remark?:string){
 }
 function normalize(raw:TopicObject,deptId:string):LandRecognitionItem {
   let metadata:Record<string,unknown>={}
-  try{metadata=JSON.parse(raw.remark||'{}').landRecognition||{}}catch{/* Legacy remarks remain plain text. */}
+  let description=raw.remark||''
+  try{
+    const parsed:unknown=JSON.parse(raw.remark||'{}')
+    if(parsed&&typeof parsed==='object'){
+      const record=parsed as Record<string,unknown>,recognition=record.landRecognition
+      metadata=recognition&&typeof recognition==='object'&&!Array.isArray(recognition)?recognition as Record<string,unknown>:{}
+      // Structured remarks are metadata, never user-facing prose. Description is optional.
+      description=typeof metadata.description==='string'?metadata.description:typeof record.description==='string'?record.description:''
+    }
+  }catch{/* Legacy remarks remain plain text. */}
   const beforeImageId=String(raw.beforeImageId ?? metadata.beforeImageId ?? '') || undefined
   const afterImageId=String(raw.afterImageId ?? metadata.afterImageId ?? '') || undefined
   const ids=beforeImageId && afterImageId ? [beforeImageId,afterImageId] : Array.isArray(metadata.mapServiceIds)?metadata.mapServiceIds.map(String):[]
   return {version:raw.version,rawRemark:raw.remark,geometryIssue:raw.sourceType==='UPLOAD'&&raw.geometryJson?uploadedLandGeometryIssue(landPolygons(raw.geometryJson)):undefined,sourceType:raw.sourceType,sourceDatasetId:raw.sourceDatasetId==null?undefined:String(raw.sourceDatasetId),id:String(raw.id),spotNo:raw.objectNo||String(raw.id),sceneCode:raw.topicCode,title:raw.name,
-    description:typeof metadata.description==='string'?metadata.description:readableRemark(raw.remark),
+    description,
     abnormalType:String(metadata.abnormalType||''),abnormalTypeDesc:String(metadata.abnormalTypeName||metadata.abnormalType||(raw.objectType==='CONFIRMED'?'确认违规用地':'疑似违规用地')),
     area:raw.area,foundTime:String(metadata.foundTime||raw.createTime||''),auditStatus:raw.auditStatus,
     handleStatus:raw.auditStatus===0?-1:raw.auditStatus===2?4:0,
@@ -102,10 +111,15 @@ export async function reviewLandRecognition(deptId:string,scene:LandSceneCode,id
 }
 /** Update the same object with the version opened by the user, never a freshly fetched version. */
 export async function updateLandRecognition(input:RecognitionSpotAddInput & {id:string;version:number;rawRemark?:string;abnormalTypeName?:string;regionIds?:string[];beforeImageId?:string;afterImageId?:string}):Promise<LandRecognitionItem>{
-  if(input.sceneCode!=='ILLEGAL_LAND_EARLY_WARN')throw new Error('当前仅支持编辑预警图斑。')
+  const scene=input.sceneCode
+  if(scene!=='ILLEGAL_LAND_EARLY_WARN'&&scene!=='STOCK_ILLEGAL_LAND_RECTIFY')throw new Error('当前场景不支持编辑违法用地图斑。')
   if(!Number.isInteger(input.version)||input.version<0)throw new Error('缺少图斑版本，请重新读取后再编辑。')
   if(!landPolygons(input.geometryGeojson))throw new Error('图斑边界必须是有效的经纬度面。')
-  if(await findTask(input.deptId||'',input.sceneCode,{id:input.id,spotNo:input.id}))throw new LandSpotAlreadyLinkedError('图斑已关联任务，不能修改边界。')
+  if(scene==='STOCK_ILLEGAL_LAND_RECTIFY'){
+    const spot=await getLandRecognitionDetail({deptId:input.deptId,id:input.id});assertScene(spot,scene)
+    if(spot.sourceType!=='UPLOAD')throw new Error('整改场景仅支持编辑尚未生成任务的已确认上传图斑。')
+  }
+  if(await findTask(input.deptId||'',scene,{id:input.id,spotNo:input.id}))throw new LandSpotAlreadyLinkedError('图斑已关联任务，不能修改边界。')
   let remark:Record<string,unknown>={}
   try{const parsed=JSON.parse(input.rawRemark||'{}');if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))remark=parsed}catch{if(input.rawRemark)remark.originalRemark=input.rawRemark}
   const old=remark.landRecognition
