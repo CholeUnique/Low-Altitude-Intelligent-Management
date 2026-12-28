@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Compass, MapLocation, Close } from '@element-plus/icons-vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Compass, MapLocation, Close, Timer } from '@element-plus/icons-vue'
 import TaskLocationPreview from '@/components/TaskLocationPreview.vue'
 import { getGovernanceTaskDetail, getGovernanceTaskGeometry, type TaskGeometryFeatureCollection } from '@/api/governance-task'
 import { facilityTaskGeometry } from '@/utils/facility-task'
@@ -8,6 +8,13 @@ import { geometryLocation } from '@/utils/geometry-location'
 import { workspaceToolsLayout } from '@/utils/workspace-tools-layout'
 
 const props=defineProps<{taskId:string;deptId?:string;taskName?:string;geometry?:TaskGeometryFeatureCollection}>()
+const AreaEvolution=defineAsyncComponent(()=>import('./AreaEvolution.vue'))
+const evolutionOpen=ref(false)
+function openEvolution(){
+  locationOpen.value=false
+  evolutionOpen.value=true
+  void load()
+}
 const root=ref<HTMLElement>(),expanded=ref(false),locationOpen=ref(false),dragging=ref(false)
 const geometry=ref<TaskGeometryFeatureCollection>(),loading=ref(false),error=ref('')
 const width=ref(1000),height=ref(700),requestedTop=ref(450)
@@ -16,6 +23,7 @@ let observer:ResizeObserver|undefined,version=0,loadedContext='',ignoredClickUnt
 let drag:{pointerId:number;startY:number;startX:number;top:number;handle:HTMLElement;moved:boolean}|undefined
 const context=computed(()=>`${props.deptId}:${props.taskId}`)
 async function load(){
+  if(loading.value)return
   if(geometryLocation(props.geometry)){geometry.value=props.geometry;return}
   if(loadedContext===context.value&&geometry.value)return
   const request=++version,captured=context.value;loading.value=true;error.value=''
@@ -28,8 +36,8 @@ async function load(){
   }catch(reason){if(request===version)error.value=reason instanceof Error?reason.message:'任务位置读取失败'}
   finally{if(request===version)loading.value=false}
 }
-watch(context,()=>{version++;loadedContext='';geometry.value=undefined;error.value='';loading.value=false;locationOpen.value=false;expanded.value=false})
-watch(()=>props.geometry,value=>{if(geometryLocation(value)){version++;geometry.value=value;loading.value=false}else{geometry.value=undefined;loadedContext='';if(locationOpen.value)void load()}})
+watch(context,()=>{version++;loadedContext='';geometry.value=undefined;error.value='';loading.value=false;locationOpen.value=false;evolutionOpen.value=false;expanded.value=false})
+watch(()=>props.geometry,value=>{if(geometryLocation(value)){version++;geometry.value=value;loading.value=false;error.value=''}else{geometry.value=undefined;loadedContext='';if(locationOpen.value||evolutionOpen.value)void load()}})
 function toggleBall(){if(performance.now()<ignoredClickUntil)return;expanded.value=!expanded.value;if(!expanded.value)locationOpen.value=false}
 function toggleLocation(){locationOpen.value=!locationOpen.value;if(locationOpen.value)void load()}
 function startDrag(event:PointerEvent){
@@ -52,7 +60,7 @@ function moveWithKey(event:KeyboardEvent){
   if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return
   event.preventDefault();requestedTop.value=event.key==='Home'?12:event.key==='End'?height.value:event.key==='ArrowUp'?layout.value.top-24:layout.value.top+24
 }
-function escape(event:KeyboardEvent){if(event.key==='Escape'){locationOpen.value=false;expanded.value=false}}
+function escape(event:KeyboardEvent){if(event.key==='Escape'&&!evolutionOpen.value){locationOpen.value=false;expanded.value=false}}
 onMounted(()=>{
   let first=true
   observer=new ResizeObserver(()=>{if(!root.value)return;width.value=root.value.clientWidth;height.value=root.value.clientHeight;if(first){requestedTop.value=height.value*.68;first=false}else requestedTop.value=layout.value.top})
@@ -64,7 +72,11 @@ onBeforeUnmount(()=>{version++;endDrag();observer?.disconnect();document.removeE
 <template>
   <aside ref="root" class="workspace-tools" :class="{'is-dragging':dragging}" aria-label="工作台悬浮工具">
     <Transition name="tool-panel"><section v-if="expanded&&locationOpen" id="workspace-location-tool" class="workspace-tool-panel" :style="{right:`${layout.panelRight}px`,top:`${layout.panelTop}px`,width:`${layout.panelWidth}px`,maxHeight:`${layout.panelHeight}px`}" aria-label="任务位置工具"><button type="button" class="tool-panel-close" aria-label="收起任务位置" @click="locationOpen=false"><Close/></button><TaskLocationPreview :geo-json="geometry" :loading="loading" :error="error" :cgcs2000="true" navigation :destination-name="taskName||'任务地块位置'"/><button v-if="error" class="tool-retry" type="button" @click="load">重新读取位置</button></section></Transition>
-    <Transition name="tool-strip"><nav v-if="expanded" class="workspace-tool-strip" :style="{right:`${layout.toolbarRight}px`,top:`${layout.toolbarTop}px`}" aria-label="工作台工具栏"><button type="button" title="任务位置与导航" aria-label="任务位置与导航" aria-controls="workspace-location-tool" :aria-expanded="locationOpen" :class="{active:locationOpen}" @click="toggleLocation"><MapLocation/></button></nav></Transition>
+    <Transition name="tool-strip"><nav v-if="expanded" class="workspace-tool-strip" :style="{right:`${layout.toolbarRight}px`,top:`${layout.toolbarTop}px`}" aria-label="工作台工具栏">
+      <button type="button" title="区域演变" aria-label="区域演变" aria-haspopup="dialog" @click="openEvolution"><Timer/></button>
+      <button type="button" title="任务位置与导航" aria-label="任务位置与导航" aria-controls="workspace-location-tool" :aria-expanded="locationOpen" :class="{active:locationOpen}" @click="toggleLocation"><MapLocation/></button>
+    </nav></Transition>
+    <AreaEvolution v-if="evolutionOpen" :geometry="geometry" :dept-id="deptId" :task-name="taskName" :loading="loading" :error="error" @retry="load" @close="evolutionOpen=false"/>
     <button type="button" class="workspace-tool-ball" :style="{right:`${layout.right}px`,top:`${layout.top}px`}" :class="{expanded}" :aria-expanded="expanded" aria-label="工作台工具，沿右侧上下拖动" title="点击展开工具，按住沿右侧上下拖动" @click="toggleBall" @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag" @keydown="moveWithKey"><Compass/><span class="tool-ball-light" aria-hidden="true"/></button>
   </aside>
 </template>

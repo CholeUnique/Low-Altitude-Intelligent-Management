@@ -1,5 +1,5 @@
 export const WORKSPACE_TOOL_SIZE = 52
-const edge = 12, gap = 10, toolbar = 48
+const edge = 12, gap = 10, toolbar = 92
 const clamp = (value:number,min:number,max:number) => Math.min(Math.max(value,min),Math.max(min,max))
 
 /** A fixed right rail: pointer X never changes the ball's horizontal position. */
