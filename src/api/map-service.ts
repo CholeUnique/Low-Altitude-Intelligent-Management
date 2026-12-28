@@ -11,8 +11,9 @@ export interface MapServiceItem {
   mapPeriod?: string | null
   /** 所属期显示名；由前端按 MAP_SERVICE_PERIOD 元数据补齐，仅用于展示。 */
   mapPeriodName?: string | null
+  boundaryGeojson?: string | null
   sort?: number
-  /** 服务对应影像/数据的时间，ISO-8601 格式；列表排序优先按此时间。 */
+  /** 服务时间（精确到天），兼容旧版 ISO 日期时间，独立于创建时间。 */
   serviceTime?: string | null
   /** 首页展示开关：1 展示，0 不展示（仅控制首页/列表展示，不拦截业务调用）。 */
   status: number

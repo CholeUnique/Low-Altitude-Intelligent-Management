@@ -30,6 +30,8 @@ import {
 } from '@/api/account-management'
 import { useUserStore } from '@/stores/user'
 import MetadataManagementPanel from '@/components/MetadataManagementPanel.vue'
+import { defineAsyncComponent } from 'vue'
+const ImageryManagementPanel = defineAsyncComponent(() => import('@/components/imagery/ImageryManagementPanel.vue'))
 import MapServiceManagementPanel from '@/components/MapServiceManagementPanel.vue'
 import PermissionManagementPanel from '@/components/PermissionManagementPanel.vue'
 import SceneManagementPanel from '@/components/SceneManagementPanel.vue'
@@ -41,7 +43,7 @@ import type { CurrentUser } from '@/types'
 import { formatBeijingDateTime } from '@/utils/date-time'
 import { canDepartmentAdminManageUser, departmentAdminFlag, hasDepartmentAdminRole, isDepartmentAdmin as isDepartmentAdminInDept, mergeUserDepartmentIdentity, needsDepartmentRoleLookup, userRoleLabel } from '@/utils/user-role'
 
-type Section = 'profile' | 'users' | 'departments' | 'scenes' | 'permissions' | 'tasks' | 'spots' | 'metadata' | 'map-services' | 'logs'
+type Section = 'profile' | 'users' | 'departments' | 'scenes' | 'permissions' | 'tasks' | 'spots' | 'metadata' | 'map-services' | 'imagery' | 'logs'
 type EditorMode = 'add' | 'edit' | 'view'
 
 const router = useRouter()
@@ -53,7 +55,7 @@ const isDepartmentAdmin = computed(() => isDepartmentAdminInDept(userStore.curre
 const canManageDepartment = computed(() => isAdmin.value || isDepartmentAdmin.value)
 const roleName = computed(() => userRoleLabel(userStore.currentUser))
 const allowedSections = computed<Section[]>(() => isAdmin.value
-  ? ['profile', 'users', 'departments', 'scenes', 'permissions', 'tasks', 'spots', 'metadata', 'map-services', 'logs']
+  ? ['profile', 'users', 'departments', 'scenes', 'permissions', 'tasks', 'spots', 'metadata', 'map-services', 'imagery', 'logs']
   : isDepartmentAdmin.value ? ['profile', 'users', 'departments', 'scenes', 'permissions', 'tasks', 'spots'] : ['profile'])
 const busy = ref(false)
 const notice = ref('')
@@ -823,7 +825,7 @@ async function closeSceneAbnormalTypes() {
   })
 }
 
-const validSections = new Set<Section>(['profile', 'users', 'departments', 'scenes', 'permissions', 'tasks', 'spots', 'metadata', 'map-services', 'logs'])
+const validSections = new Set<Section>(['profile', 'users', 'departments', 'scenes', 'permissions', 'tasks', 'spots', 'metadata', 'map-services', 'imagery', 'logs'])
 
 async function syncSectionFromRoute() {
   const routeSection = (route.name === 'account-scene-abnormal-types' ? 'scenes' : String(route.params.section || 'profile')) as Section
@@ -895,6 +897,9 @@ onMounted(loadProfile)
         </button>
         <button class="app-nav-item sidebar-nav-button" title="地图服务管理" aria-label="地图服务管理" v-if="isAdmin" type="button" :class="{ active: activeSection === 'map-services' }" @click="selectSection('map-services')">
           <ManagementNavIcon name="map-services" /><i>地图服务管理</i>
+        </button>
+        <button v-if="isAdmin" class="app-nav-item sidebar-nav-button" title="影像管理" aria-label="影像管理" type="button" :class="{ active: activeSection === 'imagery' }" @click="selectSection('imagery')">
+          <ManagementNavIcon name="imagery" /><i>影像管理</i>
         </button>
         <button class="app-nav-item sidebar-nav-button" title="操作日志" aria-label="操作日志" v-if="isAdmin" type="button" :class="{ active: activeSection === 'logs' }" @click="selectSection('logs')">
           <ManagementNavIcon name="logs" /><i>操作日志</i>
@@ -1009,6 +1014,7 @@ onMounted(loadProfile)
         <AdminResourceManagementPanel v-else-if="activeSection === 'spots' && canManageDepartment" kind="abnormal" />
         <MetadataManagementPanel v-else-if="activeSection === 'metadata' && isAdmin" />
         <MapServiceManagementPanel v-else-if="activeSection === 'map-services' && isAdmin" />
+        <ImageryManagementPanel v-else-if="activeSection === 'imagery' && isAdmin" :key="userStore.activeDeptId" />
         <OperationLogPanel v-else-if="activeSection === 'logs' && isAdmin" />
       </section>
     </div>

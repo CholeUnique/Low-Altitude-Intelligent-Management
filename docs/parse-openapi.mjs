@@ -8,6 +8,7 @@ const rows = []
 function refName(schema) {
   if (!schema) return ''
   if (schema.$ref) return String(schema.$ref).split('/').pop()
+  if (schema.format === 'binary') return 'binary'
   if (schema.type) return schema.type
   return ''
 }
@@ -17,7 +18,8 @@ for (const [path, methods] of Object.entries(paths)) {
     if (!op || typeof op !== 'object' || !op.responses) continue
     const tags = (op.tags || []).join(',')
     const summary = op.summary || op.operationId || ''
-    const reqSchema = op.requestBody?.content?.['application/json']?.schema
+    const reqContent = op.requestBody?.content || {}
+    const reqSchema = reqContent['application/json']?.schema || reqContent['multipart/form-data']?.schema
     const resContent = op.responses?.['200']?.content || {}
     const resSchema = resContent['*/*']?.schema || resContent['application/json']?.schema
     rows.push({

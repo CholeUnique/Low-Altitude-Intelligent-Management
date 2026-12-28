@@ -80,7 +80,7 @@
   .admin-resources .filters .header-actions { align-self: center; }
   .flight-review .filter-grid { grid-template-columns: minmax(145px, 1.1fr) repeat(3, minmax(132px, 1fr)) max-content minmax(132px, 1fr) auto; }
   .overview-filters .filter-options .filter-date-range { --range-height: 28px; }
-  :is(.flight-review .filter-grid, .logs-filters, .overview-filters .filter-options) button.filter-date-range {
+  :is(.flight-review .filter-grid, .logs-filters, .overview-filters .filter-options, .im-filter) button.filter-date-range {
     display: flex;
     flex: none;
     box-sizing: border-box;

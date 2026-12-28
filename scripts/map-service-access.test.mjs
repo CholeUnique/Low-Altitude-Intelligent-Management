@@ -24,7 +24,7 @@ const source = ts.transpileModule(readFileSync('src/utils/map-service-layer.ts',
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText
 const module = { exports: {} }
-const internals = new Function('require', 'module', 'exports', `${source}\nreturn { loadArcGisJson, loadArcGisMetadata, queryArcGis, servicePath, serviceParameters, CoverageAwareArcGisTileLayer };`)(id => {
+const internals = new Function('require', 'module', 'exports', `${source}\nreturn { localTile, fetchLocalTile, loadArcGisJson, loadArcGisMetadata, queryArcGis, servicePath, serviceParameters, CoverageAwareArcGisTileLayer };`)(id => {
   if (id === 'leaflet') return { default: leaflet }
   if (id === 'proj4') return { default: { defs() {} } }
   throw new Error(`Unexpected dependency ${id}`)
@@ -105,4 +105,26 @@ await assert.rejects(api.probeMapService(emptyVector), /有效的要素统计/)
 globalThis.fetch = async () => response({}, 503)
 await assert.rejects(api.probeMapService(emptyVector))
 await assert.rejects(api.expandMapServiceSublayers({ ...emptyVector, arcGisLayerId: undefined }, true), /503/)
+// 本地发布只允许同源 XYZ 瓦片附带授权，不能跟随重定向。
+window.location={origin:'https://app.test'}
+globalThis.localStorage={getItem:key=>key==='access_token'?'test-only':null}
+const tilePath='/api/v1/imagery/tile/2133011164192911360'
+const tileUrl=tilePath+'/12/32/48.png'
+assert.ok(internals.localTile(tilePath+'/{z}/{x}/{y}.png'))
+assert.ok(internals.localTile(window.location.origin+tileUrl))
+const signal=new AbortController().signal
+let calls=0
+globalThis.fetch=async(url,options)=>{
+  calls++
+  assert.equal(url,tileUrl)
+  assert.equal(options.signal,signal)
+  assert.equal(options.mode,'same-origin')
+  assert.equal(options.redirect,'error')
+  assert.deepEqual(options.headers,{Authorization:'Bearer test-only'})
+}
+for(const url of ['https://other.test'+tileUrl,'//other.test'+tileUrl,'https://app.test:8080'+tileUrl,
+  '/api/v1/imagery/page',tileUrl+'/../index.html',tileUrl+'.html'])
+  assert.throws(()=>internals.fetchLocalTile(url,signal))
+await internals.fetchLocalTile(tileUrl,signal)
+assert.equal(calls,1)
 console.log('map-service-access: JSON/CORS/JSONP, auth errors, tile templates and authenticated child URLs passed')

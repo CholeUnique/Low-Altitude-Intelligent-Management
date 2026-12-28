@@ -75,6 +75,10 @@ assert.equal(internals.taizhouForwarderTemplate('https://jiangsu.tianditu.gov.cn
 const service = { id: 'forwarder', name: '泰州天地图', type: 'ARCGIS_MAPSERVER', serviceUrl: `${root}?devAPIKey=test-key` }
 assert.deepEqual(await api.expandMapServiceSublayers(service), [service])
 assert.deepEqual(await api.inspectMapService(service), { isImagery: true, bounds: undefined })
+assert.match(api.missingMapBoundsReason(service), /天地图转发/)
+assert.doesNotMatch(api.missingMapBoundsReason(service), /test-key/)
+assert.match(api.missingMapBoundsReason({...service,type:'TMS',serviceUrl:'https://example.test/{z}/{x}/{y}.png'}), /TMS 元数据/)
+assert.match(api.missingMapBoundsReason({...service,type:'XYZ_TILE',serviceUrl:'https://example.test/{z}/{x}/{y}.png'}), /瓦片模板/)
 const handle = await api.createMapServiceLayer(service)
 assert(handle.layer instanceof internals.TaizhouGeographicTileLayer)
 const coords = { x: 3412, y: 1660, z: 12 }

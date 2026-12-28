@@ -363,6 +363,7 @@ function darkerShade(color: string) {
 }
 
 export interface MapServiceInspection {
+  footprint?: import('./imagery-boundary').Boundary
   /** 只有能够确认是影像且可取得覆盖范围的服务才参与图斑自动匹配。 */
   isImagery: boolean
   /** WGS84：[west, south, east, north]。 */
@@ -1935,7 +1936,7 @@ class MatrixTileLayer extends TaizhouGeographicTileLayer {
 }
 
 /** Keep the fast native Web Mercator renderer while filtering edge/cache-miss tiles. */
-class CoverageAwareArcGisTileLayer extends L.TileLayer {
+export class CoverageAwareArcGisTileLayer extends L.TileLayer {
   constructor(
     private template: string,
     private coverageBounds: L.LatLngBounds | undefined,
@@ -1954,6 +1955,10 @@ class CoverageAwareArcGisTileLayer extends L.TileLayer {
     return this.coverageBounds.contains(internals._tileCoordsToBounds.call(this, coords).getCenter())
   }
 
+  tileAddress(z: number, x: number, y: number) {
+    return this.template.replace('{z}', String(z)).replace('{y}', String(y)).replace('{x}', String(x))
+  }
+
   override createTile(coords: L.Coords, done: L.DoneCallback) {
     const tile = document.createElement('canvas')
     const size = this.getTileSize()
@@ -1964,7 +1969,7 @@ class CoverageAwareArcGisTileLayer extends L.TileLayer {
       queueMicrotask(() => done(new Error('浏览器无法绘制地图瓦片'), tile))
       return tile
     }
-    const url = this.template.replace('{z}', String(coords.z)).replace('{y}', String(coords.y)).replace('{x}', String(coords.x))
+    const url = this.tileAddress(coords.z, coords.x, coords.y)
     let completed = false
     const finish = (error?: Error) => {
       if (completed) return
@@ -2040,9 +2045,61 @@ function createTaizhouForwarderLayer(template: string, config: ServiceRemarkConf
   return { layer: new TaizhouGeographicTileLayer(template, config), bounds: config.bounds }
 }
 
+// 只给同源的本地影像瓦片附加登录凭证。外部地图仍由 Leaflet 原样加载。
+function localTile(url: string) {
+  if (!url.includes('/api/v1/imagery/tile/') || !window.location?.origin) return false
+  const resolved = new URL(url, window.location.origin)
+  return resolved.origin === window.location.origin &&
+    /^\/api\/v1\/imagery\/tile\/\d+\/(?:\d+|%7Bz%7D)\/(?:\d+|%7Bx%7D)\/(?:\d+|%7By%7D)\.png$/i.test(resolved.pathname)
+}
+
+function fetchLocalTile(url: string, signal: AbortSignal) {
+  if (!localTile(url)) throw new Error('无效的本地瓦片地址')
+  const token = localStorage.getItem('access_token')
+  return fetch(url, { signal, redirect: 'error', mode: 'same-origin',
+    headers: token ? { Authorization: 'Bearer ' + token } : {} })
+}
+
+class LocalImageryLayer extends L.TileLayer {
+  private readonly cleanup = new WeakMap<HTMLElement, () => void>()
+
+  constructor(url: string, options: L.TileLayerOptions) {
+    super(url, options)
+    this.on('tileunload', e => this.cleanup.get(e.tile)?.())
+  }
+
+  protected override createTile(coords: L.Coords, done: L.DoneCallback) {
+    const tile = document.createElement('img')
+    tile.alt = ''
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 15000)
+    let removed = false
+    let objectUrl = ''
+    this.cleanup.set(tile, () => {
+      removed = true
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    })
+    const load = async () => {
+      const response = await fetchLocalTile(this.getTileUrl(coords), controller.signal)
+      if (!response.ok) throw serviceResponseError(response.status)
+      const blob = await response.blob()
+      if (removed) return
+      if (!blob.type.startsWith('image/')) throw new Error('本地瓦片内容异常')
+      tile.src = objectUrl = URL.createObjectURL(blob)
+      await tile.decode()
+    }
+    void load().finally(() => window.clearTimeout(timeout)).then(
+      () => { if (!removed) done(undefined, tile) },
+      error => { if (!removed) done(error, tile) },
+    )
+    return tile
+  }
+}
+
 function createTemplateLayer(url: string, tms = false, config: ServiceRemarkConfig = {}) {
   if (!hasTileTemplate(url)) throw new Error('瓦片服务地址缺少 {z}/{x}/{y} 模板参数')
-  return L.tileLayer(url, {
+  const options = {
     pane: MAP_SERVICE_IMAGERY_PANE,
     bounds: config.bounds ?? config.fallbackRequestBounds,
     tms,
@@ -2051,7 +2108,8 @@ function createTemplateLayer(url: string, tms = false, config: ServiceRemarkConf
     maxZoom: Math.max(config.maxZoom || 22, 22),
     noWrap: true,
     keepBuffer: 3,
-  })
+  }
+  return localTile(url) ? new LocalImageryLayer(url, options) : L.tileLayer(url, options)
 }
 
 function ogcParameter(url: string, name: string) {
@@ -2538,12 +2596,24 @@ export async function createTopicImageLayer(service: import('./topic-imagery').T
   return { layer: L.layerGroup(handles.map(handle => handle.layer)), bounds: bounds.isValid() ? bounds : undefined }
 }
 
+async function inspectPublishedBoundary(service: MapServiceItem) {
+  if (!service.boundaryGeojson?.trim()) return
+  const { parseBoundary, boundaryExtent } = await import('./imagery-boundary')
+  const footprint = parseBoundary(service.boundaryGeojson)
+  return { isImagery: true, footprint, bounds: boundaryExtent(footprint) }
+}
+
 export async function createMapServiceLayer(service: MapServiceItem, color?: string, options: MapServiceLayerOptions = {}): Promise<MapServiceLayerHandle> {
   const url = serviceRoot(service.serviceUrl)
   const type = normalizedType(service.type)
   const config: ServiceRemarkConfig = {
     ...parseServiceRemark(service.remark),
     fallbackRequestBounds: options.fallbackRequestBounds?.isValid() ? options.fallbackRequestBounds : undefined,
+  }
+  const published = await inspectPublishedBoundary(service).catch(() => undefined)
+  if (published) {
+    const [west,south,east,north] = published.bounds
+    config.bounds = L.latLngBounds([south,west],[north,east])
   }
   const forwarderTemplate = taizhouForwarderTemplate(url)
   if (forwarderTemplate) return createTaizhouForwarderLayer(forwarderTemplate, config)
@@ -2651,7 +2721,7 @@ export async function probeMapService(service: MapServiceItem): Promise<void> {
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), 8000)
     try {
-      const response = await fetch(sample, { signal: controller.signal })
+      const response = await (localTile(sample) ? fetchLocalTile(sample, controller.signal) : fetch(sample, { signal: controller.signal }))
       // 稀疏缓存的中心瓦片可能不存在；404/204 表示该位置无数据，不能据此隐藏整个服务。
       if (response.status === 404 || response.status === 204) return
       if (!response.ok) throw serviceResponseError(response.status)
@@ -2673,11 +2743,26 @@ export async function probeMapService(service: MapServiceItem): Promise<void> {
   }
 }
 
+/** 列表没有真实边界、服务也未能解析出矩形时，说明实际使用的范围来源。 */
+export function missingMapBoundsReason(service: MapServiceItem) {
+  const url = serviceRoot(service.serviceUrl)
+  const type = normalizedType(service.type)
+  if (taizhouForwarderTemplate(url)) return '列表无边界，天地图转发地址及备注无可用范围'
+  const protocol = ogcProtocol(service)
+  if (protocol) return '列表无边界，未从 ' + protocol + ' 服务或备注获取范围'
+  if (type.includes('TMS')) return '列表无边界，未从 TMS 元数据或备注获取范围'
+  if (hasTileTemplate(leafletWmtsTemplate(url)) || type.includes('XYZ')) return '列表无边界，瓦片模板及备注无可用范围'
+  return '列表无边界，服务元数据及备注无可用范围'
+}
+
 /**
  * 读取地图服务的空间覆盖范围并排除矢量服务，供异常图斑自动匹配多期影像。
  * 无覆盖范围的服务不能可靠判断空间关系，因此不会被猜测为命中。
  */
 export async function inspectMapService(service: MapServiceItem): Promise<MapServiceInspection> {
+  if (service.dataType === 'VECTOR') return { isImagery: false }
+  const published = await inspectPublishedBoundary(service)
+  if (published) return published
   if (isExplicitVectorService(service)) return { isImagery: false }
   const url = serviceRoot(service.serviceUrl)
   const type = normalizedType(service.type)

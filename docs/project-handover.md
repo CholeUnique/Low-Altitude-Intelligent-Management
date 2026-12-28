@@ -17,12 +17,16 @@
 
 专题分析通过 `topic` 和 `view` 区分场景及子页。复现时保留完整查询参数，核对当前部门、权限和场景启用状态。自规局专题总览主要在 `LandSupervisionTopicView.vue` 和 `SceneTaskMapView.vue`，林业监管对象在 `ForestryScopeView.vue`。分析管理按场景进入 `LandRecognitionView.vue` 或 `SpotIdentificationPanel.vue`。其他专题可从 `GeographicTopicsView.vue` 和工程设施相关视图查起。
 
+系统管理员可通过 `/account-management/imagery` 进入[影像管理](../src/components/imagery/ImageryManagementPanel.vue)，接口见 [imagery.ts](../src/api/imagery.ts)。手工登记或从 1～10 个本地 DOM 成果发布影像时，由后端同步注册地图服务。发布前需预览边界，自动提取目前仅支持 EPSG:4549，也可手填 WGS84 面边界。受理后在当前标签页按用户和部门保存任务编号，重进页面继续查询进度。停止跟踪不会取消服务端任务。
+
+[区域演变](area-evolution-api.md)优先使用地图服务的 `boundaryGeojson`。本地 XYZ 地址使用影像 ID，只有同源 `/api/v1/imagery/tile/{imageryId}/{z}/{x}/{y}.png` 会由[地图图层加载器](../src/utils/map-service-layer.ts)附带登录凭证。部署时需保证该路径通过同源代理直达后端。
+
 ## 接口变更如何核对
 
-**接口、部署地址和状态枚举都可能变化。** 以下链接记录上次来源，本次交接未在线核对。联调先确认目标环境，避免把不同部署的接口混用。
+**接口、部署地址和状态枚举都可能变化。** 以下链接记录最近一次在线核对的文档来源。联调先确认目标环境，避免把不同部署的接口混用。
 
 1. 核对 [Vite 配置](../vite.config.ts) 和当前环境的 `API_PROXY_TARGET`，注意本地环境覆盖。开发代理与文档服务器可能不同。请求封装见 [client.ts](../src/api/client.ts)，各业务请求在 `src/api/`。
-2. 优先使用用户新提供的文档。上次 [接口审计](backend-api-audit-2026-12-17.md) 使用了 [Swagger UI](http://223.2.41.169:8080/swagger-ui/index.html#/) 和 [OpenAPI JSON](http://223.2.41.169:8080/v3/api-docs)。地址变更时从新 Swagger 配置确认实际文档地址。
+2. 优先使用用户新提供的文档。[2026-12-28 接口审计](backend-api-audit-2026-12-28.md) 使用了 [Swagger UI](http://223.2.41.169:8080/swagger-ui/index.html#/) 和 [OpenAPI JSON](http://223.2.41.169:8080/v3/api-docs)。地址变更时从新 Swagger 配置确认实际文档地址。
 3. 对照目标接口的方法、路径、参数、响应结构、空值、分页和枚举。文档与现网响应冲突时记录环境和脱敏样例，向后端确认差异。无法访问时明确标注未验证部分。
 4. 更新快照时先确认返回的是有效 OpenAPI 文档，再对比 [原始快照](openapi-raw.json)，检查 [摘要脚本](parse-openapi.mjs) 的输入输出，同步 [摘要](openapi-summary.json)、变更记录及受影响的调用和测试。不要写入令牌、账号或原始业务数据。
 
