@@ -13,7 +13,7 @@ import { useUserStore } from '@/stores/user'
 import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
 import { topicRole } from '@/utils/geographic-topic'
 import { LAND_WARNING_SCENE, LAND_SCENE_CONFIG, type LandSceneCode, type LandTask, type LandGeometry, type LandTaskPage } from '@/types/land-supervision'
-import { landStageLabels, landTaskStatusLabels, formatLandTime, formatLandMetric } from '@/utils/land-supervision'
+import { landStageLabels, landTaskStatusLabels, formatLandMetric } from '@/utils/land-supervision'
 import { landSupervisionEnabled, listAllLandTaskRanges } from '@/api/land-supervision'
 import '@/styles/land-supervision.scss'
 const backdropMap=ref<InstanceType<typeof LandSceneMap>>()
