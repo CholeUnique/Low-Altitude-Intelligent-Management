@@ -4,11 +4,13 @@ import { ArrowDown, ArrowUp, Close, Aim, VideoPause, VideoPlay, Refresh, Timer }
 import type { TaskGeometryFeatureCollection } from '@/api/governance-task'
 import { listAnalysisMapServices } from '@/api/map-service'
 import { withMapPeriodNames } from '@/utils/map-service-periods'
-import { inspectMapService } from '@/utils/map-service-layer'
-import { topicImageLabel } from '@/utils/topic-imagery'
+import { inspectMapService, missingMapBoundsReason } from '@/utils/map-service-layer'
+import { EmptyCoverageError } from '@/utils/evolution-tile'
 import { geometryLocation } from '@/utils/geometry-location'
 import { evolutionPeriods, type EvolutionPeriod, type Extent } from '@/utils/area-evolution'
 import { createEvolutionMap } from '@/utils/evolution-map'
+import type { Boundary } from '@/utils/imagery-boundary'
+import { placeTelemetryPanel } from '@/utils/telemetry-panel'
 import OverviewMapScale from '@/components/OverviewMapScale.vue'
 
 const props=defineProps<{geometry?:TaskGeometryFeatureCollection; deptId?:string; taskName?:string; loading:boolean; error:string}>()
@@ -16,11 +18,54 @@ const emit=defineEmits<{close:[];retry:[]}>()
 const dialog=ref<HTMLDialogElement>(), canvas=ref<HTMLElement>()
 const viewer=shallowRef<ReturnType<typeof createEvolutionMap>>()
 const periods=shallowRef<EvolutionPeriod[]>([])
-const checking=ref(false), failure=ref(''), unknown=ref(0), checked=ref(0), total=ref(0)
-const position=ref(0), displayed=ref<number>(), waiting=ref(false), failed=ref(false)
+const checking=ref(false), failure=ref(''), checked=ref(0), total=ref(0)
+const excluded=ref<{name:string;reason:string}[]>([])
+const position=ref(0), displayed=ref<number>(), waiting=ref(false), failed=ref('')
 const hover=ref(false), paused=ref(false), hidden=ref(document.hidden)
 const count=computed(()=>periods.value.length)
-const stopped=computed(()=>hover.value || paused.value || hidden.value)
+const reel=ref<HTMLElement>(), controls=ref<HTMLElement>()
+const reelPosition=ref<{left:number;top:number}>()
+const drag=shallowRef<{id:number;dx:number;dy:number}>()
+const stopped=computed(()=>hover.value || paused.value || hidden.value || !!drag.value)
+let layoutObserver:ResizeObserver|undefined
+function placeReel(left:number,top:number) {
+  const panel=reel.value, host=dialog.value
+  if(!panel || !host) return
+  const size={width:panel.offsetWidth,height:panel.offsetHeight}
+  const bounds={left:0,top:0,width:host.clientWidth,height:host.clientHeight}
+  const next=placeTelemetryPanel(left,top,size,bounds)
+  const buttons=controls.value
+  // 右上角始终留出定位和退出按钮的空间。
+  if(buttons && next.left+size.width>buttons.offsetLeft-8) {
+    const below=buttons.offsetTop+buttons.offsetHeight+8
+    next.top=Math.max(next.top,Math.min(below,bounds.height-size.height-8))
+  }
+  reelPosition.value=next
+}
+function beginDrag(event:PointerEvent) {
+  const panel=reel.value
+  if(!panel || !event.isPrimary || event.button!==0 || drag.value) return
+  const handle=event.currentTarget as HTMLElement
+  handle.setPointerCapture(event.pointerId)
+  drag.value={id:event.pointerId,dx:event.clientX-panel.offsetLeft,dy:event.clientY-panel.offsetTop}
+}
+function moveDrag(event:PointerEvent) {
+  const start=drag.value
+  if(start?.id===event.pointerId) placeReel(event.clientX-start.dx,event.clientY-start.dy)
+}
+function endDrag(event:PointerEvent) {
+  if(drag.value?.id===event.pointerId) drag.value=undefined
+}
+function moveWithKey(event:KeyboardEvent) {
+  const panel=reel.value
+  if(!panel || !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home'].includes(event.key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  if(event.key==='Home') {reelPosition.value=undefined;return}
+  const step=event.shiftKey?40:10
+  placeReel(panel.offsetLeft+(event.key==='ArrowLeft'?-step:event.key==='ArrowRight'?step:0),
+    panel.offsetTop+(event.key==='ArrowUp'?-step:event.key==='ArrowDown'?step:0))
+}
 const index=(pos:number)=>(pos%count.value+count.value)%count.value
 const rows=computed(()=>{
   if (!count.value) return []
@@ -39,10 +84,14 @@ const message=computed(()=>{
 })
 const number=(value:number)=>String(value).padStart(2,'0')
 let version=0, sequence=0, timer:number|undefined, preload:number|undefined, wheelUntil=0
-let prepared:{order:number;ready:Promise<(()=>void)|undefined>}|undefined
+let prepared:{order:number;ready:Promise<(()=>void)|Error|undefined>}|undefined
 function prepare(order:number) {
   if (prepared?.order===order) return prepared.ready
-  const ready=viewer.value!.prepare(periods.value[order]!.image).catch(()=>undefined)
+  const ready=viewer.value!.prepare(periods.value[order]!).catch((error:unknown)=>{
+    if(error instanceof EmptyCoverageError) return error
+    if(error instanceof Error && /^(瓦片|当前视野)/.test(error.message)) return error
+    return new Error(error instanceof DOMException && error.name==='AbortError'?'影像请求超时':'影像服务暂不可用')
+  })
   prepared={order,ready}
   return ready
 }
@@ -60,7 +109,7 @@ async function select(pos:number,automatic=false) {
   window.clearTimeout(timer)
   window.clearTimeout(preload)
   waiting.value=true
-  failed.value=false
+  failed.value=''
   if (!automatic) position.value=pos
   if (order!==displayed.value) {
     const show=await prepare(order)
@@ -68,8 +117,17 @@ async function select(pos:number,automatic=false) {
     if (automatic && stopped.value) {waiting.value=false;schedule();return}
     prepared=undefined
     position.value=pos
-    if (show) {show();displayed.value=order}
-    else failed.value=true
+    if (show instanceof EmptyCoverageError) {
+      excluded.value.push({name:periods.value[order]!.name,reason:show.message})
+      periods.value=periods.value.filter((_,i)=>i!==order)
+      if (displayed.value!==undefined && displayed.value>order) displayed.value--
+      waiting.value=false
+      position.value=count.value?order%count.value:0
+      if (count.value) await select(position.value)
+      return
+    }
+    if (typeof show==='function') {show();displayed.value=order}
+    else failed.value=show?.message || '影像服务暂不可用'
   }
   waiting.value=false
   schedule()
@@ -79,6 +137,8 @@ async function select(pos:number,automatic=false) {
   },1200)
 }
 function wheel(event:WheelEvent) {
+  if (drag.value || event.target instanceof Element && event.target.closest('details')) return
+  event.preventDefault()
   if (!event.deltaY || performance.now()<wheelUntil || count.value<2) return
   wheelUntil=performance.now()+240
   void select(position.value+Math.sign(event.deltaY))
@@ -89,8 +149,9 @@ function reset() {
   viewer.value?.dispose()
   viewer.value=undefined;prepared=undefined
   periods.value=[];position.value=0;displayed.value=undefined
-  unknown.value=checked.value=total.value=0
-  waiting.value=failed.value=checking.value=false
+  excluded.value=[];checked.value=total.value=0
+  waiting.value=checking.value=false
+  failed.value=''
   failure.value=''
 }
 async function initialize() {
@@ -104,20 +165,27 @@ async function initialize() {
     if (version!==request) return
     total.value=services.length
     const extents=new Map<string,Extent>()
+    const footprints=new Map<string,Boundary>()
     let cursor=0
     async function inspect() {
       while (version===request && cursor<services.length) {
         const service=services[cursor++]!
         const info=await inspectMapService(service).catch(()=>undefined)
         if (version!==request) return
-        if (info?.isImagery && info.bounds) extents.set(String(service.id),info.bounds)
-        else if (!info || info.isImagery) unknown.value++
+        if (info?.isImagery && info.bounds) {
+          extents.set(String(service.id),info.bounds)
+          if (info.footprint) footprints.set(String(service.id),info.footprint)
+        }
+        else if (!info || info.isImagery) excluded.value.push({
+          name:service.name,
+          reason:info?missingMapBoundsReason(service):service.boundaryGeojson?.trim()?'影像边界格式异常':'未能读取服务范围或元数据'
+        })
         checked.value++
       }
     }
     await Promise.all(Array.from({length:Math.min(6,services.length)},inspect))
     if (version!==request) return
-    periods.value=evolutionPeriods(geometry,services,extents)
+    periods.value=evolutionPeriods(geometry,services,extents,footprints)
     if (count.value) void select(0)
   } catch (e) {
     if (version===request) failure.value=e instanceof Error ? e.message : '影像目录读取失败'
@@ -129,10 +197,17 @@ function visibility(){hidden.value=document.hidden}
 watch(()=>[props.geometry,props.deptId],initialize,{flush:'post'})
 onMounted(()=>{
   dialog.value?.showModal()
+  layoutObserver=new ResizeObserver(()=>{
+    const pos=reelPosition.value
+    if(pos) placeReel(pos.left,pos.top)
+  })
+  if(dialog.value) layoutObserver.observe(dialog.value)
+  if(reel.value) layoutObserver.observe(reel.value)
   document.addEventListener('visibilitychange',visibility)
   void initialize()
 })
 onBeforeUnmount(()=>{
+  layoutObserver?.disconnect()
   reset()
   document.removeEventListener('visibilitychange',visibility)
   dialog.value?.close()
@@ -147,15 +222,22 @@ onBeforeUnmount(()=>{
       <Timer class="clock"/>
       <div><h2>区域演变</h2><p :title="taskName">{{ taskName || '当前任务范围' }}</p></div>
     </div>
-    <div class="controls glass">
+    <div ref="controls" class="controls glass">
       <button type="button" title="定位任务范围" aria-label="定位任务范围" :disabled="!viewer" @click="viewer?.fit()"><Aim/></button>
       <button type="button" title="退出全屏 (Esc)" aria-label="退出区域演变" autofocus @click="emit('close')"><Close/></button>
     </div>
-    <div v-if="viewer" class="legend glass"><i/>任务范围<OverviewMapScale :map="viewer.map"/></div>
-    <section class="reel glass" aria-label="影像时间轴" @mouseenter="hover=true" @mouseleave="hover=false" @wheel.prevent="wheel">
+    <div v-if="viewer" class="legend glass"><i/>任务范围</div>
+    <OverviewMapScale v-if="viewer" class="evolution-scale" :map="viewer.map"/>
+    <section ref="reel" class="reel glass" aria-label="影像时间轴" :class="{dragging:drag}"
+      :style="reelPosition?{left:reelPosition.left+'px',top:reelPosition.top+'px',right:'auto',bottom:'auto'}:undefined"
+      @mouseenter="hover=true" @mouseleave="hover=false" @wheel="wheel">
       <header>
-        <strong>影像时间轴</strong>
-        <span v-if="count" class="counter">{{ number(index(position)+1) }} <small>/ {{ number(count) }}</small></span>
+        <div class="handle" tabindex="0" role="group" aria-label="移动影像时间轴，方向键移动，Home 键复位" title="拖动时间轴，双击复位"
+          @pointerdown="beginDrag" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"
+          @lostpointercapture="endDrag" @dblclick="reelPosition=undefined" @keydown="moveWithKey">
+          <strong>影像时间轴</strong>
+          <span v-if="count" class="counter">{{ number(index(position)+1) }} <small>/ {{ number(count) }}</small></span>
+        </div>
         <div v-if="count>1" class="actions">
           <button type="button" title="上一期" aria-label="上一期" @click="select(position-1)"><ArrowUp/></button>
           <button type="button" :title="paused?'继续自动播放':'暂停自动播放'" :aria-label="paused?'继续自动播放':'暂停自动播放'" @click="paused=!paused">
@@ -173,14 +255,13 @@ onBeforeUnmount(()=>{
           <div class="rail"/>
           <TransitionGroup name="spin">
             <button v-for="row in rows" :key="row.pos" type="button" class="entry" :class="{selected:!row.offset,outer:Math.abs(row.offset)>1}"
-              :aria-current="!row.offset?'true':undefined" :title="row.item.image.name" @click="select(row.pos)">
-              <i/><span><b>{{ row.item.label }}</b><small>{{ topicImageLabel(row.item.image) }}</small></span>
-              <em>{{ number(row.order+1) }}</em>
+              :aria-current="!row.offset?'true':undefined" :title="row.item.name+(row.item.estimated?'（按矩形范围估算）':'')" @click="select(row.pos)">
+              <i/><b>{{ row.item.name }}</b>
             </button>
           </TransitionGroup>
         </div>
         <footer role="status">
-          <span v-if="failed" class="warning">加载失败{{ displayed!==undefined?'，仍显示第 '+number(displayed+1)+' 期':'' }}</span>
+          <span v-if="failed" class="warning">{{ failed }}{{ displayed!==undefined?'，仍显示第 '+number(displayed+1)+' 期':'' }}</span>
           <span v-else-if="waiting">正在加载影像…</span>
           <span v-else-if="count===1">仅一期影像</span>
           <span v-else>{{ paused?'已暂停':hover?'悬停暂停 · 移开继续':'自动播放 · 由早到晚' }}</span>
@@ -188,13 +269,17 @@ onBeforeUnmount(()=>{
           <small v-else-if="count>1">滚轮切换</small>
         </footer>
       </template>
-      <p v-if="unknown && !checking" class="note">{{ unknown }} 幅影像范围未确认，未纳入播放</p>
+      <details v-if="excluded.length && !checking" class="note">
+        <summary>未纳入播放（{{ excluded.length }}）</summary>
+        <ul><li v-for="(item,i) in excluded" :key="i"><b>{{ item.name }}</b>{{ item.reason }}</li></ul>
+        <button v-if="count" type="button" @click="initialize"><Refresh/>重新检测</button>
+      </details>
     </section>
   </dialog>
 </template>
 <style scoped>
 .evolution {
-  --row:58px; --aqua:#66f1eb; --edge:clamp(12px,1.6vw,26px);
+  --row:48px; --aqua:#66f1eb; --edge:clamp(12px,1.6vw,26px);
   position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none;
   box-sizing:border-box; margin:0; padding:0; border:0; overflow:hidden;
   background:#102f40; color:#eefaff; font:14px/1.4 var(--ui-font); pointer-events:auto;
@@ -207,12 +292,12 @@ onBeforeUnmount(()=>{
 }
 .heading,.controls,.legend,header,.actions,footer,button{display:flex;align-items:center}
 .heading{left:var(--edge);top:var(--edge);gap:12px;padding:10px 16px;max-width:calc(100% - 190px)}
-.heading div,.entry span{min-width:0}
+.heading div,.entry b{min-width:0}
 h2,p{margin:0}
 h2{font-size:17px;letter-spacing:1px}
-.heading p,.entry small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b8d0db;font-size:12px}
+.heading p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b8d0db;font-size:12px}
 .clock{width:27px;flex:none;color:var(--aqua)}
-.controls{top:var(--edge);right:var(--edge);gap:4px;padding:5px}
+.controls{z-index:2;top:var(--edge);right:var(--edge);gap:4px;padding:5px}
 button{justify-content:center;color:inherit;border:none;background:none;font:inherit;cursor:pointer;padding:0;gap:5px;border-radius:8px}
 button:focus-visible{outline:2px solid var(--aqua);outline-offset:-2px}
 button:disabled{opacity:.4}
@@ -220,12 +305,16 @@ button:hover:not(:disabled){color:var(--aqua);background:#65d9ff18}
 button svg{width:17px;height:17px}
 .controls button{width:36px;height:36px}
 .controls svg{width:20px;height:20px}
-.legend{bottom:var(--edge);left:var(--edge);padding:9px 14px;gap:8px;font-size:12px}
+.legend{bottom:var(--edge);left:var(--edge);padding:9px 14px;gap:8px;font-size:12px;pointer-events:none}
 .legend i{width:18px;height:12px;border:2px solid #ffdf75;background:#ffdf7520}
-.legend :deep(.overview-scale){position:relative;bottom:auto;right:auto;margin-left:10px}
-.reel{right:var(--edge);bottom:var(--edge);width:min(324px,calc(100% - 2 * var(--edge)));overflow:hidden;box-sizing:border-box}
-header{gap:10px;padding:11px 14px;border-bottom:1px solid #abdffe22}
-.counter,.entry b,.entry em{font-variant-numeric:tabular-nums}
+.evolution>.evolution-scale{left:calc(var(--edge) + 124px);right:auto;bottom:calc(var(--edge) + 9px);z-index:auto;filter:drop-shadow(0 1px 2px #00131e) drop-shadow(0 0 2px #00131e)}
+.reel{right:var(--edge);bottom:var(--edge);width:min(324px,calc(100% - 2 * var(--edge)));max-height:calc(100% - 2 * var(--edge));overflow:auto;box-sizing:border-box}
+header{gap:10px;padding:0 14px;border-bottom:1px solid #abdffe22;position:sticky;top:0;z-index:1;background:#103043}
+.handle{display:flex;align-items:center;gap:9px;flex:1;min-height:51px;user-select:none;touch-action:none;cursor:grab}
+.handle::before{content:"";width:8px;height:15px;background:radial-gradient(circle,#95c1d4 1px,transparent 1.3px) 0 0/4px 5px}
+.handle:focus-visible{outline:2px solid var(--aqua);outline-offset:-2px;border-radius:6px}
+.dragging .handle{cursor:grabbing}
+.counter,.entry b{font-variant-numeric:tabular-nums}
 .counter{color:var(--aqua);font-weight:700}
 .counter small,footer small{color:#a8c4d1;font-size:12px;font-weight:400}
 .actions{margin-left:auto;gap:3px}
@@ -236,32 +325,41 @@ header{gap:10px;padding:11px 14px;border-bottom:1px solid #abdffe22}
 .rail{position:absolute;left:29px;inset-block:0;width:1px;background:linear-gradient(transparent,#73cace,transparent)}
 .entry{position:relative;justify-content:flex-start;text-align:left;width:100%;height:var(--row);padding:0 13px 0 17px;gap:15px;color:#d6e6ee;transition:opacity .4s,background-color .4s,transform .45s ease}
 .entry i{width:7px;height:7px;flex:none;border-radius:50%;background:#7ea6b6;box-shadow:0 0 0 3px #123448}
-.entry b,.entry small{display:block}
-.entry small{margin-top:2px}
-.entry em{margin-left:auto;font:normal 12px monospace;color:#a1bfcb}
+.entry b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:500}
 .entry.outer{opacity:.56;transform:scale(.96)}
 .entry.selected{background:linear-gradient(90deg,#126679ba,#184b62a8);box-shadow:inset 0 0 0 1px #55e1e88f}
 .selected i{background:var(--aqua);box-shadow:0 0 0 4px #5cf7e734,0 0 12px #4afff4}
-.selected b,.selected em{color:var(--aqua)}
-.selected b{font-size:17px}
-.selected small{color:#efffff}
+.selected b{color:var(--aqua);font-size:15px;font-weight:700}
 .spin-enter-from,.spin-leave-to{opacity:0}
 .spin-leave-active{position:absolute;width:calc(100% - 18px)}
 footer{justify-content:space-between;border-top:1px solid #abdffe22;color:#9de8e5;padding:10px 16px;font-size:12px}
 .empty{display:grid;justify-items:center;padding:25px 16px;gap:12px;color:#c3dbe4;text-align:center}
 .empty button,footer button{color:var(--aqua);font-size:12px}
 .note,.warning{color:#ffd498}
-.note{padding:0 16px 10px;font-size:12px}
+.note{padding:0 16px 10px;font-size:12px;color:#b8d0db}
+.note summary{cursor:pointer}
+.note summary:hover{color:var(--aqua)}
+.note ul{list-style:none;margin:8px 0 0;padding:0;max-height:min(20vh,156px);overflow:auto;overscroll-behavior:contain}
+.note li{padding:5px 0;overflow-wrap:anywhere}
+.note b{display:block;color:#eefaff}
+.warning{flex:1;min-width:0}
+.note button{margin-top:6px;color:var(--aqua)}
+
 @media(max-width:720px),(max-height:570px){
   .evolution{--row:46px}
   .wheel:not(.single){height:calc(3 * var(--row));box-sizing:content-box}
   .wheel:not(.short) .entry:first-of-type{margin-top:calc(-1 * var(--row))}
-  header,footer{padding:6px 12px}
+  header{padding:0 12px}
+  .handle{min-height:41px}
+  footer{padding:6px 12px}
   .entry.selected b{font-size:14px}
-  .entry small{margin-top:0}
   .heading{padding:7px 10px;gap:6px;max-width:calc(100% - 160px)}
 }
-@media(max-width:720px){.legend{bottom:auto;top:82px;left:var(--edge);padding:4px 8px}}
+@media(max-width:720px){
+  .legend{bottom:auto;top:82px;padding:4px 8px}
+  .evolution>.evolution-scale{bottom:auto;top:87px;left:calc(var(--edge) + 112px)}
+  .reel{max-height:calc(100% - 122px)}
+}
 @media(max-height:460px){
   .wheel:not(.single){height:var(--row)}
   .wheel.short:not(.single) .entry:first-of-type{margin-top:calc(-1 * var(--row))}

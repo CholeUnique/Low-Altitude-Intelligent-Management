@@ -1,3 +1,5 @@
+import clipping, { type MultiPolygon } from 'polygon-clipping'
+import type { Boundary } from './imagery-boundary'
 import type { TaskGeometryFeatureCollection } from '@/api/governance-task'
 import type { MapServiceItem } from '@/api/map-service'
 import { topicImages, type TopicImage } from './topic-imagery'
@@ -33,65 +35,44 @@ function taskParts(geometry: TaskGeometryFeatureCollection) {
 }
 
 const intersects = (a:Extent,b:Extent) => a[0]<=b[2] && a[2]>=b[0] && a[1]<=b[3] && a[3]>=b[1]
-const contains = (a:Extent,b:Extent) => a[0]<=b[0] && a[2]>=b[2] && a[1]<=b[1] && a[3]>=b[3]
 
-// 裁剪线段得到各幅覆盖的参数区间。仅检查顶点会漏掉两幅之间的空隙。
-function coversEdge(a:Point,b:Point,boxes:Extent[]) {
-  const intervals:Point[] = []
-  for (const box of boxes) {
-    let start=0, end=1
-    for (const axis of [0,1] as const) {
-      const d=b[axis]-a[axis], lo=box[axis]-a[axis], hi=box[axis+2]!-a[axis]
-      if (!d) {
-        if (lo>0 || hi<0) end=-1
-      } else {
-        start=Math.max(start,(d>0?lo:hi)/d)
-        end=Math.min(end,(d>0?hi:lo)/d)
-      }
+function containsPoint(point:Point, polygons:MultiPolygon) {
+  const [x,y]=point
+  return polygons.some(poly=>{
+    let inside=false
+    for (const ring of poly) for (let i=1;i<ring.length;i++) {
+      const [ax,ay]=ring[i-1]!, [bx,by]=ring[i]!
+      if (x>=Math.min(ax,bx)&&x<=Math.max(ax,bx)&&y>=Math.min(ay,by)&&y<=Math.max(ay,by)
+        && Math.abs((bx-ax)*(y-ay)-(by-ay)*(x-ax))<=1e-12*Math.hypot(bx-ax,by-ay)) return true
+      if ((ay>y)!==(by>y) && x<ax+(bx-ax)*(y-ay)/(by-ay)) inside=!inside
     }
-    if (start<=end) intervals.push([start,end])
-  }
-  let cursor=0
-  for (const [start,end] of intervals.sort((a,b)=>a[0]-b[0])) {
-    if (start>cursor) return false
-    cursor=Math.max(cursor,end)
-    if (cursor>=1) return true
-  }
-  return false
+    return inside
+  })
 }
 
-function inside(x:number,y:number,rings:Point[][]) {
-  let hit=false
-  for (const ring of rings) for (let i=1;i<ring.length;i++) {
-    const [ax,ay]=ring[i-1]!, [bx,by]=ring[i]!
-    if ((ay>y)!==(by>y) && x<ax+(bx-ax)*(y-ay)/(by-ay)) hit=!hit
+// 将线段按覆盖面边缘切开，逐段判断，防止线穿过孔洞或图幅间隙。
+function coversSegment(a:Point,b:Point, polygons:MultiPolygon) {
+  const dx=b[0]-a[0],dy=b[1]-a[1]
+  const cuts=[0,1]
+  for (const polygon of polygons) for (const ring of polygon) for (let i=1;i<ring.length;i++) {
+    const start=ring[i-1]!,end=ring[i]!
+    const ex=end[0]-start[0],ey=end[1]-start[1]
+    const det=dx*ey-dy*ex
+    if (!det) continue
+    const x=start[0]-a[0],y=start[1]-a[1]
+    const t=(x*ey-y*ex)/det,u=(x*dy-y*dx)/det
+    if (t>0 && t<1 && u>=0 && u<=1) cuts.push(t)
   }
-  return hit
+  cuts.sort((x,y)=>x-y)
+  return cuts.slice(1).every((end,i)=>{
+    const t=(cuts[i]!+end)/2
+    return containsPoint([a[0]+dx*t,a[1]+dy*t],polygons)
+  })
 }
 
-function covered(part: Part, extents:Extent[]) {
-  const {bounds,paths,polygon}=part
-  if (extents.some(box=>contains(box,bounds))) return true
-  const boxes=extents.filter(box=>intersects(box,bounds))
-  if (boxes.length<2) return false
-  for (const path of paths) for (let i=1;i<path.length;i++) {
-    if (!coversEdge(path[i-1]!,path[i]!,boxes)) return false
-  }
-  if (!polygon) return true
-  // 边界已完全覆盖，按矩形边界分割后，未覆盖小格只需验证内部一点即可排除中间空洞。
-  function centers(axis:0|1) {
-    const lo=bounds[axis], hi=bounds[axis+2]!
-    const cuts=[...new Set([lo,hi,...boxes.flatMap(b=>[b[axis],b[axis+2]!])])]
-      .filter(v=>v>=lo && v<=hi).sort((a,b)=>a-b)
-    return cuts.slice(1).map((v,i)=>(v+cuts[i]!)/2)
-  }
-  const ys=centers(1)
-  for (const x of centers(0)) for (const y of ys) {
-    if (!boxes.some(box=>contains(box,[x,y,x,y])) && inside(x,y,paths)) return false
-  }
-  return true
+function rectangle([w,s,e,n]:Extent):MultiPolygon {
+  return [[[[w,s],[e,s],[e,n],[w,n],[w,s]]]]
 }
-
 function periodDate(value?:string|null) {
   const match=value?.trim().match(/^(\d{4})(?:[-年/.]?(\d{1,2})(?:[-月/.]?(\d{1,2})日?|月)?|Q([1-4])|年)?$/i)
   if (!match) return
@@ -99,20 +80,34 @@ function periodDate(value?:string|null) {
   const day=Number(match[3]||1)
   const date=new Date(Number(match[1]),month-1,day)
   if (date.getMonth()!==month-1 || date.getDate()!==day) return
-  const label=match[4] ? match[1]+' 年第 '+match[4]+' 季度'
-    : [match[1],match[2]?.padStart(2,'0'),match[3]?.padStart(2,'0')].filter(Boolean).join('-')
-  return {time:date.getTime(), label}
+  return date.getTime()
 }
 
+// 服务时间和所属期只用于排序，不把服务注册时间当作拍摄日期。
 function stamp(image:TopicImage) {
   const members=image.periodServices || [image]
-  const dated=members.map(m=>m.serviceTime).filter((v):v is string=>!!v && Number.isFinite(Date.parse(v)))
-    .sort((a,b)=>Date.parse(a)-Date.parse(b))[0]
-  if (dated) return {time:Date.parse(dated), label:dated.slice(0,10)}
-  return periodDate(image.mapPeriod) || periodDate(image.mapPeriodName) || {time:Infinity,label:'时间未标注'}
+  const dates=members.map(m=>Date.parse(m.serviceTime || '')).filter(Number.isFinite)
+  return dates.length ? Math.min(...dates) : periodDate(image.mapPeriod) ?? periodDate(image.mapPeriodName) ?? Infinity
 }
 
-export function evolutionPeriods(geometry:TaskGeometryFeatureCollection, services:MapServiceItem[], bounds:Map<string,Extent>) {
+// 凹多边形、多地块的外包框中心可能在任务之外，优先取面内点。
+export function taskSample(geometry:TaskGeometryFeatureCollection) {
+  const part=taskParts(geometry)[0]
+  if (!part) return
+  const [w,s,e,n]=part.bounds
+  const center:Point=[(w+e)/2,(s+n)/2]
+  if (part.polygon && containsPoint(center,[part.paths])) return center
+  return part.paths[0]?.[0]
+}
+
+export function evolutionName(image:TopicImage) {
+  return image.periodServices?.length
+    ? image.mapPeriodName?.trim() || image.mapPeriod?.trim() || image.name
+    : image.name
+}
+
+export function evolutionPeriods(geometry:TaskGeometryFeatureCollection, services:MapServiceItem[], bounds:Map<string,Extent>,
+  footprints=new Map<string,Boundary>()) {
   const parts=taskParts(geometry)
   if (!parts.length) return []
   const relevant=services.filter(item=>{
@@ -120,8 +115,17 @@ export function evolutionPeriods(geometry:TaskGeometryFeatureCollection, service
     return box && parts.some(p=>intersects(box,p.bounds))
   })
   return topicImages(relevant).flatMap(image=>{
-    const boxes=(image.periodServices || [image]).map(s=>bounds.get(String(s.id))!)
-    return parts.every(p=>covered(p,boxes)) ? [{image,...stamp(image)}] : []
+    const ids=(image.periodServices || [image]).map(s=>String(s.id))
+    const shapes=ids.map(id=>{
+      const footprint=footprints.get(id)
+      if (!footprint) return rectangle(bounds.get(id)!)
+      return footprint.type==='Polygon' ? [footprint.coordinates] : footprint.coordinates
+    })
+    const coverage=clipping.union(shapes[0]!,...shapes.slice(1))
+    const covered=parts.every(part=>part.polygon
+      ? clipping.difference(part.paths,coverage).length===0
+      : part.paths.every(path=>path.every((p,i)=>containsPoint(p,coverage) && (!i || coversSegment(path[i-1]!,p,coverage)))))
+    return covered ? [{image,name:evolutionName(image),time:stamp(image),estimated:ids.some(id=>!footprints.has(id))}] : []
   }).sort((a,b)=>a.time-b.time || String(a.image.id).localeCompare(String(b.image.id),'en',{numeric:true}))
 }
 

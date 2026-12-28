@@ -53,6 +53,7 @@
     "jszip": "^3.10.1",
     "leaflet": "^1.9.4",
     "pinia": "^3.0.3",
+    "polygon-clipping": "^0.15.7",
     "proj4": "^2.22.0",
     "qrcode": "^1.5.4",
     "shpjs": "^6.2.0",

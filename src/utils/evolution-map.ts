@@ -1,7 +1,8 @@
 import L from 'leaflet'
 import type { TaskGeometryFeatureCollection } from '@/api/governance-task'
-import type { TopicImage } from './topic-imagery'
-import { createTopicImageLayer } from './map-service-layer'
+import { taskSample, type EvolutionPeriod } from './area-evolution'
+import { sampleEvolutionZoom } from './evolution-tile'
+import { createTopicImageLayer, CoverageAwareArcGisTileLayer } from './map-service-layer'
 
 export function createEvolutionMap(container:HTMLElement, geometry:TaskGeometryFeatureCollection) {
   const map=L.map(container,{zoomControl:false, attributionControl:false, maxZoom:22, zoomSnap:0.25})
@@ -42,7 +43,9 @@ export function createEvolutionMap(container:HTMLElement, geometry:TaskGeometryF
     next.pane.style.opacity='0'
     window.clearTimeout(fadeTimer)
   }
-  async function prepare(image:TopicImage) {
+  const sample=taskSample(geometry)
+  const checkedLevels=new Map<string,number|undefined>()
+  async function prepare({image,estimated}:EvolutionPeriod) {
     cancel()
     const controller=new AbortController()
     pending=controller
@@ -50,6 +53,17 @@ export function createEvolutionMap(container:HTMLElement, geometry:TaskGeometryF
     const next=slots[1-active]!
     const {layer}=await createTopicImageLayer(image,{fallbackRequestBounds:bounds})
     if (signal.aborted) return
+    // 同期拼接时各幅可能只覆盖任务的一部分，不能用单点剔除整组。
+    if (sample && estimated && layer instanceof CoverageAwareArcGisTileLayer) {
+      const key=image.id+'/'+Math.round(map.getZoom())
+      if (!checkedLevels.has(key)) {
+        const zoom=await sampleEvolutionZoom(map,layer,[sample[1],sample[0]],signal)
+        if (signal.aborted) return
+        checkedLevels.set(key,zoom)
+      }
+      const zoom=checkedLevels.get(key)
+      if (zoom!==undefined) layer.options.maxNativeZoom=zoom
+    }
     next.layer=layer
     const grids:L.GridLayer[]=[]
     function assign(child:L.Layer) {
@@ -65,8 +79,8 @@ export function createEvolutionMap(container:HTMLElement, geometry:TaskGeometryF
         if (!grids.some(g=>g.isLoading())) finish(loaded.size===grids.length)
       }
       const abort=()=>finish(true)
-      const timeout=window.setTimeout(()=>finish(false),16000)
-      function finish(ok:boolean) {
+      const timeout=window.setTimeout(()=>finish(false,true),16000)
+      function finish(ok:boolean,timedOut=false) {
         window.clearTimeout(timeout)
         signal.removeEventListener('abort',abort)
         grids.forEach(g=>g.off('tileload',mark).off('load',check))
@@ -76,7 +90,7 @@ export function createEvolutionMap(container:HTMLElement, geometry:TaskGeometryF
           queueMicrotask(()=>{
             if (next.layer===layer) {layer.remove();next.layer=undefined}
           })
-          reject(new Error('本期影像未能完整加载'))
+          reject(new Error(timedOut?'瓦片加载超时':'当前视野未加载到有效影像'))
         }
       }
       signal.addEventListener('abort',abort)

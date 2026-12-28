@@ -23,13 +23,6 @@ const prefix='/v1/biz/topic/object'
 const links=new Map<string,string>()
 export class LandSpotAlreadyLinkedError extends Error {}
 const key=(deptId:string,scene:string,id:string)=>`${deptId}:${scene}:${id}`
-/** 结构化 remark 只用于业务字段，不能再把原始 JSON 当作图斑描述展示。 */
-function readableRemark(remark?:string){
-  const text=(remark||'').trim()
-  if(!text)return ''
-  try{const parsed=JSON.parse(text);if(parsed&&typeof parsed==='object')return ''}catch{/* Legacy plain-text remarks stay readable. */}
-  return text
-}
 function normalize(raw:TopicObject,deptId:string):LandRecognitionItem {
   let metadata:Record<string,unknown>={}
   let description=raw.remark||''

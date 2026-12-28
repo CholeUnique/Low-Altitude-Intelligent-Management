@@ -1,7 +1,7 @@
 {
   "title": "TzScene 用户认证与管理 API",
   "version": "v1.0.0",
-  "count": 256,
+  "count": 275,
   "rows": [
     {
       "method": "POST",
@@ -10,6 +10,14 @@
       "summary": "批量删除图斑（管理后台）",
       "req": "BizAbnormalIdsReq",
       "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/abnormal/admin/batch-purge",
+      "tags": "图斑资源-管理后台",
+      "summary": "批量彻底删除图斑（物理，不可恢复）",
+      "req": "BizAbnormalIdsReq",
+      "res": "BaseRspInteger"
     },
     {
       "method": "POST",
@@ -50,6 +58,14 @@
       "summary": "恢复图斑（回收站）",
       "req": "BizAbnormalIdReq",
       "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/abnormal/admin/update",
+      "tags": "图斑资源-管理后台",
+      "summary": "修改图斑基本信息（管理后台）",
+      "req": "BizAbnormalAdminUpdateReq",
+      "res": "BaseRspBizAbnormalVO"
     },
     {
       "method": "POST",
@@ -128,7 +144,7 @@
       "path": "/api/v1/biz/facility/report",
       "tags": "专题分析-高标准农田设施管理",
       "summary": "设施问题上报（multipart，可带现场照片）",
-      "req": "",
+      "req": "BizFacilityReportUploadReq",
       "res": "BaseRspBizFacilityReportVO"
     },
     {
@@ -285,6 +301,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/biz/recognition/spot/reclamation/monitor/create",
+      "tags": "智能识别-异常图斑",
+      "summary": "基于已有识别图斑创建监测任务（复垦监测工作台）",
+      "req": "BizSpotMonitorTaskCreateReq",
+      "res": "BaseRspBizSpotReclamationCreateVO"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/biz/recognition/spot/review",
       "tags": "智能识别-异常图斑",
       "summary": "人工审核识别图斑",
@@ -320,7 +344,7 @@
       "path": "/api/v1/biz/recognition/spot/upload/preview",
       "tags": "智能识别-异常图斑",
       "summary": "上传导入识别图斑-第一步：解析预览（multipart，已废弃）",
-      "req": "",
+      "req": "BizSpotPreviewReq",
       "res": "BaseRspBizSpotPreviewVO"
     },
     {
@@ -337,7 +361,7 @@
       "tags": "业务成果",
       "summary": "下载成果文件",
       "req": "BizResultFileIdReq",
-      "res": "string"
+      "res": "binary"
     },
     {
       "method": "POST",
@@ -368,7 +392,7 @@
       "path": "/api/v1/biz/result/upload",
       "tags": "业务成果",
       "summary": "上传成果（管理员，multipart）",
-      "req": "",
+      "req": "BizResultUploadReq",
       "res": "BaseRspBizResultVO"
     },
     {
@@ -530,6 +554,14 @@
       "summary": "批量删除任务（管理后台）",
       "req": "BizTaskIdsReq",
       "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/biz/task/admin/batch-purge",
+      "tags": "业务任务-管理后台",
+      "summary": "批量彻底删除任务（物理，不可恢复）",
+      "req": "BizTaskIdsReq",
+      "res": "BaseRspInteger"
     },
     {
       "method": "POST",
@@ -848,7 +880,7 @@
       "path": "/api/v1/biz/upload/shp/upload",
       "tags": "业务-通用上传",
       "summary": "shp 通用上传（自动保存）",
-      "req": "",
+      "req": "BizUploadShpUploadReq",
       "res": "BaseRspBizUploadDatasetVO"
     },
     {
@@ -905,6 +937,118 @@
       "tags": "部门管理",
       "summary": "修改部门（管理员/部门管理员）",
       "req": "DeptUpdateReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/add",
+      "tags": "影像管理",
+      "summary": "手工表单新增影像（管理员）",
+      "req": "ImageryAddReq",
+      "res": "BaseRspImageryVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/bbox/backfill",
+      "tags": "影像管理",
+      "summary": "历史图斑 bbox 分批回填（管理员）",
+      "req": "ImageryBboxBackfillReq",
+      "res": "BaseRspImageryBboxBackfillVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/boundary/extract",
+      "tags": "影像管理",
+      "summary": "合并边界预览提取（管理员）",
+      "req": "ImageryBoundaryExtractReq",
+      "res": "BaseRspImageryBoundaryExtractVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/delete",
+      "tags": "影像管理",
+      "summary": "删除影像（管理员）",
+      "req": "ImageryIdReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/detail",
+      "tags": "影像管理",
+      "summary": "影像详情",
+      "req": "ImageryIdReq",
+      "res": "BaseRspImageryVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/merge/accept",
+      "tags": "影像管理",
+      "summary": "合并/单影像发布本地瓦片受理（管理员）",
+      "req": "ImageryMergeAcceptReq",
+      "res": "BaseRspImageryMergeAcceptVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/merge/detail",
+      "tags": "影像管理",
+      "summary": "合并任务成果详情（管理员）",
+      "req": "ImageryJobIdReq",
+      "res": "BaseRspImageryMergeResultVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/merge/status",
+      "tags": "影像管理",
+      "summary": "合并任务状态轮询（管理员）",
+      "req": "ImageryJobIdReq",
+      "res": "BaseRspImageryJobStatusVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/page",
+      "tags": "影像管理",
+      "summary": "影像分页查询",
+      "req": "ImageryPageReq",
+      "res": "BaseRspPageVOImageryVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/source/page",
+      "tags": "影像管理",
+      "summary": "可选合并来源分页（管理员）",
+      "req": "ImagerySourcePageReq",
+      "res": "BaseRspPageVOImagerySourceVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/spot/query",
+      "tags": "影像管理",
+      "summary": "全局图斑相交查询",
+      "req": "ImagerySpotQueryReq",
+      "res": "BaseRspImagerySpotQueryVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/status",
+      "tags": "影像管理",
+      "summary": "设置影像展示状态（管理员）",
+      "req": "ImageryStatusReq",
+      "res": "BaseRspVoid"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/imagery/tile/{imageryId}/{z}/{x}/{y}.png",
+      "tags": "影像管理",
+      "summary": "本地 XYZ 瓦片获取",
+      "req": "",
+      "res": "binary"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/imagery/update",
+      "tags": "影像管理",
+      "summary": "修改影像（管理员）",
+      "req": "ImageryUpdateReq",
       "res": "BaseRspVoid"
     },
     {
@@ -1272,7 +1416,7 @@
       "path": "/api/v1/spatial/spot/compare/upload",
       "tags": "智能研判-空间分析",
       "summary": "发起 shp 上传对比分析（异步）",
-      "req": "",
+      "req": "SpatialSpotCompareUploadReq",
       "res": "BaseRspJsonNode"
     },
     {
@@ -1529,7 +1673,15 @@
       "tags": "无人机-媒体素材",
       "summary": "素材文件服务（GET 二进制流 / 302 兜底）",
       "req": "",
-      "res": "string"
+      "res": "binary"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/uav/media/map/clusters",
+      "tags": "无人机-素材地图聚合",
+      "summary": "素材地图聚合",
+      "req": "UavMediaClusterReq",
+      "res": "BaseRspUavMediaClusterResultVO"
     },
     {
       "method": "POST",
@@ -1545,7 +1697,7 @@
       "tags": "无人机-媒体素材",
       "summary": "按坐标匹配最近图片（二进制流）",
       "req": "UavMediaMatchReq",
-      "res": "string"
+      "res": "binary"
     },
     {
       "method": "POST",
@@ -1577,7 +1729,7 @@
       "tags": "无人机-媒体素材",
       "summary": "本地 SRT 字幕文件服务（GET 二进制流）",
       "req": "",
-      "res": "string"
+      "res": "binary"
     },
     {
       "method": "POST",
@@ -1593,7 +1745,7 @@
       "tags": "无人机-媒体素材",
       "summary": "本地缩略图服务（GET 二进制流）",
       "req": "",
-      "res": "string"
+      "res": "binary"
     },
     {
       "method": "POST",
@@ -1617,7 +1769,7 @@
       "tags": "无人机-媒体素材",
       "summary": "本地转码文件服务（GET 二进制流）",
       "req": "",
-      "res": "string"
+      "res": "binary"
     },
     {
       "method": "POST",
@@ -1744,7 +1896,7 @@
       "path": "/api/v1/uav/statistics/media-summary",
       "tags": "无人机-统计",
       "summary": "素材汇总",
-      "req": "UavStatisticsReq",
+      "req": "UavMediaSummaryReq",
       "res": "BaseRspUavMediaSummaryVO"
     },
     {
@@ -2001,7 +2153,7 @@
       "tags": "工作流",
       "summary": "节点附件查看（二进制流例外）",
       "req": "WfNodeFileViewReq",
-      "res": "string"
+      "res": "binary"
     },
     {
       "method": "POST",
