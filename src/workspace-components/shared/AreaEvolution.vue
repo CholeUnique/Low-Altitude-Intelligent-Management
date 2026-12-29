@@ -3,13 +3,11 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { ArrowDown, ArrowUp, Close, Aim, VideoPause, VideoPlay, Refresh, Timer } from '@element-plus/icons-vue'
 import type { TaskGeometryFeatureCollection } from '@/api/governance-task'
 import { listAnalysisMapServices } from '@/api/map-service'
-import { withMapPeriodNames } from '@/utils/map-service-periods'
-import { inspectMapService, missingMapBoundsReason } from '@/utils/map-service-layer'
+import { applyMapPeriodNames, loadMapPeriodNames } from '@/utils/map-service-periods'
 import { EmptyCoverageError } from '@/utils/evolution-tile'
 import { geometryLocation } from '@/utils/geometry-location'
-import { evolutionPeriods, type EvolutionPeriod, type Extent } from '@/utils/area-evolution'
+import { evolutionPeriods, type EvolutionPeriod } from '@/utils/area-evolution'
 import { createEvolutionMap } from '@/utils/evolution-map'
-import type { Boundary } from '@/utils/imagery-boundary'
 import { placeTelemetryPanel } from '@/utils/telemetry-panel'
 import OverviewMapScale from '@/components/OverviewMapScale.vue'
 
@@ -18,9 +16,9 @@ const emit=defineEmits<{close:[];retry:[]}>()
 const dialog=ref<HTMLDialogElement>(), canvas=ref<HTMLElement>()
 const viewer=shallowRef<ReturnType<typeof createEvolutionMap>>()
 const periods=shallowRef<EvolutionPeriod[]>([])
-const checking=ref(false), failure=ref(''), checked=ref(0), total=ref(0)
+const checking=ref(false), failure=ref('')
 const excluded=ref<{name:string;reason:string}[]>([])
-const position=ref(0), displayed=ref<number>(), waiting=ref(false), failed=ref('')
+const position=ref(0), displayed=ref<number>(), waiting=ref(false), pendingChecks=ref(0)
 const hover=ref(false), paused=ref(false), hidden=ref(document.hidden)
 const count=computed(()=>periods.value.length)
 const reel=ref<HTMLElement>(), controls=ref<HTMLElement>()
@@ -79,21 +77,17 @@ const message=computed(()=>{
   if (props.loading) return '正在定位任务范围…'
   if (props.error || failure.value) return props.error || failure.value
   if (!geometryLocation(props.geometry)) return '此任务暂无可用的空间范围'
-  if (checking.value) return total.value ? '正在核对影像范围  '+checked.value+' / '+total.value : '正在读取影像目录…'
-  return count.value ? '' : '暂无可确认完整覆盖任务范围的影像'
+  if (checking.value && !count.value) return pendingChecks.value ? '正在检测可播放影像…' : '正在核对影像覆盖边界…'
+  return count.value ? '' : '暂无完整覆盖任务范围的可播放影像'
 })
 const number=(value:number)=>String(value).padStart(2,'0')
 let version=0, sequence=0, timer:number|undefined, preload:number|undefined, wheelUntil=0
-let prepared:{order:number;ready:Promise<(()=>void)|Error|undefined>}|undefined
+function reason(error:unknown) {
+  if(error instanceof EmptyCoverageError || (error instanceof Error && /^瓦片/.test(error.message))) return error.message
+  return error instanceof DOMException && error.name==='AbortError'?'影像请求超时':'影像服务暂不可用'
+}
 function prepare(order:number) {
-  if (prepared?.order===order) return prepared.ready
-  const ready=viewer.value!.prepare(periods.value[order]!).catch((error:unknown)=>{
-    if(error instanceof EmptyCoverageError) return error
-    if(error instanceof Error && /^(瓦片|当前视野)/.test(error.message)) return error
-    return new Error(error instanceof DOMException && error.name==='AbortError'?'影像请求超时':'影像服务暂不可用')
-  })
-  prepared={order,ready}
-  return ready
+  return viewer.value!.prepare(periods.value[order]!).catch((error:unknown)=>new Error(reason(error)))
 }
 function schedule() {
   window.clearTimeout(timer)
@@ -102,6 +96,12 @@ function schedule() {
   }
 }
 watch(stopped,schedule)
+function exclude(order:number,error:Error) {
+  excluded.value.push({name:periods.value[order]!.name,reason:error.message})
+  periods.value=periods.value.filter((_,i)=>i!==order)
+  if (displayed.value!==undefined && displayed.value>order) displayed.value--
+  position.value=displayed.value??0
+}
 async function select(pos:number,automatic=false) {
   if (!count.value || !viewer.value) return
   const order=index(pos)
@@ -109,32 +109,37 @@ async function select(pos:number,automatic=false) {
   window.clearTimeout(timer)
   window.clearTimeout(preload)
   waiting.value=true
-  failed.value=''
-  if (!automatic) position.value=pos
   if (order!==displayed.value) {
     const show=await prepare(order)
     if (request!==sequence) return
-    if (automatic && stopped.value) {waiting.value=false;schedule();return}
-    prepared=undefined
-    position.value=pos
-    if (show instanceof EmptyCoverageError) {
-      excluded.value.push({name:periods.value[order]!.name,reason:show.message})
-      periods.value=periods.value.filter((_,i)=>i!==order)
-      if (displayed.value!==undefined && displayed.value>order) displayed.value--
+    if (show instanceof Error) {
+      exclude(order,show)
       waiting.value=false
-      position.value=count.value?order%count.value:0
-      if (count.value) await select(position.value)
+      if (count.value && (displayed.value===undefined || !(automatic && stopped.value))) {
+        await select(order%count.value,automatic)
+      } else schedule()
       return
     }
-    if (typeof show==='function') {show();displayed.value=order}
-    else failed.value=show?.message || '影像服务暂不可用'
+    if (automatic && stopped.value) {waiting.value=false;schedule();return}
+    if (show) {show();displayed.value=order;position.value=index(pos)===order?pos:order}
   }
   waiting.value=false
   schedule()
-  if (count.value>1) preload=window.setTimeout(()=>{
-    const next=index(pos+1)
-    if (next!==displayed.value && !hidden.value) void prepare(next)
-  },1200)
+  queuePreload()
+}
+function queuePreload() {
+  window.clearTimeout(preload)
+  if (count.value<2 || waiting.value || displayed.value===undefined) return
+  const request=sequence
+  preload=window.setTimeout(async()=>{
+    if(hidden.value || !viewer.value || count.value<2 || request!==sequence) return
+    const next=index(position.value+1)
+    const show=await prepare(next)
+    if (request===sequence && show instanceof Error) {
+      exclude(next,show)
+      queuePreload()
+    }
+  },1000)
 }
 function wheel(event:WheelEvent) {
   if (drag.value || event.target instanceof Element && event.target.closest('details')) return
@@ -147,13 +152,20 @@ function reset() {
   version++;sequence++
   window.clearTimeout(timer);window.clearTimeout(preload)
   viewer.value?.dispose()
-  viewer.value=undefined;prepared=undefined
+  viewer.value=undefined
   periods.value=[];position.value=0;displayed.value=undefined
-  excluded.value=[];checked.value=total.value=0
+  excluded.value=[]
   waiting.value=checking.value=false
-  failed.value=''
+  pendingChecks.value=0
   failure.value=''
 }
+async function readCatalog(deptId?:string) {
+  const names=loadMapPeriodNames()
+  const services=await listAnalysisMapServices(deptId)
+  return services.some(item=>item.mapPeriod) ? applyMapPeriodNames(services,await names) : services
+}
+// 首次打开时与任务几何并行获取目录。限当前弹窗、当前部门使用一次，重新检测仍读取最新配置。
+let initialCatalog: {deptId?:string;request:Promise<Awaited<ReturnType<typeof readCatalog>> | undefined>} | undefined
 async function initialize() {
   reset()
   const request=version, geometry=props.geometry
@@ -161,32 +173,41 @@ async function initialize() {
   checking.value=true
   try {
     viewer.value=createEvolutionMap(canvas.value,geometry)
-    const services=await withMapPeriodNames(await listAnalysisMapServices(props.deptId))
+    const initial=initialCatalog
+    initialCatalog=undefined
+    const prefetched=initial && initial.deptId===props.deptId ? await initial.request : undefined
     if (version!==request) return
-    total.value=services.length
-    const extents=new Map<string,Extent>()
-    const footprints=new Map<string,Boundary>()
-    let cursor=0
-    async function inspect() {
-      while (version===request && cursor<services.length) {
-        const service=services[cursor++]!
-        const info=await inspectMapService(service).catch(()=>undefined)
-        if (version!==request) return
-        if (info?.isImagery && info.bounds) {
-          extents.set(String(service.id),info.bounds)
-          if (info.footprint) footprints.set(String(service.id),info.footprint)
+    const services=prefetched ?? await readCatalog(props.deptId)
+    if (version!==request) return
+    const candidates=evolutionPeriods(geometry,services,(name,reason)=>excluded.value.push({name,reason}))
+    const current=viewer.value
+    // 限制同时探测的期数。按时间顺序加入，首个可用期次无需等全部检查完。
+    const results=new Map<number,EvolutionPeriod | null>()
+    let cursor=0, next=0
+    pendingChecks.value=candidates.length
+    async function worker() {
+      while(request===version && cursor<candidates.length) {
+        const i=cursor++, candidate=candidates[i]!
+        try { results.set(i,await current.verify(candidate)) }
+        catch(error) {
+          if(request!==version) return
+          excluded.value.push({name:candidate.name,reason:reason(error)})
+          results.set(i,null)
         }
-        else if (!info || info.isImagery) excluded.value.push({
-          name:service.name,
-          reason:info?missingMapBoundsReason(service):service.boundaryGeojson?.trim()?'影像边界格式异常':'未能读取服务范围或元数据'
-        })
-        checked.value++
+        if(request!==version) return
+        pendingChecks.value--
+        while(results.has(next)) {
+          const ready=results.get(next++)
+          if(!ready) continue
+          const previous=count.value
+          if(previous) position.value=index(position.value)
+          periods.value=[...periods.value,ready]
+          if(!previous) void select(0)
+          else if(previous===1) {schedule();queuePreload()}
+        }
       }
     }
-    await Promise.all(Array.from({length:Math.min(6,services.length)},inspect))
-    if (version!==request) return
-    periods.value=evolutionPeriods(geometry,services,extents,footprints)
-    if (count.value) void select(0)
+    await Promise.all(Array.from({length:Math.min(3,candidates.length)},worker))
   } catch (e) {
     if (version===request) failure.value=e instanceof Error ? e.message : '影像目录读取失败'
   } finally {
@@ -196,6 +217,9 @@ async function initialize() {
 function visibility(){hidden.value=document.hidden}
 watch(()=>[props.geometry,props.deptId],initialize,{flush:'post'})
 onMounted(()=>{
+  if (props.loading && !geometryLocation(props.geometry)) {
+    initialCatalog={deptId:props.deptId,request:readCatalog(props.deptId).catch(()=>undefined)}
+  }
   dialog.value?.showModal()
   layoutObserver=new ResizeObserver(()=>{
     const pos=reelPosition.value
@@ -255,18 +279,17 @@ onBeforeUnmount(()=>{
           <div class="rail"/>
           <TransitionGroup name="spin">
             <button v-for="row in rows" :key="row.pos" type="button" class="entry" :class="{selected:!row.offset,outer:Math.abs(row.offset)>1}"
-              :aria-current="!row.offset?'true':undefined" :title="row.item.name+(row.item.estimated?'（按矩形范围估算）':'')" @click="select(row.pos)">
+              :aria-current="!row.offset?'true':undefined" :title="row.item.name" @click="select(row.pos)">
               <i/><b>{{ row.item.name }}</b>
             </button>
           </TransitionGroup>
         </div>
         <footer role="status">
-          <span v-if="failed" class="warning">{{ failed }}{{ displayed!==undefined?'，仍显示第 '+number(displayed+1)+' 期':'' }}</span>
-          <span v-else-if="waiting">正在加载影像…</span>
+          <span v-if="waiting">正在加载影像…</span>
+          <span v-else-if="checking && pendingChecks">正在检测其余影像…</span>
           <span v-else-if="count===1">仅一期影像</span>
           <span v-else>{{ paused?'已暂停':hover?'悬停暂停 · 移开继续':'自动播放 · 由早到晚' }}</span>
-          <button v-if="failed" type="button" @click="select(position)"><Refresh/>重试</button>
-          <small v-else-if="count>1">滚轮切换</small>
+          <small v-if="count>1">滚轮切换</small>
         </footer>
       </template>
       <details v-if="excluded.length && !checking" class="note">
@@ -335,14 +358,12 @@ header{gap:10px;padding:0 14px;border-bottom:1px solid #abdffe22;position:sticky
 footer{justify-content:space-between;border-top:1px solid #abdffe22;color:#9de8e5;padding:10px 16px;font-size:12px}
 .empty{display:grid;justify-items:center;padding:25px 16px;gap:12px;color:#c3dbe4;text-align:center}
 .empty button,footer button{color:var(--aqua);font-size:12px}
-.note,.warning{color:#ffd498}
 .note{padding:0 16px 10px;font-size:12px;color:#b8d0db}
 .note summary{cursor:pointer}
 .note summary:hover{color:var(--aqua)}
 .note ul{list-style:none;margin:8px 0 0;padding:0;max-height:min(20vh,156px);overflow:auto;overscroll-behavior:contain}
 .note li{padding:5px 0;overflow-wrap:anywhere}
 .note b{display:block;color:#eefaff}
-.warning{flex:1;min-width:0}
 .note button{margin-top:6px;color:var(--aqua)}
 
 @media(max-width:720px),(max-height:570px){

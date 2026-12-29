@@ -711,6 +711,16 @@ async function loadTileMapMetadata(template: string): Promise<ServiceRemarkConfi
   return request
 }
 
+// 历史建模成果有登记为 XYZ_TILE 的 TMS 目录。只对该目录且有切片描述的服务翻转行号。
+async function usesTmsRows(template: string, type: string) {
+  if (type.includes('TMS')) return true
+  if (!type.includes('XYZ') || !/\/dom-tms\/\{z\}\/\{x\}\/\{y\}\./i.test(template.split(/[?#]/)[0]!)) return false
+  try {
+    const metadata = await loadTileMapMetadata(template)
+    return metadata.bounds !== undefined && metadata.minZoom !== undefined
+  } catch { return false }
+}
+
 async function tmsConfig(template: string, configured: ServiceRemarkConfig): Promise<ServiceRemarkConfig> {
   try {
     const metadata = await loadTileMapMetadata(template)
@@ -2623,7 +2633,7 @@ export async function createMapServiceLayer(service: MapServiceItem, color?: str
   // 已配置瓦片模板时直接加载，兼容后台将转发瓦片误标为 MapServer 的情况。
   const template = leafletWmtsTemplate(url)
   if (hasTileTemplate(template)) {
-    const tms = type.includes('TMS')
+    const tms = await usesTmsRows(template, type)
     const resolvedConfig = tms ? await tmsConfig(template, config) : config
     return { layer: createTemplateLayer(template, tms, resolvedConfig), bounds: resolvedConfig.bounds }
   }
@@ -2715,7 +2725,7 @@ export async function probeMapService(service: MapServiceItem): Promise<void> {
     const center = handle.bounds.getCenter()
     const zoom = Math.max(layer.options.minZoom || 0, layer.options.minNativeZoom || 0, Math.min(layer.options.maxNativeZoom || 12, 12))
     const point = L.CRS.EPSG3857.latLngToPoint(center, zoom).divideBy(256).floor()
-    sample = leafletWmtsTemplate(url).replace('{s}', '0').replace('{z}', String(zoom)).replace('{x}', String(point.x)).replace('{y}', String(normalizedType(service.type).includes('TMS') ? 2 ** zoom - 1 - point.y : point.y))
+    sample = leafletWmtsTemplate(url).replace('{s}', '0').replace('{z}', String(zoom)).replace('{x}', String(point.x)).replace('{y}', String(layer.options.tms ? 2 ** zoom - 1 - point.y : point.y))
   }
   if (sample) {
     const controller = new AbortController()
@@ -2780,7 +2790,8 @@ export async function inspectMapService(service: MapServiceItem): Promise<MapSer
   }
 
   if (hasTileTemplate(leafletWmtsTemplate(url))) {
-    const resolvedConfig = type.includes('TMS') ? await tmsConfig(leafletWmtsTemplate(url), config) : config
+    const template = leafletWmtsTemplate(url)
+    const resolvedConfig = await usesTmsRows(template, type) ? await tmsConfig(template, config) : config
     return { isImagery: true, bounds: serializableBounds(resolvedConfig.bounds) }
   }
 

@@ -12,6 +12,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AdminResourceManagementPanel: typeof import('./src/components/AdminResourceManagementPanel.vue')['default']
+    BoundaryBackfillDialog: typeof import('./src/components/imagery/BoundaryBackfillDialog.vue')['default']
     BusinessTrendChart: typeof import('./src/components/BusinessTrendChart.vue')['default']
     CollectionBasemapControl: typeof import('./src/components/collection/CollectionBasemapControl.vue')['default']
     CollectionPhotoMap: typeof import('./src/components/collection/CollectionPhotoMap.vue')['default']
@@ -46,6 +47,7 @@ declare module 'vue' {
     ImageryEditor: typeof import('./src/components/imagery/ImageryEditor.vue')['default']
     ImageryManagementPanel: typeof import('./src/components/imagery/ImageryManagementPanel.vue')['default']
     ImageryPreview: typeof import('./src/components/imagery/ImageryPreview.vue')['default']
+    ImageryThumbnail: typeof import('./src/components/imagery/ImageryThumbnail.vue')['default']
     LandImageComparison: typeof import('./src/components/land-supervision/LandImageComparison.vue')['default']
     LandMeshModelView: typeof import('./src/components/land-supervision/LandMeshModelView.vue')['default']
     LandOverviewFrame: typeof import('./src/components/land-supervision/LandOverviewFrame.vue')['default']

@@ -20,13 +20,26 @@ const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node) &
 assert.equal(functions.length, names.length)
 const options = ast.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations]).find(node => node.name.getText(ast) === 'serviceTypeOptions')
 const executable = ts.transpileModule(`const ${options.getText(ast)};\n${functions.map(node => node.getText(ast)).join('\n')}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+function loadUtil(file, deps={}) {
+  const module={exports:{}}
+  const js=ts.transpileModule(readFileSync('src/utils/'+file+'.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+  new Function('require','module','exports',js)(id=>deps[id],module,module.exports)
+  return module.exports
+}
+const polygon = {type:'Polygon',coordinates:[[[119,32],[120,32],[120,33],[119,32]]]}
+let detail = {id:9,boundaryGeojson:JSON.stringify(polygon)}
+const boundaries=loadUtil('service-boundary',{
+  './imagery-boundary':loadUtil('imagery-boundary'),
+  '@/api/map-service':{getMapServiceDetail:async()=>detail},
+  'polygon-clipping':{default:createRequire(import.meta.url)('polygon-clipping')},
+})
 const calls = [], errors = [], successes = []
 const state = { form: {}, editorMode: { value: 'edit' }, editorOpen: { value: true }, busy: { value: false }, departments: { value: [] }, dataTypeOptions: { value: [{ value: 'IMAGE', label: '影像' }] }, metadataError: { value: '' }, originalTopicCode: { value: '' }, originalRegionCode: { value: '' } }
 let savedTopic = '', savedPeriod = ''
-const api = new Function('context', `const {form, editorMode, editorOpen, busy, departments, dataTypeOptions, metadataError, originalTopicCode, originalRegionCode, showError, showSuccess, addMapService, updateMapService, getMapServiceDetail, loadServices} = context;
+const api = new Function('context', `const {boundaryChange, verifyServiceBoundary, matchesBoundary, errorMessage, services, form, editorMode, editorOpen, busy, departments, dataTypeOptions, metadataError, originalTopicCode, originalRegionCode, showError, showSuccess, addMapService, updateMapService, getMapServiceDetail, loadServices} = context;
   const ref = value => ({ value });
   ${executable}; return {${names.join(',')}, serviceTypeOptions};`)(
-  { ...state, showError: error => errors.push(error.message), showSuccess: message => successes.push(message),
+  { ...state, ...boundaries, errorMessage:{value:''}, services:{value:[]}, showError: error => errors.push(error.message), showSuccess: message => successes.push(message),
     addMapService: async payload => calls.push({ mode: 'add', payload }), updateMapService: async payload => calls.push({ mode: 'edit', payload }), getMapServiceDetail: async () => ({ topicCode: savedTopic, ...(savedPeriod === undefined ? {} : { mapPeriod: savedPeriod }) }), loadServices: async () => {} })
 
 api.serviceTypeOptions.value = [{ value: 'ARCGIS_MAPSERVER', label: 'ArcGIS MapServer' }, { value: 'WMS', label: 'WMS' }, { value: 'WMTS', label: 'WMTS' }]
@@ -101,6 +114,30 @@ assert.equal(api.getServiceUrlWarnings('http://[::1]:9090/wms').length, 1)
 assert.equal(api.getServiceUrlWarnings('https://demo.localhost/wms').length, 1)
 assert.deepEqual(api.getServiceUrlWarnings('unfinished address'), [], 'Typing an incomplete address does not interrupt editing')
 
+api.fillForm({ ...calls[0].payload, boundaryGeojson:detail.boundaryGeojson })
+await api.submitService()
+assert.ok(!('boundary' in calls.at(-1).payload))
+const before=calls.length
+state.form.boundaryText=''
+await api.submitService()
+assert.equal(calls.length,before)
+state.form.clearBoundary=true
+await api.submitService()
+assert.equal(calls.at(-1).payload.boundary,'')
+assert.match(errors.at(-1),/已更新.*边界不一致/)
+state.form.clearBoundary=false
+state.form.boundaryText=JSON.stringify({type:'Feature',geometry:polygon})
+await api.submitService()
+assert.deepEqual(calls.at(-1).payload.boundary,polygon)
+assert.match(successes.at(-1),/覆盖边界已核对/)
+assert.equal(boundaries.matchesBoundary(polygon,{boundaryGeojson:JSON.stringify({type:'MultiPolygon',coordinates:[[[...polygon.coordinates[0]].reverse()]]})}),true)
+assert.equal(boundaries.matchesBoundary('',{}),false)
+assert.equal(boundaries.matchesBoundary('',{boundaryGeojson:null}),true)
+state.form.boundaryText='not JSON'
+await api.submitService()
+assert.equal(calls.length,before+2)
+assert.match(errors.at(-1),/JSON/)
+
 // Render the actual service-type branches in add/edit/view modes (not a hand-written replacement).
 const template = parseTemplate(descriptor.template.content)
 let labels
@@ -142,4 +179,12 @@ new Function('module', 'exports', 'apiClient', ts.transpileModule(update.getText
   { post: async (path, payload) => adapterCalls.push({ path, payload }) })
 await adapterModule.exports.updateMapService(calls[0].payload)
 assert.deepEqual(adapterCalls, [{ path: '/v1/map/service/update', payload: calls[0].payload }])
+const backfill = serviceAst.statements.find(node=>ts.isFunctionDeclaration(node) && node.name?.text==='backfillMapServiceBoundaries')
+new Function('module','exports','apiClient',ts.transpileModule(backfill.getText(serviceAst),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(adapterModule,adapterModule.exports,
+  {post:async(path,payload)=>adapterCalls.push({path,payload})})
+const run=adapterModule.exports.backfillMapServiceBoundaries
+for (const invalid of [[],[''],[null],[0],Array.from({length:101},(_,i)=>i+1)]) assert.throws(()=>run(invalid))
+assert.equal(adapterCalls.length,1)
+await run([1,'1','2133011164192911360'])
+assert.deepEqual(adapterCalls.at(-1),{path:'/v1/map/service/boundary/backfill',payload:{ids:['1','2133011164192911360'],overwrite:false}})
 console.log('map-service-editor: editable add/edit types, read-only detail, update payload, required validation, legacy values and WFS/localhost warnings passed')

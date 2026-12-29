@@ -14,15 +14,21 @@ export interface ImageRecord {
   serviceUrl:string
   serviceType:string
   status:ImageryStatus
+  centerLng?:number
+  centerLat?:number
   mapServiceId?:Id
   area?:number
   gsd?:number
   remark?:string
 }
 export interface DomSource {
+  assetId:Id
+  boundingGeojson?:string
+  serviceUrl?:string
   assetFileId:Id
   assetName:string
   fileSize:number
+  downloadTime?:string
   localExists:boolean
   gsd?:number
   assetCreateTime?:string
@@ -41,6 +47,7 @@ export interface Registration extends Publication {
 export interface Selection { assetFileIds:Id[]; boundary?:Boundary }
 export interface Preview { boundaryGeojson:string; area:number; tifCount:number; crs?:string; manualBoundary:boolean }
 export interface Job {
+  imageryId?:Id
   jobId:Id
   status:'RUNNING'|'SUCCEEDED'|'FAILED'
   progress:number

@@ -1,4 +1,31 @@
 import type { MultiPolygon, Polygon, Pair } from 'polygon-clipping'
+import type { DomSource, Preview } from '@/api/imagery'
+
+export type VerifiedPreview = Preview & { geometry:Boundary }
+
+// 自动提取求并集与顺序无关，实际发布仍保留原始勾选顺序。
+export function extractionKey(files:DomSource[]){
+  return JSON.stringify(files.map(f=>JSON.stringify([f.assetFileId,f.assetId,f.downloadTime,f.fileSize])).sort())
+}
+
+// 由影像管理页持有，切换部门或离开页面时随组件释放。
+export function createBoundaryCache(){
+  const entries=new Map<string,{value:VerifiedPreview;expires:number}>()
+  return {
+    get(key:string){
+      const entry=entries.get(key)
+      if(entry && entry.expires>Date.now())return entry.value
+      entries.delete(key)
+    },
+    invalidate(key:string){entries.delete(key)},
+    set(key:string,value:VerifiedPreview){
+      if(value.manualBoundary)return
+      entries.delete(key)
+      if(entries.size>=10)entries.delete(entries.keys().next().value!)
+      entries.set(key,{value,expires:Date.now()+5*60_000})
+    },
+  }
+}
 
 export type Boundary = { type:'Polygon'; coordinates: Polygon } | { type:'MultiPolygon'; coordinates: MultiPolygon }
 
