@@ -127,4 +127,28 @@ for(const url of ['https://other.test'+tileUrl,'//other.test'+tileUrl,'https://a
   assert.throws(()=>internals.fetchLocalTile(url,signal))
 await internals.fetchLocalTile(tileUrl,signal)
 assert.equal(calls,1)
+// 老的 DOM 目录被登记为 XYZ，仅在真实 TMS 元数据也存在时自动切换。
+let metadataRequests=0
+leaflet.latLngBounds=()=>({isValid:()=>true})
+globalThis.DOMParser=class {
+  parseFromString(){
+    return {
+      querySelector:selector=>selector==='BoundingBox'?{getAttribute:k=>({minx:'119',miny:'32',maxx:'120',maxy:'33'})[k]}:null,
+      querySelectorAll:()=>[16,20].map(z=>({getAttribute:()=>String(z)})),
+    }
+  }
+}
+globalThis.fetch=async url=>{
+  metadataRequests++
+  return {ok:url==='https://test.invalid/dom-tms/tilemapresource.xml',text:async()=>'<TileMap/>'}
+}
+const tileService=folder=>api.createMapServiceLayer({type:'XYZ_TILE',serviceUrl:'https://test.invalid/'+folder+'/{z}/{x}/{y}.png'})
+assert.equal((await tileService('xyz')).layer.options.tms,false)
+assert.equal(metadataRequests,0)
+const dom=await tileService('dom-tms')
+assert.equal(dom.layer.options.tms,true)
+assert.equal(dom.layer.options.minNativeZoom,16)
+assert.equal(dom.layer.options.maxNativeZoom,20)
+assert.equal(metadataRequests,1)
+assert.equal((await tileService('other/dom-tms')).layer.options.tms,false)
 console.log('map-service-access: JSON/CORS/JSONP, auth errors, tile templates and authenticated child URLs passed')

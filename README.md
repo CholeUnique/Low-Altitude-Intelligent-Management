@@ -1,8 +1,9 @@
 # Low-Altitude-Intelligent-Management
 # 低空智慧服务 Web 端项目总览
 
-> 本文用于快速理解项目定位、页面关系、业务流程、权限边界和接口接入方式。  
-> 适合作为 README / 项目说明 / 新成员 onboarding 文档。
+本文介绍项目定位、业务流程与权限边界。开发时可直接查看以下入口。
+
+[本地启动](PROJECT_INIT.md) · [开发规范](AGENTS.md) · [目录与路由](docs/project-handover.md#目录结构) · [工作台规范](docs/workbench-layout.md) · [验证索引](docs/project-handover.md#按需验证)
 
 ---
 
@@ -522,66 +523,13 @@ AI 自动识别
 
 ---
 
-# 11. 领域工作台的 Header 逻辑
+# 11. 工作台页头与节点
 
-工作台 Header 采用：
+任务工作台统一复用 [WorkbenchHeader.vue](src/workspace-components/shared/WorkbenchHeader.vue)。左侧是返回按钮和工作台名称，中间由 [WorkflowSteps.vue](src/workspace-components/shared/WorkflowSteps.vue) 展示当前流程步骤，右侧放待办通知或场景状态。任务名称与编号在正文展示。
 
-```text
-低空巡查发现模块              治理模块
+场景配置、任务实际流程及当前节点共同决定展示内容和操作权限。历史节点只读。复垦与供后使用监测工作台，按任务归属及管理权限判断入口。任务位置与区域演变由公共宿主挂载的工具球提供。
 
-航线规划 → 实时巡航      |   [当前场景自己的治理流程]
-```
-
-其中公共巡查部分当前统一为：
-
-```text
-航线规划
-实时巡航
-```
-
-点击后进入公共巡查页面。
-
-但：
-
-> **治理模块不是所有场景共用同一套节点。**
-
-治理流程必须按业务场景配置。
-
-例如林业执法监管当前为：
-
-```text
-图斑识别 → 任务下发 → 复核归档
-```
-
-其他场景未来可以增加或调整节点，例如：
-
-```text
-预警研判
-现场举证
-审核确认
-整改跟踪
-```
-
-等。
-
-因此系统应通过：
-
-```text
-sceneId → WorkspaceConfig
-```
-
-动态决定：
-
-```text
-Header 节点数量
-节点名称
-节点顺序
-对应组件
-当前状态
-跳转逻辑
-```
-
-不能把林业的五节点流程写死成所有领域的统一流程。
+修改前请阅读 [工作台统一布局规范](docs/workbench-layout.md)。
 
 ---
 
@@ -745,83 +693,18 @@ Cesium
 
 # 15. 当前代码结构
 
-核心：
+[目录结构与模块索引](docs/project-handover.md#目录结构) 集中维护目录用途、页面入口和测试命令。排查页面问题时可以沿以下顺序查看。
 
-```text
-src/
-├─ api/
-│  └─ client.ts
-│
-├─ adapters/
-│  └─ index.ts
-│
-├─ components/
-│  ├─ DashboardMap.vue
-│  ├─ NewTaskDialog.vue
-│  └─ TaskRangeMap.vue
-│
-├─ layouts/
-│  ├─ BasicLayout.vue
-│  └─ CockpitPageLayout.vue
-│
-├─ mocks/
-│  ├─ portal.ts
-│  ├─ portal-data.json
-│  └─ route-planning.ts
-│
-├─ router/
-│  └─ index.ts
-│
-├─ stores/
-│  └─ user.ts
-│
-├─ views/
-│  ├─ LoginView.vue
-│  ├─ DashboardView.vue
-│  ├─ TaskListsView.vue
-│  ├─ TaskDetailView.vue
-│  ├─ WorkspaceView.vue
-│  └─ AlgorithmRepositoryView.vue
-│
-├─ workspace/
-│  └─ config/
-│     └─ forestry.ts
-│
-└─ workspace-components/
-   ├─ route-flight-plan/
-   ├─ realtime-cruise/
-   ├─ spot-identification/
-   ├─ task-dispatch/
-   └─ review-archive/
-```
+1. [main.ts](src/main.ts) 初始化应用，[App.vue](src/App.vue) 选择布局、主题及直播保留策略。
+2. [路由表](src/router/index.ts) 解析路径并检查权限，[views/](src/views/) 根据子页、部门和场景选择实际组件。
+3. [components/](src/components/) 提供页面控件和业务面板。[workspace-components/](src/workspace-components/) 同时包含工作台、飞行作业和研判组件。任务工作台由 [WorkspaceView.vue](src/views/WorkspaceView.vue) 结合 [场景注册表](src/workspace/config/registry.ts) 分发。
+4. [stores/](src/stores/) 管理共享状态，[api/](src/api/) 封装业务请求，[adapters/](src/adapters/) 适配第三方数据，[utils/](src/utils/) 提供地图、媒体及业务处理逻辑。
 
 ---
 
 # 16. 低空大师接入原则
 
-平台准备接入低空大师：
-
-```text
-航线管理
-飞行管理
-直播管理
-```
-
-前端页面映射：
-
-```text
-航线管理
-  ↓
-航线规划
-
-飞行管理
-  ↓
-航线规划 + 实时巡航
-
-直播管理
-  ↓
-实时巡航
-```
+飞行作业入口见 [UavTasksView.vue](src/views/UavTasksView.vue)。航线规划与计划创建共用 [RouteFlightPlanPanel.vue](src/workspace-components/route-flight-plan/RouteFlightPlanPanel.vue)，监控回放使用 [GlobalLiveCruisePanel.vue](src/workspace-components/realtime-cruise/GlobalLiveCruisePanel.vue)。对接业务接口时先看 [patrol.ts](src/api/patrol.ts) 和 [dasFly.ts](src/adapters/dasFly.ts)。
 
 ---
 
@@ -850,99 +733,29 @@ Vue 前端
 ---
 
 
-# 17.1 后端接口真源
+# 17.1 后端接口与部署
 
-当前部署的后端入口为 `http://58.213.29.196:38080/`。Swagger入口（是否开放以后端配置为准）：
+正式联调先按 [接口核对流程](docs/project-handover.md#接口变更如何核对) 确认目标环境，读取对应的 Swagger/OpenAPI 或后端提供的接口契约。文档中的建议路径、历史快照和部署示例都需要重新核实。优先验证只读查询，避免在排查时误触发同步、下发、执行、发布或删除。
 
-```text
-http://58.213.29.196:38080/swagger-ui/index.html#/
-```
+- **本地开发**　业务请求默认使用同源 `/api/v1/...`。[Vite](vite.config.ts) 读取 `API_PROXY_TARGET`，本机可通过 `.env.development.local` 覆盖。详见 [启动与配置](PROJECT_INIT.md)。
+- **部署示例**　仓库预设前端地址为 `http://58.213.29.196:38081/`，后端地址为 `http://58.213.29.196:38080/`。设施上报二维码取 `VITE_PUBLIC_APP_URL`，需确认扫码设备能访问该前端地址。
+- **静态服务**　按需打包后的文件位于 `dist/`。生产部署参考 [Nginx 配置](deploy/nginx.conf)，按环境调整静态目录、端口与上游代理，检查前端路由刷新及同源瓦片访问。`npm run preview` 用于本地预览已有构建产物，预设端口 38081。
+- **第三方资源**　天地图、独立 ArcGIS、低空大师和对象存储等资源各有访问地址。切换业务代理后仍需分别检查资源地址和可访问性。
 
-正式联调应从开发机直接读取可访问的 Swagger/OpenAPI 或后端提供的接口契约。
-
-## 17.1.1 当前前端部署入口
-
-- 浏览器入口：`http://58.213.29.196:38081/`。
-- 浏览器业务请求：同源 `/api/v1/...`，由38081服务转发到 `http://58.213.29.196:38080/api/v1/...`。
-- `.env.development`、`.env.production` 的 `API_PROXY_TARGET` 指向新后端，`VITE_PUBLIC_APP_URL` 指向上述前端入口；设施上报二维码也使用此入口。
-- `npm run build` 生成 `dist/`。将其内容部署到静态目录，并将 `deploy/nginx.conf` 中的server块加入Nginx的 `http {}`；按实际目录调整 `root`，确认38081端口开放后加载配置。
-- `npm run preview` 仅用于本地核对生产构建，默认端口38081，并代理到新后端；生产环境使用Nginx。
-- 天地图、独立ArcGIS、低空大师、对象存储等第三方服务仍使用它们各自的实际地址；历史取证文档中的旧地址不参与运行或构建。
-
-项目文档中的 API URL 若未从 Swagger 核验，应理解为：
-
-```text
-前端能力需求 / 建议契约
-```
-
-而不是后端真实 URL。
-
-Cursor 正式联调时应：
-
-```text
-读取 Swagger
-→ 获取真实 OpenAPI schema
-→ 建立真实接口与前端领域模型映射
-→ 优先试调用查询类接口
-→ 不擅自触发同步、下发、执行、删除等副作用接口
-```
+---
 
 
 # 18. 地图数据约定
 
-推荐统一：
+点位、航线、图斑常用 GeoJSON 的 Point、LineString、Polygon 或 MultiPolygon。经纬度 GeoJSON 按 `[经度, 纬度]` 保存，Leaflet 的经纬度数组按 `[纬度, 经度]` 传入。使用 Leaflet 的 GeoJSON 加载器时直接传原始 GeoJSON，避免重复交换。
 
-```text
-GeoJSON
-EPSG:4326
-坐标顺序：[longitude, latitude]
-```
-
-地图对象：
-
-```text
-任务范围 → Polygon
-航线 → LineString
-航点 → Point
-无人机 → Point
-问题图斑 → Polygon / MultiPolygon
-```
-
-这样前端：
-
-```text
-Leaflet
-Mapbox
-Cesium
-```
-
-都容易接。
+核对每个来源的坐标系、单位和服务切片规则。工作台位置读数使用 CGCS2000 经纬度，渲染和导航按 [工作台规范](docs/workbench-layout.md) 分别处理。影像来源的参考范围、分块合并边界和有效像素范围可能不同，详见 [影像管理](docs/project-handover.md#影像管理)。
 
 ---
 
 # 19. 登录与身份
 
-当前前端仍保留 Mock 登录。
-
-正式系统登录后，后端应该返回：
-
-```text
-用户
-单位
-部门
-角色
-权限
-数据范围
-```
-
-前端不允许用户在正式登录页自行选择：
-
-```text
-我是哪个单位
-我是哪个职级
-```
-
-正式身份由后端决定。
+[登录页](src/views/LoginView.vue) 通过 [认证接口](src/api/auth.ts) 登录，[用户状态](src/stores/user.ts) 管理当前账号、活动部门和菜单权限。正式身份由后端确认。切换部门后需重新核对该部门的权限和数据范围。
 
 ---
 
@@ -1028,147 +841,33 @@ CUSTOM
 
 # 22. 页面访问关系
 
-```text
-/login
-  ↓
-/dashboard
-  │
-  ├─ /patrol/route-plan
-  ├─ /patrol/live
-  │
-  ├─ /tasks
-  │    └─ /tasks/:taskId
-  │          └─ /workspace/:sceneId/:taskId
-  │
-  └─ /algorithms
-```
+`/login` 和 `/facility-report` 为公开入口。登录后按权限访问单位总览、飞行作业、智能研判、任务中心和后台管理。任务详情与工作台有独立的访问判断。从专题或任务页进入时保留来源和查询条件。
+
+完整路径、独立巡查入口及专题子页见 [页面路由索引](docs/project-handover.md#代码入口)，实际权限映射见 [access-control.ts](src/utils/access-control.ts)。
 
 ---
 
-# 23. 公共巡查页为什么用“返回”
+# 23. 公共巡查页如何返回
 
-`航线规划` 与 `实时巡航` 可能由：
-
-```text
-运行中枢
-任务详情
-领域工作台
-无人机直播
-历史巡航记录
-```
-
-打开。
-
-所以 Header 左侧统一：
-
-```text
-返回
-```
-
-优先：
-
-```text
-router.back()
-```
-
-无历史时：
-
-```text
-/dashboard
-```
+独立航线规划与实时巡航页共用 [PatrolLayout.vue](src/layouts/PatrolLayout.vue)。进入页面时用 `returnTo` 记录站内来源路径，切换巡查节点时保留查询参数。缺少有效来源时，按当前权限选择可访问的入口。
 
 ---
 
 # 24. 开发原则
 
-这个项目不建议把大量业务逻辑直接写死在页面。
-
-推荐：
-
-```text
-View
- ↓
-API
- ↓
-Adapter
- ↓
-统一领域模型
-```
-
-例如：
-
-```text
-低空大师 DTO
- ↓
-DasFlyAdapter
- ↓
-PatrolRoute
- ↓
-RouteFlightPlanPanel
-```
-
-而不是：
-
-```text
-低空大师 DTO
-直接塞 Vue Template
-```
+遵循根目录 [前端开发规范](AGENTS.md)。视图负责交互与业务编排，接口返回值在 API 层或适配器中转换，跨页面的计算和状态按职责复用。修改工作台前必读 [工作台统一布局规范](docs/workbench-layout.md)。
 
 ---
 
 # 25. Mock 策略
 
-当前阶段仍需保留 Mock。
-
-因为：
-
-```text
-后端不是前端负责
-供应商接口仍在对齐
-权限规则仍未全部确定
-```
-
-所以系统必须支持：
-
-```text
-VITE_USE_MOCK=true
-```
-
-和：
-
-```text
-VITE_USE_MOCK=false
-```
-
-双模式。
+仓库开发与生产配置均显式设置 `VITE_USE_MOCK=false`。部分模块通过 [isMockMode](src/api/client.ts) 选择数据来源，算法目录仍读取本地数据。登录页需要真实账号，切换模块模拟数据不能替代身份认证。
 
 ---
 
-# 26. 当前开发重点
+# 26. 开发进度与验证
 
-短期：
-
-```text
-1. 清理路由
-2. 公共航线规划页面
-3. 公共实时巡航页面
-4. Dashboard 入口
-5. 林业工作台 5 节点逻辑
-6. 图斑识别完整 UI
-7. 任务下发
-8. 复核归档
-```
-
-随后：
-
-```text
-正式登录
-权限
-低空大师接口
-WebSocket
-真实视频
-真实 GIS
-```
+[项目交接文档](docs/project-handover.md#近期进度与待确认项) 记录近期改动和待确认项。按 [模块测试索引](docs/project-handover.md#按需验证) 选择验证命令。接口差异查阅 `docs/` 中带日期的审计文档，并对照目标环境复核。
 
 ---
 

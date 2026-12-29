@@ -1,7 +1,7 @@
 {
   "title": "TzScene 用户认证与管理 API",
   "version": "v1.0.0",
-  "count": 275,
+  "count": 276,
   "rows": [
     {
       "method": "POST",
@@ -1058,6 +1058,14 @@
       "summary": "新增地图服务（管理员）",
       "req": "MapServiceAddReq",
       "res": "BaseRspMapServiceVO"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/map/service/boundary/backfill",
+      "tags": "地图服务",
+      "summary": "自动补齐地图服务覆盖边界（管理员）",
+      "req": "MapServiceBoundaryBackfillReq",
+      "res": "BaseRspMapServiceBoundaryBackfillVO"
     },
     {
       "method": "POST",

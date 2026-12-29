@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import BoundaryBackfillDialog from './imagery/BoundaryBackfillDialog.vue'
+import { boundaryChange, matchesBoundary, readServiceBoundary, verifyServiceBoundary } from '@/utils/service-boundary'
+import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getMyDepartments, type DepartmentOption } from '@/api/auth'
 import { getDepartmentList } from '@/api/account-management'
 import { useUserStore } from '@/stores/user'
@@ -109,6 +111,9 @@ const departmentsError = ref('')
 const notice = ref('')
 const errorMessage = ref('')
 const filters = reactive<{ keyword: string; status: '' | 0 | 1; masterStatus: '' | 0 | 1; topicCode: string; dataType: string; cityCode: string; districtCode: string }>({ keyword: '', status: '', masterStatus: '', topicCode: '', dataType: '', cityCode: '', districtCode: '' })
+const ImageryPreview = defineAsyncComponent(() => import('./imagery/ImageryPreview.vue'))
+const backfillOpen = ref(false)
+const boundaryLabels = computed(() => new Map(services.value.map(s => [s.id, readServiceBoundary(s.boundaryGeojson).label])))
 const editorOpen = ref(false)
 const editorMode = ref<EditorMode>('add')
 const originalTopicCode = ref('')
@@ -116,7 +121,9 @@ const statusConfirm = ref<{ service: MapServiceItem; nextStatus: 0 | 1; kind: 'h
 const deleteTarget = ref<MapServiceItem>()
 const deleteBusy = ref(false)
 const editorTitle = computed(() => ({ add: '新增地图服务', edit: '编辑地图服务', view: '地图服务详情' })[editorMode.value])
-const form = reactive({ id: '' as string | number, name: '', serviceUrl: '', type: '', dataType: '', topicCode: '', regionCode: '', mapPeriod: '', originalPeriod: '', sort: 0, serviceTime: '', dateOnly: true, status: 1, masterStatus: 1, preset: 0, remark: '', createTime: '', updateTime: '', departmentScope: 'all' as DepartmentScope, deptIds: [] as string[], deptNames: [] as string[] })
+const form = reactive({ id: '' as string | number, name: '', serviceUrl: '', type: '', dataType: '', topicCode: '', regionCode: '', mapPeriod: '', originalPeriod: '', sort: 0, serviceTime: '', dateOnly: true, status: 1, masterStatus: 1, preset: 0, remark: '', originalBoundary: '', boundaryText: '', clearBoundary: false, createTime: '', updateTime: '', departmentScope: 'all' as DepartmentScope, deptIds: [] as string[], deptNames: [] as string[] })
+const draft = computed(() => readServiceBoundary(form.clearBoundary ? '' : form.boundaryText))
+const listMismatch = ref(false)
 function findRegionPath(options: RegionOption[], code: string): RegionOption[] | undefined {
   for (const option of options) {
     if (option.value === code) return [option]
@@ -174,7 +181,12 @@ const regionLevels = computed(() => {
 function selectRegionLevel(value: string, parent: string) {
   form.regionCode = value || parent
 }
-const serviceUrlWarnings = computed(() => getServiceUrlWarnings(form.serviceUrl))
+const serviceUrlWarnings = computed(() => {
+  const warnings = getServiceUrlWarnings(form.serviceUrl)
+  if (form.type === 'XYZ_TILE' && /\/dom-tms\//i.test(form.serviceUrl))
+    warnings.push('此地址含 dom-tms 路径。前端检测到有效 TMS 元数据后会自动转换行号，建议核实并将服务类型配置为 TMS。')
+  return warnings
+})
 
 function getServiceUrlWarnings(address: string): string[] {
   const warnings: string[] = []
@@ -218,7 +230,7 @@ function showError(error: unknown) {
 function resetForm() {
   originalTopicCode.value = ''
   originalRegionCode.value = ''
-  Object.assign(form, { id: '', name: '', serviceUrl: '', type: '', dataType: '', topicCode: '', regionCode: jiangsuProvince.value?.value || '', mapPeriod: '', originalPeriod: '', sort: 0, serviceTime: '', dateOnly: true, status: 1, preset: 0, remark: '', createTime: '', updateTime: '', departmentScope: 'all', deptIds: [], deptNames: [] })
+  Object.assign(form, { id: '', name: '', serviceUrl: '', type: '', dataType: '', topicCode: '', regionCode: jiangsuProvince.value?.value || '', mapPeriod: '', originalPeriod: '', sort: 0, serviceTime: '', dateOnly: true, status: 1, preset: 0, remark: '', originalBoundary: '', boundaryText: '', clearBoundary: false, createTime: '', updateTime: '', departmentScope: 'all', deptIds: [], deptNames: [] })
 }
 /** 区划字典异步加载完成时，给新建表单补上默认的江苏省。 */
 watch(jiangsuProvince, (province) => {
@@ -260,6 +272,9 @@ function fillForm(service: MapServiceItem) {
     masterStatus: Number(service.masterStatus) === 0 ? 0 : 1,
     preset: Number(service.preset) || 0,
     remark: service.remark || '',
+    originalBoundary: service.boundaryGeojson || '',
+    boundaryText: service.boundaryGeojson || '',
+    clearBoundary: false,
     createTime: service.createTime || '',
     updateTime: service.updateTime || '',
     departmentScope: deptIds.length ? 'selected' : 'all',
@@ -395,12 +410,20 @@ async function resetFilters() {
 }
 
 async function openEditor(mode: EditorMode, row?: MapServiceItem) {
+  if (busy.value) return
+  listMismatch.value = false
   editorMode.value = mode
   resetForm()
   if (row) {
     busy.value = true
     try {
-      fillForm(await getMapServiceDetail(row.id))
+      const detail = await getMapServiceDetail(row.id)
+      if (String(detail.id) !== String(row.id)) throw new Error('服务详情与选择的服务不一致，请刷新列表')
+      if (row.boundaryGeojson !== detail.boundaryGeojson) {
+        const fromList = readServiceBoundary(row.boundaryGeojson)
+        listMismatch.value = Boolean(fromList.error) || !matchesBoundary(fromList.geometry ?? '', detail)
+      }
+      fillForm(detail)
     } catch (error) {
       showError(error)
       return
@@ -424,7 +447,9 @@ async function submitService() {
   try {
     // 新接口按日保存，旧部署返回的时间戳仍沿用原格式。
     const serviceTime = form.dateOnly ? form.serviceTime : toServiceTime(form.serviceTime)
+    const boundary = boundaryChange(form.originalBoundary, form.boundaryText, form.clearBoundary)
     const payload: MapServiceCreateInput = {
+      ...(boundary ? { boundary } : {}),
       name: form.name.trim(),
       serviceUrl: form.serviceUrl.trim(),
       ...(form.type ? { type: form.type } : {}),
@@ -437,11 +462,14 @@ async function submitService() {
       remark: form.remark.trim() || undefined,
       deptIds: form.departmentScope === 'all' ? [] : [...form.deptIds],
     }
-    if (editorMode.value === 'add') await addMapService(payload)
+    let savedId = form.id
+    let verifiedDetail: MapServiceItem | undefined
+    if (editorMode.value === 'add') savedId = (await addMapService(payload))?.id
     else {
-      await updateMapService({ id: form.id, ...payload })
+      await updateMapService({ id: form.id, ...payload, ...(boundary === '' ? { boundary } : {}) })
       if (form.mapPeriod !== form.originalPeriod || (originalTopicCode.value && !form.topicCode.trim())) {
         const saved = await getMapServiceDetail(form.id)
+        verifiedDetail = saved
         if (form.mapPeriod !== form.originalPeriod && !('mapPeriod' in saved)) {
           throw new Error('更新已提交，但详情未返回 mapPeriod，无法确认所属期，请核对当前服务版本。')
         }
@@ -452,8 +480,19 @@ async function submitService() {
       }
     }
     editorOpen.value = false
-    showSuccess(editorMode.value === 'add' ? '地图服务已新增' : '地图服务已更新')
-    await loadServices(true)
+    const message = editorMode.value === 'add' ? '地图服务已新增' : '地图服务已更新'
+    const [issue] = await Promise.all([
+      boundary === undefined ? '' : verifiedDetail
+        ? matchesBoundary(boundary, verifiedDetail) ? '' : '服务详情中的覆盖边界与提交内容不一致'
+        : verifyServiceBoundary(savedId, boundary),
+      loadServices(true),
+    ])
+    if (errorMessage.value) return
+    const row = boundary === undefined ? undefined : services.value.find(s => String(s.id) === String(savedId))
+    if (issue) showError(new Error(message + '，' + issue))
+    else if (row && boundary !== undefined && !matchesBoundary(boundary, row))
+      showError(new Error(message + '，列表与详情的覆盖边界不一致，请刷新核对'))
+    else showSuccess(message + (boundary === undefined ? '' : '，覆盖边界已核对'))
   } catch (error) {
     showError(error)
   } finally {
@@ -521,6 +560,7 @@ async function confirmDeleteService() {
 onMounted(async () => { void loadPeriods(); await Promise.all([loadDepartments(), loadMapEnums(), loadRegions(), loadTopics()]); await loadServices() })
 watch(() => user.activeDeptId, () => {
   services.value = []
+  backfillOpen.value = false
   editorOpen.value = false
   deleteTarget.value = undefined
   void loadServices()
@@ -556,7 +596,10 @@ watch(() => user.activeDeptId, () => {
         <ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="filters.districtCode" aria-label="区县级行政区划" :disabled="!filters.cityCode" @change="loadServices()"><ElOption value="" label="全部区县" /><ElOption v-for="option in districtOptions" :key="option.value" :value="option.value" :label="String(option.label)" /></ElSelect>
         <button class="service-button service-button--primary" type="submit">查询</button>
         <button class="service-button" type="button" @click="resetFilters">重置</button>
-        <button class="service-button service-button--primary" type="button" @click="openEditor('add')">＋ 新增地图服务</button>
+        <div class="service-actions">
+          <button v-if="user.currentUser?.role === 'ADMIN'" class="service-button" type="button" :disabled="busy || loading" @click="backfillOpen = true">补齐边界</button>
+          <button class="service-button service-button--primary" type="button" :disabled="busy" @click="openEditor('add')">＋ 新增地图服务</button>
+        </div>
       </form>
       <div ref="tableWrap" class="service-table-wrap">
         <table data-record-table="services">
@@ -567,7 +610,9 @@ watch(() => user.activeDeptId, () => {
             <tr v-for="(row, index) in services" v-else :key="row.id" :class="{ 'off-page': index < firstRow || index >= endRow }">
               <td><strong>{{ row.name }}</strong><small v-if="row.mapPeriod">所属期：{{ periodLabel(row.mapPeriod) }}</small><small>ID：{{ row.id }}</small></td>
               <td><span class="type-tag">{{ row.type || '未配置' }}</span></td>
-              <td>{{ dataTypeOptions.find((option) => option.value === row.dataType)?.label || row.dataType || '-' }}</td>
+              <td>{{ dataTypeOptions.find((option) => option.value === row.dataType)?.label || row.dataType || '-' }}
+                <small v-if="row.dataType !== 'VECTOR' || row.boundaryGeojson" class="boundary-label" :data-state="boundaryLabels.get(row.id)">边界{{ boundaryLabels.get(row.id) }}</small>
+              </td>
               <td>{{ topicLabel(row.topicCode) }}</td>
               <td><a :href="row.serviceUrl" target="_blank" rel="noopener noreferrer" :title="row.serviceUrl">{{ row.serviceUrl }}</a></td>
               <td><span class="department-summary" :title="departmentSummary(row)">{{ departmentSummary(row) }}</span></td>
@@ -589,9 +634,11 @@ watch(() => user.activeDeptId, () => {
       </footer>
     </section>
 
-    <div v-if="editorOpen" class="service-modal-mask" @mousedown.self="editorOpen = false">
+    <BoundaryBackfillDialog v-if="backfillOpen && user.currentUser?.role === 'ADMIN'" :services="services"
+      :reload="() => loadServices(true)" @close="backfillOpen = false" />
+    <div v-if="editorOpen" class="service-modal-mask" @mousedown.self="!busy && (editorOpen = false)">
       <section class="service-modal" role="dialog" aria-modal="true">
-        <header><div><h2>{{ editorTitle }}</h2><p>地图服务注册信息</p></div><button type="button" @click="editorOpen = false">×</button></header>
+        <header><div><h2>{{ editorTitle }}</h2><p>地图服务注册信息</p></div><button type="button" :disabled="busy" @click="editorOpen = false">×</button></header>
         <form id="map-service-editor-form" @submit.prevent="submitService">
           <label><span>服务名称 *</span><input v-model.trim="form.name" maxlength="100" :disabled="editorMode === 'view'" required></label>
           <label v-if="editorMode !== 'view'"><span>服务类型 *</span><ElSelect :empty-values="[null, undefined]" class="system-select" popper-class="system-select-options" v-model="form.type" required aria-label="服务类型"><ElOption value="" disabled label="请选择服务类型" /><ElOption v-if="form.type && !serviceTypeOptions.some(option => option.value === form.type)" :value="form.type" :label="String(form.type) + '（原配置）'" /><ElOption v-for="option in serviceTypeOptions" :key="option.value" :value="option.value" :label="String(option.label)" /></ElSelect></label>
@@ -638,11 +685,33 @@ watch(() => user.activeDeptId, () => {
               <p v-if="editorMode !== 'view'" class="department-hint">已选择 {{ form.deptIds.length }} 个部门；请至少选择一个。</p>
             </template>
           </fieldset>
+          <div class="wide coverage-field">
+            <div class="coverage-head">
+              <strong>覆盖边界</strong>
+              <small>{{ form.clearBoundary ? '保存后清空' : draft.geometry?.type || draft.label }}</small>
+              <label v-if="editorMode === 'edit' && form.originalBoundary.trim()">
+                <input v-model="form.clearBoundary" type="checkbox" :disabled="busy">清空覆盖边界
+              </label>
+            </div>
+            <p v-if="listMismatch" class="boundary-error">列表和详情的边界不一致，下方显示详情，请核对后再修改。</p>
+            <template v-if="editorMode !== 'view'">
+              <p>粘贴 WGS84 经纬度 GeoJSON，支持 Polygon、MultiPolygon 或单个面要素。<br>已关联影像会同步更新边界，不能清空。</p>
+              <textarea v-if="!form.clearBoundary" v-model="form.boundaryText" aria-label="覆盖边界 GeoJSON"
+                spellcheck="false" :disabled="busy" placeholder="可选，坐标按经度、纬度排列，首尾点须重合" @input="errorMessage = ''"></textarea>
+              <p v-else class="boundary-error">保存后该服务将退出区域演变，取消勾选可保留边界。</p>
+            </template>
+            <p v-if="draft.error" class="boundary-error" role="alert">{{ draft.error }}</p>
+            <ImageryPreview v-if="draft.geometry" :boundary="draft.geometry" />
+            <details v-if="editorMode === 'view' && form.originalBoundary">
+              <summary>查看 GeoJSON</summary>
+              <textarea readonly :value="form.originalBoundary" aria-label="覆盖边界 GeoJSON"></textarea>
+            </details>
+          </div>
           <label class="wide"><span>备注</span><textarea v-model.trim="form.remark" maxlength="255" :disabled="editorMode === 'view'"></textarea></label>
           <label v-if="editorMode === 'view'"><span>创建时间</span><input :value="formatBeijingDateTime(form.createTime)" disabled></label>
           <label v-if="editorMode === 'view'"><span>更新时间</span><input :value="formatBeijingDateTime(form.updateTime)" disabled></label>
         </form>
-        <footer><button type="button" @click="editorOpen = false">{{ editorMode === 'view' ? '关闭' : '取消' }}</button><button v-if="editorMode !== 'view'" class="primary" type="submit" form="map-service-editor-form" :disabled="busy">{{ busy ? '保存中…' : '保存' }}</button></footer>
+        <footer><button type="button" :disabled="busy" @click="editorOpen = false">{{ editorMode === 'view' ? '关闭' : '取消' }}</button><button v-if="editorMode !== 'view'" class="primary" type="submit" form="map-service-editor-form" :disabled="busy">{{ busy ? '保存中…' : '保存' }}</button></footer>
       </section>
     </div>
 
@@ -686,7 +755,7 @@ watch(() => user.activeDeptId, () => {
 .region-tree-empty button { color: #69d6f1; border: 0; background: transparent; cursor: pointer; }
 .map-service-panel{display:flex;flex-direction:column;height:100%;color:#dceef5}
 .map-service-panel > :not(.service-card){flex:none}.service-modal h2,.service-modal p{margin:0}.service-button{min-height:40px;padding:0 17px;color:#a9d3e2;background:#0b2b3e;border:1px solid #28657d;border-radius:3px;font-size:14px;cursor:pointer}.service-button--primary{color:#fff;background:linear-gradient(135deg,#1488b5,#16a9c6);border-color:#42cbe9}/* 五项统计固定一行显示，高度压缩到 62px 以内，避免挤出第二行。 */
-.service-overview{margin-bottom:18px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}.service-overview article{min-width:0;min-height:62px;padding:9px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;gap:2px 10px;background:linear-gradient(135deg,#0c2b3f,#092334);border:1px solid #1b526a;border-radius:5px}.service-overview span{min-width:0;overflow:hidden;color:#77a4b5;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.service-overview strong{grid-row:1/3;grid-column:2;align-self:center;color:#61d8f3;font-size:24px;line-height:1}.service-overview small{margin-top:0;overflow:hidden;color:#5f8797;font-size:12px;text-overflow:ellipsis;white-space:nowrap}@media(max-width:1180px){.service-overview{grid-template-columns:repeat(3,minmax(0,1fr))}.service-overview article:last-child{grid-column:span 1}}.service-card{display:grid;grid-template-rows:auto minmax(160px,1fr) auto;grid-template-columns:minmax(0,1fr);flex:1;min-height:0;overflow:auto;background:#0b2638e8;border:1px solid #1b536b;border-radius:6px;box-shadow:0 12px 30px #00121d44}.service-filter{padding:13px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr)) auto auto auto;gap:9px;background:#0a2435;border-bottom:1px solid #173e51}.service-filter > button:last-child{grid-column:-2;grid-row:1}
+.service-overview{margin-bottom:18px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}.service-overview article{min-width:0;min-height:62px;padding:9px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;gap:2px 10px;background:linear-gradient(135deg,#0c2b3f,#092334);border:1px solid #1b526a;border-radius:5px}.service-overview span{min-width:0;overflow:hidden;color:#77a4b5;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.service-overview strong{grid-row:1/3;grid-column:2;align-self:center;color:#61d8f3;font-size:24px;line-height:1}.service-overview small{margin-top:0;overflow:hidden;color:#5f8797;font-size:12px;text-overflow:ellipsis;white-space:nowrap}@media(max-width:1180px){.service-overview{grid-template-columns:repeat(3,minmax(0,1fr))}.service-overview article:last-child{grid-column:span 1}}.service-card{display:grid;grid-template-rows:auto minmax(160px,1fr) auto;grid-template-columns:minmax(0,1fr);flex:1;min-height:0;overflow:auto;background:#0b2638e8;border:1px solid #1b536b;border-radius:6px;box-shadow:0 12px 30px #00121d44}.service-filter{padding:13px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr)) auto auto auto;gap:9px;background:#0a2435;border-bottom:1px solid #173e51}.service-actions{display:flex;gap:10px;white-space:nowrap}
 .service-filter input,.service-filter select{width:100%;min-height:40px;padding:0 11px;box-sizing:border-box;color:#e9f8fc;background:#071d2b;border:1px solid #20546a;border-radius:3px;font-size:13px}.service-table-wrap{min-height:0;overflow:auto}.service-table-wrap table{width:100%;min-width:1180px;border-collapse:collapse;font-size:13px}.service-table-wrap th{height:44px;padding:0 12px;position:sticky;top:0;z-index:1;color:#78a7b8;background:#081f2e;text-align:left;font-weight:500}.service-table-wrap td{height:58px;max-width:300px;padding:8px 12px;color:#c4dae3;border-top:1px solid #153d50}.service-table-wrap tbody tr:hover{background:#0f3043}.service-table-wrap td strong,.service-table-wrap td small{display:block}.service-table-wrap td strong{color:#edfaff;font-weight:500}.service-table-wrap td small{margin-top:4px;color:#668d9d;font-size:12px}.service-table-wrap td a{display:block;overflow:hidden;color:#5fc9e7;text-overflow:ellipsis;white-space:nowrap}.type-tag{padding:4px 7px;color:#76d6ed;background:#123d51;border-radius:3px;font-size:12px}.service-status{padding:3px 8px;border-radius:3px;font-size:12px}.service-status.on{color:#79e5c4;background:#174a43}.service-status.off{color:#e9a4ad;background:#512b34}.row-actions{white-space:nowrap}.row-actions button{padding:3px 6px;color:#77d6f1;background:transparent;border:0;font-size:12px;cursor:pointer}.row-actions button.danger{color:#ef8794}.empty-cell{height:260px!important;color:#6f98a8!important;text-align:center!important}.service-message{position:fixed;top:82px;left:50%;z-index:120;max-width:560px;padding:11px 40px 11px 16px;transform:translateX(-50%);color:#fff;border-radius:4px;box-shadow:0 10px 30px #00131faa;font-size:13px}.service-message--success{background:#167b6a;border:1px solid #42c9a8}.service-message--error{background:#8e3544;border:1px solid #e26d7b}.service-message button{position:absolute;top:4px;right:7px;color:#fff;background:transparent;border:0;font-size:20px;cursor:pointer}.service-modal-mask{position:fixed;inset:0;z-index:110;padding:30px;display:grid;place-items:center;background:#00111ccc;backdrop-filter:blur(3px)}.service-modal{width:min(760px,95vw);max-height:92vh;overflow:auto;background:#0b2638;border:1px solid #2583a5;border-radius:7px;box-shadow:0 22px 70px #000b}.service-modal>header{padding:18px 22px;display:flex;justify-content:space-between;align-items:center;background:#0d3045;border-bottom:1px solid #205f78}.service-modal h2{color:#fff;font-size:22px}.service-modal header p{margin-top:4px;color:#6f9bab;font-size:13px}.service-modal header button{width:32px;height:32px;color:#9fc5d2;background:transparent;border:0;font-size:24px;cursor:pointer}.service-modal form{padding:22px;display:grid;grid-template-columns:1fr 1fr;gap:16px}.service-modal label span{display:block;margin-bottom:7px;color:#85aab8;font-size:13px}.service-modal input,.service-modal select,.service-modal textarea{width:100%;min-height:42px;padding:0 11px;box-sizing:border-box;color:#e9f8fc;background:#071d2b;border:1px solid #20546a;border-radius:3px;font-size:14px}.service-modal textarea{min-height:82px;padding-top:9px;resize:vertical}.service-modal input:disabled,.service-modal select:disabled,.service-modal textarea:disabled{color:#7894a0;background:#102530}.service-modal .wide{grid-column:1/-1}.service-modal form>footer{grid-column:1/-1;display:flex;justify-content:flex-end;gap:10px}.service-modal form>footer button{min-height:40px;padding:0 18px;color:#aedbea;background:#0a2738;border:1px solid #276781;border-radius:3px;cursor:pointer}.service-modal form>footer .primary{color:#fff;background:linear-gradient(135deg,#1488b5,#16a9c6);border-color:#42cbe9}.service-modal form>footer button:disabled{opacity:.5;cursor:wait}@media(max-width:1500px){.service-filter{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:1000px){.service-overview{grid-template-columns:repeat(2,1fr)}.service-filter{grid-template-columns:1fr 140px}}@media(max-width:620px){.service-filter{max-height:30dvh;overflow:auto}.service-overview,.service-filter,.service-modal form{grid-template-columns:1fr}.service-modal .wide,.service-modal form>footer{grid-column:auto}}
 .service-table-wrap table{min-width:1620px;table-layout:fixed}
@@ -715,4 +784,16 @@ watch(() => user.activeDeptId, () => {
 .service-modal input[readonly]{color:#d7ecf3;background:#102c3b;border-color:#286078;cursor:default}
 .service-config-warnings{padding:10px 12px;color:#f2ce91;background:#47381d66;border:1px solid #8b713d;border-radius:4px;font-size:12px;line-height:1.7}.service-config-warnings p+p{margin-top:7px}
 .service-enum-warning{margin-bottom:12px;padding:10px 13px;color:#f2ce91;background:#47381d66;border:1px solid #8b713d;border-radius:4px;font-size:13px}.service-enum-warning button{margin-left:8px;color:#eafaff;background:transparent;border:0;text-decoration:underline;cursor:pointer}
+.service-table-wrap td .boundary-label {color:#eac082}
+.service-table-wrap td .boundary-label[data-state="已配置"] {color:#55d7be}
+.service-table-wrap td .boundary-label[data-state="格式异常"] {color:#ff98a1}
+.coverage-field {display:grid;gap:10px;padding:14px;border:1px solid var(--ui-border);border-radius:10px;background:#09263766;color:var(--ui-muted);font-size:13px;line-height:1.6}
+.coverage-head,.coverage-head label {display:flex;gap:8px;align-items:center}
+.coverage-head strong {color:var(--ui-text)}
+.coverage-head label {margin-left:auto;cursor:pointer}
+.coverage-head label input {min-height:0;width:auto;accent-color:#1488b5}
+.coverage-field summary {cursor:pointer}
+.coverage-field .boundary-error {color:#ffc580}
+.coverage-field textarea {font-family:monospace;overflow-wrap:anywhere}
+.coverage-field textarea:focus {outline:2px solid #34c9df;outline-offset:1px}
 </style>

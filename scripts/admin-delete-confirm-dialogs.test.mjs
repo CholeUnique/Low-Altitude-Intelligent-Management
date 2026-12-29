@@ -79,6 +79,8 @@ const flush = async (times = 14) => { for (let i = 0; i < times; i++) { await Pr
     '@/utils/date-time': { formatBeijingDateTime: value => value || '' },
     '@/api/metadata': { getMetadataOptions: async () => [] },
     '@/components/StatusConfirmDialog.vue': {},
+    './imagery/BoundaryBackfillDialog.vue': {},
+    '@/utils/service-boundary': {},
     '@/api/map-service': {
       addMapService: async () => undefined, getMapServiceDetail: async () => ({}),
       getMapServiceTypeOptions: async () => ({ serviceTypes: [], dataTypes: [] }),

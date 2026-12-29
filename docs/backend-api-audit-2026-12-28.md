@@ -2,6 +2,10 @@
 
 本次从 [Swagger UI](http://223.2.41.169:8080/swagger-ui/index.html#/) 的初始化脚本找到 [Swagger 配置](http://223.2.41.169:8080/v3/api-docs/swagger-config)，依配置下载 [OpenAPI JSON](http://223.2.41.169:8080/v3/api-docs)。该环境与本机开发代理一致。基线为提交 `9d1bc48` 中的 [12 月 17 日快照](backend-api-audit-2026-12-17.md)。两份文档均为 OpenAPI 3.1.0，API 版本均为 v1.0.0。下文仅对照文档和前端源码，未调用业务接口。
 
+## 后续复核 · 地图服务覆盖边界
+
+以提交 `71d80ae` 的快照为基线，再次读取同一开发环境的 OpenAPI，现有 276 个接口和 504 个模型。新增 `POST /api/v1/map/service/boundary/backfill`，地图服务新增、修改接口已接受 `boundary`。列表和详情均引用 `MapServiceVO`，其中 `boundaryGeojson` 为可空的 WGS84 GeoJSON 字符串。下方记录保留首次比对结论，覆盖边界的最新接入方式见[区域演变](area-evolution-api.md)。本次未登录的列表和详情请求均返回 401，未对业务库执行回填。
+
 ## 变更概览
 
 | 项目 | 12 月 17 日 | 12 月 28 日 | 新增 | 删除 | 原有定义变化 |

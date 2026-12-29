@@ -6,35 +6,43 @@ import clipping from 'polygon-clipping'
 
 function load(name, dependencies={}) {
   const module={exports:{}}
-  const source=readFileSync('src/utils/'+name+'.ts','utf8')
+  const source=readFileSync('src/utils/'+name+'.ts','utf8').replace('import.meta.env.VITE_TIANDITU_TOKEN',"''")
   const result=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}})
   new Function('require','module','exports',result.outputText)(id=>dependencies[id],module,module.exports)
   return module.exports
 }
-const {evolutionPeriods,taskSample}=load('area-evolution',{'./topic-imagery':load('topic-imagery'),'polygon-clipping':{default:clipping}})
+const {evolutionPeriods,taskSample,memberSample}=load('area-evolution',{'./imagery-boundary':load('imagery-boundary'),'./topic-imagery':load('topic-imagery'),'polygon-clipping':{default:clipping}})
 const shape=(type,coordinates)=>({type:'FeatureCollection',features:[{type:'Feature',geometry:{type,coordinates}}]})
 const ring=[[0,0],[4,0],[4,4],[0,4],[0,0]]
 const square=shape('Polygon',[ring])
 const period={regionCode:'321202',mapPeriod:'20261212'}
-const evaluate=(boxes,geo=square,metadata=[])=>evolutionPeriods(geo,
-  boxes.map((_,i)=>({id:i,name:'影像'+i,...period,...metadata[i]})),
-  new Map(boxes.map((b,i)=>[String(i),b])))
 const {parseBoundary,boundaryExtent}=load('imagery-boundary')
 const polygon=(...coordinates)=>({type:'Polygon',coordinates})
+const boxShape=([w,s,e,n])=>polygon([[w,s],[e,s],[e,n],[w,n],[w,s]])
+const evaluate=(boxes,geo=square,metadata=[])=>evolutionPeriods(geo,
+  boxes.map((box,id)=>({id,name:'影像'+id,...period,boundaryGeojson:box?JSON.stringify(boxShape(box)):null,...metadata[id]})))
 function match(geometry,...footprints){
-  const services=footprints.map((_,id)=>({id,name:'影像'+id,...period}))
-  return evolutionPeriods(geometry,services,
-    new Map(footprints.map((f,i)=>[String(i),boundaryExtent(f)])),
-    new Map(footprints.map((f,i)=>[String(i),f])))
+  const services=footprints.map((shape,id)=>({id,name:'影像'+id,...period,boundaryGeojson:JSON.stringify(shape)}))
+  return evolutionPeriods(geometry,services)
 }
+
+test('缺失与无效边界不能使用备注矩形兜底，不影响其他影像，矢量服务不参与',()=>{
+  const excluded=[]
+  const valid={id:1,name:'实测',boundaryGeojson:JSON.stringify(polygon(ring))}
+  const missing={id:2,name:'缺失',boundaryGeojson:null,remark:'{"bounds":{"west":0,"east":4,"south":0,"north":4}}'}
+  const rows=evolutionPeriods(square,[missing,{...missing,id:3,name:'异常',boundaryGeojson:'{'},
+    {...valid,id:4,dataType:'VECTOR'},valid],name=>excluded.push(name))
+  assert.deepEqual(rows.map(r=>r.name),['实测'])
+  assert.deepEqual(excluded,['缺失','异常'])
+  assert.equal(evaluate(halves,square,[{boundaryGeojson:null},{}]).length,0)
+})
 
 test('真实边界按期拼接，外包框内未覆盖的部分不可误判',()=>{
   const left=polygon([[0,0],[4,0],[0,4],[0,0]])
   const right=polygon([[4,0],[4,4],[0,4],[4,0]])
   assert.equal(match(square,left).length,0)
   assert.equal(match(shape('Point',[3,3]),left).length,0)
-  assert.equal(match(square,left,right)[0].estimated,false)
-  assert.equal(evaluate([[0,0,4,4]])[0].estimated,true)
+  assert.equal(match(square,left,right)[0].image.periodServices.length,2)
   const hole=[[1,1],[3,1],[3,3],[1,3],[1,1]]
   const frame=polygon(ring,hole)
   assert.equal(match(square,frame).length,0)
@@ -72,6 +80,15 @@ test('取样点在任务上，避开内环及多地块之间的空隙',()=>{
   assert.deepEqual(taskSample(shape('MultiPoint',[[1,1],[3,3]])),[1,1])
 })
 
+test('同期图幅只在各自与任务相交的区域探测，线跨越图幅时也可取样',()=>{
+  const sample=(box,geometry=square)=>memberSample(geometry,{boundaryGeojson:JSON.stringify(boxShape(box))})
+  assert.deepEqual(sample(halves[0]),[1,2])
+  assert.deepEqual(sample(halves[1]),[3,2])
+  assert.equal(sample([4,4,5,5]),undefined)
+  assert.deepEqual(sample([1,1,3,3],shape('LineString',[[0,2],[4,2]])),[2,2])
+  assert.deepEqual(sample(halves[1],shape('MultiPoint',[[1,2],[3,3]])),[3,3])
+})
+
 test('缓存空白与临时错误分开处理，最多回退三级且不越过服务下限',async t=>{
   const {sampleEvolutionZoom,EmptyCoverageError}=load('evolution-tile')
   const prior=globalThis.window
@@ -93,6 +110,71 @@ test('缓存空白与临时错误分开处理，最多回退三级且不越过�
   assert.deepEqual(requests.splice(0),[19])
   await assert.rejects(sample(AbortSignal.abort()),{name:'AbortError'})
   assert.equal(requests.length,0)
+})
+
+test('首幅任务瓦片就绪即显示，同视野复用并限制图层数，移动或关闭时释放',async t=>{
+  const prior={window:globalThis.window,ResizeObserver:globalThis.ResizeObserver}
+  globalThis.window={setTimeout,clearTimeout,matchMedia:()=>({matches:false})}
+  globalThis.ResizeObserver=class {observe(){} disconnect(){}}
+  t.after(()=>Object.assign(globalThis,prior))
+  const panes=new Map(),mounted=new Set(),requests=[]
+  let invalidate
+  const map={
+    fitBounds(){},getSize:()=>({x:1280,y:720}),getZoom:()=>18,
+    project:()=>({unscaleBy:()=>({floor:()=>({equals:()=>true})})}),
+    getPane:key=>panes.get(key),
+    createPane(key){
+      const pane={style:{},querySelectorAll:()=>({length:20})}
+      panes.set(key,pane)
+      return pane
+    },
+    on(events,fn){if(events.includes('movestart'))invalidate=fn},
+    off(){},remove(){},
+  }
+  class GridLayer {
+    options={}
+    on(name,fn){this[name]=fn;return this}
+    off(name){delete this[name];return this}
+    addTo(){
+      mounted.add(this)
+      // 第一幅的边缘瓦片一直在加载，只返回任务位置的 tileload。
+      this.loading=true
+      queueMicrotask(()=>{
+        this.tileload?.({target:this,coords:{x:1,y:1,z:18}})
+        if(requests.length>1){this.loading=false;this.load?.()}
+      })
+    }
+    isLoading(){return this.loading}
+    getTileSize(){return {x:256,y:256}}
+    remove(){mounted.delete(this)}
+  }
+  const leaflet={GridLayer,LayerGroup:class {},map:()=>map,geoJSON:()=>({addTo:()=>({getBounds:()=>({})})})}
+  const {createEvolutionMap}=load('evolution-map',{
+    leaflet:{default:leaflet},'./area-evolution':{taskSample},'./evolution-tile':load('evolution-tile'),
+    './map-service-layer':{CoverageAwareArcGisTileLayer:class {},createMapServiceLayer:async image=>{
+      requests.push(image.id)
+      return {layer:new GridLayer()}
+    }},
+  })
+  const viewer=createEvolutionMap({},square)
+  t.after(()=>{ if(mounted.size) viewer.dispose() })
+  const items=Array.from({length:10},(_,id)=>({image:{id}}))
+  const show=async i=>(await viewer.prepare(items[i]))()
+  const first=viewer.prepare(items[0])
+  assert.equal(viewer.prepare(items[0]),first)
+  const showFirst=await first
+  showFirst()
+  for(const i of [1,2,0,1,2])await show(i)
+  assert.deepEqual(requests,[0,1,2])
+  for(let i=3;i<10;i++)await show(i)
+  assert.equal(mounted.size,8)
+  assert.equal(panes.size,8)
+  invalidate()
+  assert.equal(mounted.size,1)
+  await show(8)
+  assert.equal(requests.length,11)
+  viewer.dispose()
+  assert.equal(mounted.size,0)
 })
 
 test('相邻影像拼接为一期，禁止跨区划或跨期拼接，缺少范围不猜测',()=>{

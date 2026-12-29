@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { Aim, ArrowDown, Calendar, Clock, Close, Delete, Document, EditPen, Files, InfoFilled, MapLocation, Picture, Plus, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import WorkbenchRequiredMark from '@/workspace-components/shared/WorkbenchRequiredMark.vue'
+import { cgcs2000Coordinate } from '@/utils/location-coordinate'
 import SpotDateTimePicker from '@/workspace-components/spot-identification/SpotDateTimePicker.vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getGovernanceTaskGeometry, type TaskGeometryFeatureCollection } from '@/api/governance-task'
 import TaskRangeMap from '@/components/TaskRangeMap.vue'
@@ -14,7 +17,7 @@ import { workspaceReturnPath } from '@/utils/workspace-navigation'
 import { firstAccessiblePath } from '@/utils/access-control'
 import { defaultMonitorNodes, nextMonitorNodeName } from '@/utils/monitor-node-defaults'
 import { monitorErrorMessage, monitorNodeTime } from '@/utils/monitor-time'
-import { isMonitorScene, monitorWorkbenchTitle, type MonitorSceneCode } from '@/utils/monitor-scene'
+import { isMonitorScene, monitorSceneName, monitorWorkbenchTitle, type MonitorSceneCode } from '@/utils/monitor-scene'
 import { listEnabledMapServices, type MapServiceItem } from '@/api/map-service'
 import { topicRole } from '@/utils/geographic-topic'
 import { topicImages, topicImageLabel, type TopicImage } from '@/utils/topic-imagery'
@@ -44,7 +47,13 @@ function toggleImageryGroup(id: string) {
 const error = ref(''), loading = ref(false), busy = ref(false), editing = ref(false)
 const deleteOpen = ref(false)
 const original = ref<MonitorNode[]>([])
-const location = computed(() => geometryLocation(geometry.value))
+const taskInfo = ref<{ taskNo?: string; name: string }>()
+const fitRequest = ref(0)
+const nodeList = ref<HTMLElement>()
+const center = computed(() => {
+  const location = geometryLocation(geometry.value)
+  return location && cgcs2000Coordinate(location.lng, location.lat)
+})
 const photoCount = computed(() => original.value.reduce((sum, node) => sum + (Number(node.fetchCount) || 0), 0))
 const nodes = ref<Array<{ id?: string | number; name: string; time: string }>>([])
 /** 当前场景编码：只接受监测类场景，其余编码不读取监测范围、不套用默认节点。 */
@@ -58,10 +67,16 @@ const invalidInterval = computed(() => {
   const dates = nodes.value.map(node => node.time ? new Date(node.time).getTime() : NaN)
   return dates.some((date, index) => index > 0 && Number.isFinite(date) && Number.isFinite(dates[index - 1]) && date - dates[index - 1]! <= 7 * 86400000)
 })
+async function addNode() {
+  nodes.value.push({ name: nextMonitorNodeName(props.sceneCode, nodes.value.length), time: '' })
+  await nextTick()
+  nodeList.value?.querySelector<HTMLInputElement>('.edit-node:last-child input')?.focus()
+}
 async function load() {
   loading.value = true; error.value = ''
   try {
     const [task, range] = await Promise.all([monitorDetail(props.taskId), getGovernanceTaskGeometry(props.taskId, undefined, false, props.deptId).catch(() => ({ type: 'FeatureCollection' as const, features: [] }))])
+    taskInfo.value = { taskNo: task.taskNo, name: task.name }
     geometry.value = range; original.value = task.monitorNodes || []
     // 复垦与供后共用监测范围读取：范围对象按各自 sceneCode 校验，避免串用另一个专题的地块。
     const sceneCode = monitorSceneCode()
@@ -141,39 +156,520 @@ onBeforeUnmount(() => {
       description="确认后该监测任务将被删除，节点及照片关联将随之移除。"
       :busy="busy" @cancel="deleteOpen=false" @confirm="confirmRemove" />
     <main>
+      <section class="summary card" aria-label="监测任务摘要">
+        <div class="task-info">
+          <span class="task-icon"><Document aria-hidden="true" /></span>
+          <div>
+            <h1 :title="taskName || taskInfo?.name">{{ taskName || taskInfo?.name || '监测任务' }}</h1>
+            <span>{{ taskInfo?.taskNo ? '任务编号' : '任务 ID' }}　{{ taskInfo?.taskNo || taskId }}</span>
+          </div>
+        </div>
+        <div class="scene">
+          <span>业务场景</span>
+          <b>{{ monitorSceneName(sceneCode) || '专题监测' }}</b>
+        </div>
+        <div class="metric">
+          <span><Calendar aria-hidden="true" />监测节点</span>
+          <strong>{{ !taskInfo ? '—' : original.length }} <small>个</small></strong>
+        </div>
+        <div class="metric">
+          <span><Picture aria-hidden="true" />关联照片</span>
+          <strong>{{ !taskInfo ? '—' : photoCount }} <small>张</small></strong>
+        </div>
+      </section>
+
       <div class="layout">
-        <section class="card map-card"><div class="card-head"><div><h2>监测范围</h2></div><div class="map-head-tools"><div ref="imageryControl" class="imagery-control" @keydown.esc.stop="imageryOpen=false"><button type="button" class="imagery-toggle" :class="{active:!!selectedImagery}" :aria-expanded="imageryOpen" aria-controls="monitor-imagery-list" :aria-label="selectedImagery?`叠加监管影像，当前为${selectedImagery.name}`:'叠加监管影像'" @click="imageryOpen=!imageryOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span>叠加监管影像</span><em v-if="selectedImagery" aria-hidden="true">1</em></button><section v-if="imageryOpen" id="monitor-imagery-list" class="imagery-menu" aria-label="叠加监管影像"><header><b>监管影像</b><button type="button" aria-label="关闭影像选择" @click="imageryOpen=false">×</button></header><p v-if="imageryLoading">正在读取监管影像…</p><p v-else-if="imageryError" role="alert">{{ imageryError }}</p><p v-else-if="!imageryServices.length">暂无可用监管影像。</p><template v-else><div v-for="option in imageryOptions" :key="option.id" class="imagery-option" :class="{picked:String(option.id)===imageryId}"><label :title="option.name"><input type="radio" name="monitor-imagery" :checked="String(option.id)===imageryId" @change="chooseImagery(String(option.id))"/><span>{{ imageryLabel(option) }}</span></label><button v-if="hasGroupMembers(option)" type="button" class="imagery-group-toggle" :aria-expanded="isImageryExpanded(String(option.id))" :aria-label="`${isImageryExpanded(String(option.id))?'收起':'展开'}${imageryLabel(option)}的成员影像`" @click="toggleImageryGroup(String(option.id))">{{ isImageryExpanded(String(option.id))?'收起':'展开' }}<span aria-hidden="true">⌄</span></button><ul v-if="hasGroupMembers(option) && isImageryExpanded(String(option.id))" class="imagery-members" :aria-label="`${imageryLabel(option)}包含的影像`"><li v-for="member in option.periodServices || []" :key="member.id">{{ member.name }}</li></ul></div><button v-if="imageryId" type="button" class="clear-imagery" @click="chooseImagery('')">取消叠加</button></template></section></div><span class="map-tag"><i></i>影像地图</span></div></div><div class="map-frame"><TaskRangeMap v-if="geometry.features.length" :geo-json="geometry" show-dom-imagery :imagery-service="selectedImagery" show-scale :show-zoom-controls="false" /><div v-else class="map-empty">{{ loading ? '正在读取监测范围…' : error || '该任务暂无监测范围' }}</div></div><div class="map-caption"><span><i></i>青色边界表示监测范围</span><span v-if="location">范围中心 {{ location.lng.toFixed(6) }}, {{ location.lat.toFixed(6) }}</span></div></section>
-        <section class="card nodes"><div class="card-head"><div><h2>监测时间节点</h2><p>查看各期拉取状态及影像记录</p></div><span class="node-count">{{ original.length }} 个节点</span></div>
-          <div class="summary"><div><span>监测节点</span><strong>{{ original.length }} <small>个</small></strong></div><div><span>关联照片</span><strong>{{ photoCount }} <small>张</small></strong></div><div><span>数据来源</span><b>无人机照片</b></div></div>
+        <section class="card map-card">
+          <div class="card-head">
+            <h2><MapLocation aria-hidden="true" />监测范围</h2>
+            <span v-if="selectedImagery" class="active-layer" :title="imageryLabel(selectedImagery)">{{ imageryLabel(selectedImagery) }}</span>
+            <div ref="imageryControl" class="imagery-control" @keydown.esc.stop="imageryOpen=false">
+              <button type="button" class="control imagery-toggle" :class="{ active: selectedImagery || imageryOpen }"
+                :aria-expanded="imageryOpen" aria-controls="monitor-imagery-list"
+                :aria-label="selectedImagery ? `叠加监管影像，当前为${selectedImagery.name}` : '叠加监管影像'"
+                @click="imageryOpen=!imageryOpen">
+                <Files aria-hidden="true" />叠加监管影像<ArrowDown aria-hidden="true" />
+              </button>
+              <section v-if="imageryOpen" id="monitor-imagery-list" class="imagery-menu" aria-label="叠加监管影像">
+                <header>
+                  <b>监管影像</b>
+                  <button type="button" aria-label="关闭影像选择" @click="imageryOpen=false"><Close /></button>
+                </header>
+                <p v-if="imageryLoading">正在读取监管影像…</p>
+                <p v-else-if="imageryError" role="alert">{{ imageryError }}</p>
+                <p v-else-if="!imageryServices.length">暂无可用监管影像。</p>
+                <template v-else>
+                  <div v-for="option in imageryOptions" :key="option.id" class="imagery-option" :class="{ picked: String(option.id)===imageryId }">
+                    <label :title="option.name">
+                      <input type="radio" name="monitor-imagery" :checked="String(option.id)===imageryId" @change="chooseImagery(String(option.id))" />
+                      <span>{{ imageryLabel(option) }}</span>
+                    </label>
+                    <button v-if="hasGroupMembers(option)" type="button" class="imagery-group-toggle"
+                      :aria-expanded="isImageryExpanded(String(option.id))"
+                      :aria-label="`${isImageryExpanded(String(option.id))?'收起':'展开'}${imageryLabel(option)}的成员影像`"
+                      @click="toggleImageryGroup(String(option.id))">
+                      {{ isImageryExpanded(String(option.id)) ? '收起' : '展开' }}<ArrowDown aria-hidden="true" />
+                    </button>
+                    <ul v-if="hasGroupMembers(option) && isImageryExpanded(String(option.id))" class="imagery-members"
+                      :aria-label="`${imageryLabel(option)}包含的影像`">
+                      <li v-for="member in option.periodServices || []" :key="member.id">{{ member.name }}</li>
+                    </ul>
+                  </div>
+                  <button v-if="imageryId" type="button" class="clear-imagery" @click="chooseImagery('')">取消叠加</button>
+                </template>
+              </section>
+            </div>
+          </div>
+          <div class="map-frame">
+            <TaskRangeMap v-if="geometry.features.length" :geo-json="geometry" :fit-request="fitRequest" show-dom-imagery
+              :imagery-service="selectedImagery" show-scale :show-zoom-controls="false" />
+            <div v-else class="empty-state">
+              <MapLocation aria-hidden="true" />{{ loading ? '正在读取监测范围…' : '暂无监测范围' }}
+            </div>
+          </div>
+          <div class="map-caption">
+            <span><i aria-hidden="true"></i>监测范围</span>
+            <button v-if="center" type="button" title="定位完整监测范围（CGCS2000 经纬度）" @click="fitRequest++">
+              <Aim aria-hidden="true" />范围中心 <b>{{ center.lng.toFixed(6) }}°</b> / <b>{{ center.lat.toFixed(6) }}°</b>
+            </button>
+          </div>
+        </section>
+
+        <section class="card nodes" :aria-busy="loading || busy">
+          <div class="card-head">
+            <h2><Clock aria-hidden="true" />{{ editing ? '编辑监测节点' : '监测时间节点' }}</h2>
+            <button v-if="!editing" type="button" class="control primary" :disabled="busy || loading" @click="editing = true">
+              <EditPen aria-hidden="true" />编辑节点
+            </button>
+            <button v-else type="button" class="control" :disabled="busy" @click="addNode">
+              <Plus aria-hidden="true" />添加节点
+            </button>
+          </div>
+          <div v-if="!editing" class="actions">
+            <button type="button" class="control" :disabled="busy || loading || !original.length"
+              @click="action(() => setMonitorStatus(taskId, paused ? 'RESUME' : 'PAUSE'))">
+              <component :is="paused ? VideoPlay : VideoPause" aria-hidden="true" />{{ paused ? '恢复监测' : '暂停监测' }}
+            </button>
+            <button type="button" class="control" :disabled="busy || loading || paused || !original.length" @click="action(() => fetchMonitor(taskId))">
+              <Refresh aria-hidden="true" />手动补拉
+            </button>
+            <button type="button" class="control danger" :disabled="busy || loading" @click="remove">
+              <Delete aria-hidden="true" />删除任务
+            </button>
+          </div>
+          <p v-else class="edit-tip" :class="{ error: invalidInterval }">
+            <InfoFilled aria-hidden="true" />请按时间先后设置节点，相邻节点间隔须超过 7 天。
+          </p>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <div class="nodes-content" tabindex="0" aria-label="监测节点及照片列表">
-          <template v-if="editing"><div class="section-title"><b>编辑监测节点</b><span>相邻时间须超过 7 天</span></div><div v-for="(node, index) in nodes" :key="node.id || `new-${index}`" class="node"><span class="node-index">{{ String(index + 1).padStart(2, '0') }}</span><label>节点名称<input v-model.trim="node.name" :aria-label="`第 ${index + 1} 个节点名称`" maxlength="40" /></label><label>监测时间<SpotDateTimePicker v-model="node.time" :aria-label="`第 ${index + 1} 个节点时间`" /></label><button type="button" class="text-button" :disabled="nodes.length <= 1" @click="nodes.splice(index, 1)">移除</button></div><p v-if="invalidInterval" class="error">节点时间须按顺序排列，且相邻节点间隔超过 7 天。</p><div class="actions"><button type="button" class="secondary" @click="nodes.push({ name: nextMonitorNodeName(sceneCode, nodes.length), time: '' })">＋ 添加节点</button><button type="button" class="primary" :disabled="busy" @click="save">保存修改</button><button type="button" class="secondary" :disabled="busy" @click="load">取消</button></div></template>
-          <template v-else><div class="actions"><button type="button" class="primary" :disabled="busy || loading" @click="editing = true">编辑节点</button><button type="button" class="secondary" :disabled="busy || loading || !original.length" @click="action(() => setMonitorStatus(taskId, paused ? 'RESUME' : 'PAUSE'))">{{ paused ? '恢复监测' : '暂停监测' }}</button><button type="button" class="secondary" :disabled="busy || loading || paused || !original.length" @click="action(() => fetchMonitor(taskId))">手动补拉</button><button type="button" class="danger" :disabled="busy || loading" @click="remove">删除任务</button></div><div class="section-title"><b>监测记录</b><span>按节点查看各期照片</span></div><div v-if="loading" class="empty-state">正在读取监测节点…</div><div v-else-if="!original.length && !error" class="empty-state"><div class="empty-icon">◷</div><b>暂无监测节点</b><p>添加时间节点后，可按期查看监测影像。</p><button type="button" class="secondary" @click="editing = true">＋ 添加节点</button></div><div v-else class="timeline"><article v-for="(node, index) in original" :key="node.id" class="monitor-node"><div class="timeline-marker"><i></i></div><div class="node-card"><div class="node-head"><div><small>第 {{ index + 1 }} 期</small><h3>{{ node.nodeName }}</h3></div><span class="status" :class="`status-${node.fetchStatus}`">{{ labels[node.fetchStatus] || node.fetchStatus }}</span></div><div class="node-meta"><span>◷　{{ node.nodeTime?.replace('T', ' ') || '未设置时间' }}</span><span>▧　{{ node.fetchCount || 0 }} 张照片</span></div><p v-if="node.fetchRemark && !node.photos?.length" class="remark">{{ node.fetchRemark }}</p><MonitorPhotos v-if="node.photos?.length" :photos="node.photos" :token="user.token" /></div></article></div></template>
-          </div><div class="data-note"><b>ⓘ</b><span>照片来自已入库的无人机素材，系统按节点时间自动匹配范围内的照片。</span></div>
+
+          <div ref="nodeList" class="nodes-content" tabindex="0" aria-label="监测节点及照片列表">
+            <template v-if="editing">
+              <div v-for="(node, index) in nodes" :key="node.id || `new-${index}`" class="edit-node">
+                <div class="node-head">
+                  <b>第 {{ index + 1 }} 期</b>
+                  <button type="button" class="danger" :disabled="busy || nodes.length <= 1"
+                    :aria-label="`移除第 ${index + 1} 期`" @click="nodes.splice(index, 1)">移除</button>
+                </div>
+                <label>
+                  <span><WorkbenchRequiredMark />节点名称</span>
+                  <input v-model.trim="node.name" :aria-label="`第 ${index + 1} 个节点名称`" maxlength="40" required :disabled="busy" />
+                </label>
+                <div class="date-field">
+                  <span><WorkbenchRequiredMark />监测时间</span>
+                  <SpotDateTimePicker v-model="node.time" :aria-label="`第 ${index + 1} 个节点时间`" required :disabled="busy" />
+                </div>
+              </div>
+            </template>
+            <div v-else-if="loading" class="empty-state" role="status">正在读取监测节点…</div>
+            <div v-else-if="!original.length && !error" class="empty-state">
+              <Calendar aria-hidden="true" />
+              <b>暂无监测节点</b>
+              <span>添加时间节点后，可按期查看监测照片。</span>
+              <button type="button" class="control" @click="editing = true"><Plus aria-hidden="true" />添加节点</button>
+            </div>
+            <div v-else class="timeline">
+              <article v-for="(node, index) in original" :key="node.id" class="monitor-node" :class="`status-${node.fetchStatus}`">
+                <div class="timeline-marker" aria-hidden="true"></div>
+                <div class="node-card">
+                  <div class="node-head">
+                    <span class="period">第 {{ index + 1 }} 期</span>
+                    <h3>{{ node.nodeName }}</h3>
+                    <span class="status">{{ labels[node.fetchStatus] || node.fetchStatus }}</span>
+                  </div>
+                  <div class="node-meta">
+                    <span><Clock aria-hidden="true" />{{ node.nodeTime?.replace('T', ' ') || '未设置时间' }}</span>
+                    <span><Picture aria-hidden="true" />{{ node.fetchCount || 0 }} 张照片</span>
+                  </div>
+                  <p v-if="node.fetchRemark && !node.photos?.length" class="remark">{{ node.fetchRemark }}</p>
+                  <MonitorPhotos v-if="node.photos?.length" :photos="node.photos" :token="user.token" />
+                </div>
+              </article>
+            </div>
+          </div>
+          <div v-if="editing" class="edit-actions">
+            <button type="button" class="control" :disabled="busy" @click="load">取消</button>
+            <button type="button" class="control primary" :disabled="busy" @click="save">{{ busy ? '正在保存…' : '保存修改' }}</button>
+          </div>
+          <div v-else class="data-note">
+            <InfoFilled aria-hidden="true" />系统按监测时间和范围自动匹配已入库的无人机照片。
+          </div>
         </section>
       </div>
     </main>
   </div>
 </template>
 
-<style scoped>
-.supply-monitor{height:100%;display:flex;flex-direction:column;background:#eef3f7;color:#193b50}.supply-monitor main{flex:1;min-height:0;overflow:auto;padding:14px 18px 16px}.page-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;max-width:1900px;margin:0 auto 20px}.page-heading h1{margin:3px 0 5px;font-size:22px;letter-spacing:.02em}.page-heading p{margin:0;color:#718b9b;font-size:13px}.page-heading .eyebrow{color:#178ba9;letter-spacing:.16em;font-size:10px;font-weight:700}.heading-status,.map-tag,.node-count{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid #cce8e3;border-radius:20px;background:#effaf7;color:#328b7d;font-size:12px;white-space:nowrap}.heading-status i,.map-tag i,.map-caption i{width:7px;height:7px;border-radius:50%;background:#31bca5}.heading-status.paused{color:#9c772c;background:#fff8e9;border-color:#f1e1bc}.heading-status.paused i{background:#d6a742}.layout{display:grid;grid-template-columns:minmax(480px,1.6fr) minmax(420px,1fr);gap:14px;max-width:1900px;min-height:calc(100% - 76px);margin:auto}.card{min-width:0;padding:20px;background:#fff;border:1px solid #dce7ed;border-radius:10px;box-shadow:0 4px 18px #183f5710}.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.card-head h2{margin:0 0 5px;font-size:16px}.map-card .card-head h2{margin:0}.card-head p{margin:0;color:#8ba0ad;font-size:12px}.map-tag{border-color:#d8e8ef;background:#f6fafc;color:#628294}.map-tag i{background:#24aace}.map-head-tools{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;min-width:0}.imagery-control{position:relative}.imagery-toggle{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid #d3e3ea;border-radius:20px;background:#f7fbfc;color:#416f82;font:inherit;font-size:12px;white-space:nowrap;cursor:pointer;transition:background 160ms ease,border-color 160ms ease,color 160ms ease}.imagery-toggle:hover{border-color:#9fcbd8;background:#f0f9fb;color:#14738c}.imagery-toggle.active{border-color:#8bd0dd;background:#e9f8fa;color:#0d718a}.imagery-toggle svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.imagery-toggle em{display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:#168bad;color:#fff;font-style:normal;font-size:11px;line-height:1}.imagery-menu{position:absolute;z-index:720;top:calc(100% + 8px);right:0;width:min(300px,72vw);max-height:min(340px,55vh);overflow:auto;overscroll-behavior:contain;padding:10px;border:1px solid #d4e4ea;border-radius:10px;background:#fff;box-shadow:0 14px 34px #173f5626;color:#31586b;text-align:left}.imagery-menu header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 8px;border-bottom:1px solid #edf3f5}.imagery-menu header b{font-size:13px}.imagery-menu header button{padding:0 4px;border:0;background:transparent;color:#7a96a4;font-size:18px;line-height:1;cursor:pointer}.imagery-menu>p{margin:10px 4px;color:#8ba0ad;font-size:12px;line-height:1.5}.imagery-option{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px;padding:7px 6px;border-radius:6px}.imagery-option:hover{background:#f2f9fb}.imagery-option.picked{background:#e9f7fa;color:#0e6d85}.imagery-option>label{display:flex;align-items:flex-start;gap:8px;min-width:0;font-size:12px;line-height:1.5;cursor:pointer;overflow-wrap:anywhere}.imagery-option input{margin:2px 0 0;accent-color:#168bad}.imagery-group-toggle{display:inline-flex;align-items:center;gap:2px;padding:2px 4px;border:0;border-radius:4px;background:transparent;color:#3f8da3;font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}.imagery-group-toggle:hover{background:#dff2f6;color:#0d718a}.imagery-group-toggle span{transition:transform 160ms ease}.imagery-group-toggle[aria-expanded=true] span{transform:rotate(180deg)}.imagery-members{grid-column:1/-1;display:grid;gap:4px;margin:2px 0;padding:0 0 0 22px;list-style:none;color:#607f8f;font-size:12px;line-height:1.5}.imagery-members li{position:relative;padding-left:10px;overflow-wrap:anywhere}.imagery-members li::before{position:absolute;top:.62em;left:0;width:4px;height:4px;border-radius:50%;background:#46a9c0;content:''}.clear-imagery{width:100%;margin-top:6px;padding:7px;border:1px solid #d7e6ec;border-radius:6px;background:#f8fbfc;color:#527b8c;font:inherit;font-size:12px;cursor:pointer}@media(prefers-reduced-motion:reduce){.imagery-toggle{transition:none}.imagery-group-toggle span{transition:none}}.map-card{display:flex;flex-direction:column}.map-frame{position:relative;flex:1;min-height:430px;overflow:hidden;border:1px solid #d7e4e9;border-radius:7px;background:#dae6ec}.map-frame :deep(.task-range-map){height:100%;min-height:430px}.map-empty{position:absolute;inset:0;display:grid;place-items:center;color:#668697}.map-caption{display:flex;justify-content:space-between;gap:8px;margin-top:12px;color:#8ca1ad;font-size:12px}.map-caption span{display:flex;align-items:center;gap:7px}.map-caption i{background:#19d8df}.nodes{display:flex;flex-direction:column}.node-count{border-color:#d6e9f1;background:#f2f9fc;color:#4e879d}.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;overflow:hidden;border:1px solid #e5eef2;border-radius:7px;background:#e5eef2}.summary>div{display:grid;gap:8px;padding:14px 16px;background:#f8fbfc}.summary span{color:#88a0ac;font-size:12px}.summary strong{color:#1d7894;font-size:23px;font-weight:700}.summary strong small{color:#89a0ac;font-size:12px;font-weight:400}.summary b{padding-top:5px;color:#35627a;font-size:14px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.actions button,.empty-state button,.text-button{padding:8px 14px;border-radius:5px;font:inherit;font-size:12px;cursor:pointer}.primary{border:1px solid #168bad;background:#168bad;color:#fff}.secondary{border:1px solid #c5dde6;background:#fff;color:#39768d}.danger{margin-left:auto;border:1px solid #efd5d2;background:#fff;color:#b66961}.actions button:disabled,.text-button:disabled{opacity:.45;cursor:not-allowed}.section-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 14px;padding-top:17px;border-top:1px solid #e8f0f3;font-size:14px}.section-title span{color:#a0b1bb;font-size:12px}.empty-state{display:grid;justify-items:center;align-content:center;min-height:220px;padding:24px;border:1px dashed #dbe9ef;border-radius:7px;background:#fbfdfe;text-align:center}.empty-icon{display:grid;place-items:center;width:48px;height:48px;margin-bottom:12px;border-radius:50%;background:#eaf6f9;color:#50a6b9;font-size:26px}.empty-state b{font-size:14px}.empty-state p{margin:8px 0 16px;color:#96aab5;font-size:12px}.timeline{padding-left:5px}.monitor-node{display:flex;gap:12px}.timeline-marker{display:flex;justify-content:center;width:16px;flex:none;border-left:1px solid #c9e4eb}.timeline-marker i{width:9px;height:9px;margin:15px 0 0 -1px;border:3px solid #d7f1f5;border-radius:50%;background:#35a8bd}.node-card{flex:1;min-width:0;margin-bottom:12px;padding:14px;border:1px solid #e2edf1;border-radius:7px;background:#fbfdfe}.node-head,.node-meta{display:flex;justify-content:space-between;gap:12px}.node-head small{color:#9baeb8;font-size:11px}.node-head h3{margin:4px 0 0;font-size:14px}.status{align-self:start;padding:4px 8px;border-radius:4px;background:#edf5f8;color:#6790a3;font-size:12px}.status-FETCHED{background:#e8f8f2;color:#279678}.status-NO_DATA{background:#fff6e7;color:#b88633}.node-meta{margin-top:12px;color:#819aa8;font-size:12px}.remark{margin:10px 0 0;color:#9aabb4;font-size:12px}.photos{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.photos a{display:grid;gap:4px;color:#6d8a98;text-decoration:none;font-size:11px}.photos img{width:110px;height:80px;object-fit:cover;border-radius:4px}.data-note{display:flex;gap:8px;margin-top:auto;padding:13px;color:#7794a3;background:#f4f9fb;border-radius:6px;font-size:12px;line-height:1.6}.data-note b{color:#48a7b9}.node{display:grid;grid-template-columns:30px minmax(100px,1fr) minmax(150px,1fr) auto;gap:10px;align-items:end;margin:10px 0}.node-index{align-self:center;color:#58a9bb;font-size:12px;font-weight:700}.node label{display:grid;gap:6px;color:#7894a2;font-size:12px}.node input{box-sizing:border-box;width:100%;min-width:0;height:36px;padding:8px;border:1px solid #d3e3ea;border-radius:4px;color:#31586b;font:inherit}.text-button{border:0;background:none;color:#b57670}.error{padding:10px;border-radius:5px;color:#b34e48;background:#fff1f0;font-size:12px}@media(max-width:1050px){.layout{grid-template-columns:1fr}.map-frame,.map-frame :deep(.task-range-map){min-height:380px}.data-note{margin-top:24px}}@media(max-width:600px){.supply-monitor main{padding:14px}.page-heading{align-items:flex-start}.node{grid-template-columns:24px 1fr}.node label{grid-column:2}.node .text-button{grid-column:2;justify-self:start}.summary>div{padding:12px 8px}}
-.supply-monitor main{padding:12px}.layout{max-width:none;min-height:100%;margin:0}
-@media(min-width:1051px) and (min-height:601px){
-  .supply-monitor main{box-sizing:border-box;overflow:hidden}
-  .layout{height:100%;min-height:0;grid-template-rows:minmax(0,1fr)}
-  .card{box-sizing:border-box;min-height:0}
-  .map-frame{min-height:0}
-  .map-frame :deep(.task-range-map){min-height:0}
-  .nodes{overflow:hidden}
-  .nodes-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:4px}
-  .data-note{flex:none;margin-top:12px}
+<style scoped lang="scss">
+.supply-monitor {
+  --ink: #15374e;
+  --muted: #587285;
+  --line: #dce7ee;
+  --accent: #087d9e;
+  --tint: #e9f6fa;
+  --gap: var(--ui-panel-gap, 10px);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #edf3f7;
+  color: var(--ink);
+  font-size: 13px;
 }
-@media(max-width:1050px), (max-height:600px){
-  .layout{height:auto;min-height:100%}
-  .nodes-content{overflow:visible}
+main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+  padding: var(--gap);
+  color-scheme: light;
+  font-variant-numeric: tabular-nums;
+  svg { flex: none; width: 16px; height: 16px; }
+  button:focus-visible, .nodes-content:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
-@media(max-width:1500px) and (min-width:1051px){
-  .layout{grid-template-columns:minmax(420px,1.45fr) minmax(400px,1fr)}
+.card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 2px 6px #193b5010;
+}
+.summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(225px, 1fr) repeat(2, minmax(130px, .6fr));
+  align-items: center;
+  min-height: var(--ui-metric-height, 77px);
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+  background: linear-gradient(110deg, #f3fbfe, #fff 37%);
+  > div { min-width: 0; padding-inline: clamp(16px, 2vw, 38px); }
+  > div + div { border-left: 1px solid var(--line); }
+  h1, b, strong { margin: 0; color: var(--ink); }
+}
+.task-info {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  > div { min-width: 0; overflow-wrap: anywhere; }
+  h1 { font-size: 17px; line-height: 24px; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.task-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 12px;
+  background: #d9f1f7;
+  color: var(--accent);
+  svg { width: 24px; height: 24px; }
+}
+.scene, .metric {
+  display: grid;
+  gap: 4px;
+  > span { display: flex; align-items: center; gap: 6px; }
+  b { line-height: 26px; font-size: 15px; }
+  strong { font-size: 24px; line-height: 26px; color: var(--accent); }
+  small { font-size: 12px; font-weight: 400; color: var(--muted); }
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(480px, 1.6fr) minmax(420px, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  gap: var(--gap);
+}
+.map-card, .nodes { display: flex; flex-direction: column; min-height: 0; }
+.card-head, .actions, .edit-actions, .node-head, .map-caption, .node-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.card-head {
+  min-height: 56px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  h2 { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 0; font-size: 16px; white-space: nowrap; }
+  h2 svg { color: var(--accent); width: 19px; height: 19px; }
+}
+.control, .edit-node button, .imagery-menu button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid #cbdde7;
+  border-radius: 6px;
+  background: #fff;
+  color: #31536a;
+  font-size: 13px;
+  white-space: nowrap;
+  &:enabled:hover, &.active { background: var(--tint); border-color: #86c7da; color: var(--accent); }
+  &.primary { background: var(--accent); color: white; border-color: var(--accent); }
+  &.primary:enabled:hover { background: #066782; border-color: #066782; color: white; }
+  &.danger { color: #bb3c45; border-color: transparent; background: transparent; }
+  &.danger:enabled:hover { color: #ad2933; border-color: #f6c3c6; background: #fff2f2; }
+  &:disabled { opacity: .5; cursor: not-allowed; }
+}
+.active-layer { min-width: 0; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imagery-control { position: relative; }
+.imagery-toggle svg:last-child, .imagery-group-toggle svg { width: 12px; }
+button[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.imagery-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(340px, 82vw);
+  max-height: min(355px, 50vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 12px 32px #102e4540;
+  header { display: flex; align-items: center; justify-content: space-between; padding: 0 0 6px 8px; border-bottom: 1px solid var(--line); }
+  button { height: 28px; padding: 0 6px; border-color: transparent; color: var(--accent); }
+  p { margin: 12px 8px; color: var(--muted); }
+  .clear-imagery { width: 100%; background: #f2f8fa; margin-top: 6px; }
+}
+.imagery-option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  border-radius: 6px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  label { display: flex; gap: 8px; flex: 1; min-width: 0; align-items: center; cursor: pointer; padding: 9px; }
+  input { flex: none; accent-color: var(--accent); margin: 0; }
+  &:hover { background: #f4f8fb; }
+  &.picked { background: var(--tint); color: var(--accent); }
+  .imagery-members { flex-basis: 100%; line-height: 1.8; margin: 0 8px 8px 0; padding-left: 42px; font-size: 12px; color: var(--muted); }
+}
+.map-frame {
+  flex: 1;
+  min-height: 0;
+  isolation: isolate;
+  background: #f2f7fa;
+  margin: var(--gap) var(--gap) 0;
+  border-radius: 8px;
+  overflow: hidden;
+  :deep(.task-range-map) { min-height: 0; }
+}
+.map-caption {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  font-size: 12px;
+  color: var(--muted);
+  span, button { display: inline-flex; align-items: center; gap: 7px; }
+  button {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--accent);
+    &:hover b { text-decoration: underline; text-underline-offset: 3px; }
+  }
+  i { width: 22px; height: 12px; border: 2px dashed #0daabc; background: #d0f7fa; }
+  b { font-weight: 500; color: var(--ink); }
+}
+.nodes { container-type: inline-size; }
+.actions, .edit-tip, .edit-actions, .data-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  gap: 8px;
+  margin: 0;
+}
+.actions, .edit-tip { border-bottom: 1px solid var(--line); }
+.actions .danger { margin-left: auto; }
+.edit-tip, .data-note {
+  font-size: 12px;
+  color: var(--muted);
+  flex-wrap: nowrap;
+  line-height: 1.6;
+  svg { color: #5598ae; }
+}
+.edit-actions, .data-note { border-top: 1px solid var(--line); }
+.edit-actions { justify-content: flex-end; button { min-width: 80px; } }
+.error {
+  font-size: 13px;
+  margin: 0;
+  padding: 10px 16px;
+  overflow-wrap: anywhere;
+  background: #fff3f2;
+  color: #ae303a;
+  svg { color: inherit; }
+}
+.nodes-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #f7fafc;
+  /* 左侧时间线与右侧工具球各留一列，滚动时也不挡住照片、状态或编辑控件。 */
+  padding: 14px 44px 14px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: #bed1dc transparent;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 100%;
+  padding: 36px 12px;
+  gap: 10px;
+  color: var(--muted);
+  svg { color: #579db2; width: 34px; height: 34px; }
+  b { color: var(--ink); font-size: 15px; }
+  .control svg { width: 15px; height: 15px; }
+}
+.monitor-node {
+  --state: #5e7080;
+  --wash: #eef2f6;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 12px;
+  &.status-FETCHED { --state: #097863; --wash: #e1f6ee; }
+  &.status-DUE { --state: #146aa9; --wash: #e6f3ff; }
+  &.status-NO_DATA { --state: #96610b; --wash: #fff3da; }
+  &.status-PAUSED { --state: #7957a0; --wash: #f2ecfa; }
+  &:not(:last-child) { padding-bottom: var(--gap); }
+}
+.timeline-marker {
+  position: relative;
+  &::before, &::after { content: ''; position: absolute; }
+  &::before { inset: 26px 6px calc(-26px - var(--gap)); background: #d5e4ec; }
+  &::after { top: 21px; left: 2px; width: 6px; height: 6px; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 0 1px var(--state); background: var(--state); }
+}
+.monitor-node:last-child .timeline-marker::before { display: none; }
+.node-card, .edit-node {
+  background: white;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  padding: 13px 15px;
+  overflow-wrap: anywhere;
+}
+.node-head {
+  h3 { line-height: 1.5; font-size: 15px; margin: 0; min-width: 0; }
+  .period { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .status { flex: none; margin-left: auto; padding: 3px 9px; border-radius: 5px; font-size: 12px; color: var(--state); background: var(--wash); }
+}
+.node-meta {
+  flex-wrap: wrap;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  gap: 6px 18px;
+  span { display: inline-flex; gap: 5px; align-items: center; }
+  svg { width: 14px; height: 14px; }
+}
+.remark { color: var(--muted); margin: 10px 0 0; line-height: 1.6; font-size: 12px; }
+
+/* 照片组件也在深色专题页中使用，浅色分页只作用于监测记录。 */
+.node-card {
+  --ui-muted: var(--muted);
+  --ui-body: var(--ink);
+  :deep(.photo) { color: var(--muted); border-radius: 6px; text-align: center; }
+  :deep(.thumbnail) { border-radius: 6px; color: var(--muted); height: 82px; }
+  :deep(.photo:hover .thumbnail) { outline: 2px solid #159abd; }
+  :deep(.photo small) { white-space: normal; line-height: 16px; }
+  :deep(.photo-pages) { color: var(--muted); font-size: 12px; flex-wrap: wrap; gap: 8px; }
+  :deep(.photo-pages span) { flex: auto; min-width: max-content; }
+  :deep(.photo-page-actions) { gap: 6px; }
+  :deep(.photo-pages button) { background: white; color: var(--accent); border-color: #cbdde7; padding: 4px 8px; font-size: 12px; }
+  :deep(.photo-pages button:enabled:hover) { background: var(--tint); border-color: #86c7da; }
+}
+.edit-node {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(195px, 1.1fr);
+  gap: 7px 12px;
+  padding-top: 8px;
+  & + & { margin-top: var(--gap); }
+  .node-head { grid-column: 1 / -1; justify-content: space-between; color: var(--accent); }
+  .danger { height: 28px; padding: 0 4px; font-size: 12px; }
+  label, .date-field { min-width: 0; display: grid; gap: 6px; color: var(--muted); }
+  input, :deep(.spot-datetime__input) {
+    height: 36px;
+    min-width: 0;
+    padding: 0 9px;
+    color: var(--ink);
+    background: white;
+    border: 1px solid #c5d7e2;
+    border-radius: 6px;
+    font-size: 13px;
+    gap: 4px;
+    &:focus, &.open { outline: none; border-color: #1498bb; box-shadow: 0 0 0 3px #1498bb18; }
+  }
+  :deep(.spot-datetime__input > span:nth-child(2)) { font-size: 13px; }
+  :deep(.spot-datetime__clock), :deep(.spot-datetime__input.empty), :deep(.spot-datetime__input i) { color: var(--muted); }
+}
+@media (max-width: 1450px) {
+  .layout { grid-template-columns: minmax(480px, 1.45fr) minmax(450px, 1fr); }
+}
+@media (max-width: 990px), (max-height: 600px) {
+  main { display: block; overflow: auto; }
+  .summary { margin-bottom: var(--gap); }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+  .map-frame { flex: none; height: clamp(280px, 48vh, 480px); }
+  .nodes-content { overflow: visible; }
+}
+@media (max-width: 790px) {
+  .summary { grid-template-columns: minmax(0, 1fr) repeat(2, auto); gap: 12px 0; }
+  .task-info { grid-column: 1 / -1; }
+  .summary .scene { border-left: none; }
+  .summary > div { padding-inline: 10px; }
+  .scene b { font-size: 13px; line-height: 20px; }
+  .metric strong { font-size: 20px; }
+  .active-layer { display: none; }
+}
+@container (max-width: 460px) {
+  .actions { padding: 10px; gap: 5px; }
+  .nodes-content { padding: 10px 48px 10px 10px; }
+  .actions .control { padding: 0 6px; font-size: 12px; }
+  .monitor-node { gap: 7px; }
+  .node-card { padding: 10px; }
+  .edit-node { grid-template-columns: minmax(0, 1fr); }
+  .node-card :deep(.photo-pages .page-record-count) { flex-basis: 100%; }
+}
+@container (max-width: 360px) {
+  .node-head { gap: 6px; flex-wrap: wrap; }
+  .node-head h3 { flex: 1; }
+  .node-head .status { padding-inline: 6px; }
+  .monitor-node { grid-template-columns: minmax(0, 1fr); }
+  .timeline-marker { display: none; }
+}
+@media (max-width: 440px) {
+  .task-icon, .metric svg { display: none; }
+  .task-info h1 { white-space: normal; }
+  .card-head { padding: 9px 10px; }
+  .card-head h2 { font-size: 14px; gap: 5px; }
+  .map-caption { padding: 10px; }
 }
 </style>

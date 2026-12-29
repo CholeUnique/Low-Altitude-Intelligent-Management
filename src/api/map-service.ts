@@ -1,3 +1,4 @@
+import type { Boundary } from '@/utils/imagery-boundary'
 import { apiClient, isMockMode } from './client'
 
 export interface MapServiceItem {
@@ -83,6 +84,7 @@ export function getMapServiceTypeOptions() {
 }
 
 export interface MapServiceCreateInput {
+  boundary?: Boundary
   name: string
   serviceUrl: string
   type?: string
@@ -97,8 +99,34 @@ export interface MapServiceCreateInput {
   deptIds?: Array<string | number>
 }
 
-export interface MapServiceUpdateInput extends Partial<MapServiceCreateInput> {
+export interface MapServiceUpdateInput extends Partial<Omit<MapServiceCreateInput, 'boundary'>> {
   id: string | number
+  /** 省略保留原值，只有显式清空才提交空字符串。 */
+  boundary?: Boundary | ''
+}
+
+export interface BoundaryBackfillResult {
+  total: number
+  updated: number
+  skipped: number
+  failed: number
+  items: Array<{
+    id: string | number
+    name: string
+    updated: boolean
+    source?: 'UAV_ASSET' | 'ARCGIS_FULL_EXTENT' | null
+    boundaryGeojson?: string | null
+    message?: string
+  }>
+}
+
+export function backfillMapServiceBoundaries(ids: Array<string | number>) {
+  // 后端将空数组解释为全库处理，调用方和请求层均需限制范围。
+  const unique = [...new Set(ids.map(String))]
+  if (!unique.length || unique.length > 100 || unique.some(id => !/^[1-9]\d*$/.test(id)))
+    throw new Error('请选择 1 至 100 个有效的地图服务')
+  return apiClient.post<never, BoundaryBackfillResult>('/v1/map/service/boundary/backfill',
+    { ids: unique, overwrite: false }, { timeout: 120000 })
 }
 
 function compareMapServiceTime(left: MapServiceItem, right: MapServiceItem) {

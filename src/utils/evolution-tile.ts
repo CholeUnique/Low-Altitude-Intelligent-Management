@@ -36,10 +36,10 @@ async function sampleTile(url:string, x:number, y:number, signal:AbortSignal, al
   } finally {bitmap.close()}
 }
 
-// 仅用于按矩形估算的标准墨卡托缓存。先验证任务所在瓦片，缺片时最多向上找三级。
-export async function sampleEvolutionZoom(map:L.Map, layer:CoverageAwareArcGisTileLayer, point:L.LatLngTuple, signal:AbortSignal) {
+// 标准墨卡托缓存。先验证任务所在瓦片，缺片时最多向上找三级。
+export async function sampleEvolutionZoom(map:L.Map, layer:CoverageAwareArcGisTileLayer, point:L.LatLngTuple, signal:AbortSignal, zoom=map.getZoom()) {
   const min=layer.options.minNativeZoom??0
-  const level=Math.max(min,Math.min(Math.round(map.getZoom()),layer.options.maxNativeZoom??22))
+  const level=Math.max(min,Math.min(Math.round(zoom),layer.options.maxNativeZoom??22))
   let transparent=false,unknown=false
   const timeout=new AbortController()
   const onCancel=()=>timeout.abort()

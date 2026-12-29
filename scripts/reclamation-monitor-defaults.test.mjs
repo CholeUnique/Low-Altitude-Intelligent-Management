@@ -18,13 +18,16 @@ assert.equal(defaults.nextMonitorNodeName('LAND_SUPPLY_POST_SUPERVISE',0),'供�
 assert.equal(defaults.nextMonitorNodeName('LAND_SUPPLY_POST_SUPERVISE',9),'监测节点 10')
 assert.equal(defaults.nextMonitorNodeName('LAND_RECLAMATION_SUPERVISE',0),'立项前')
 let serverNodes=[],saved,rangeId
-const deps={vue:Vue,'vue-router':{useRoute:()=>({query:{}}),useRouter:()=>({push:async()=>{}})},'@/stores/user':{useUserStore:()=>({currentUser:{id:'1'},hasPermission:()=>true})},'@/api/governance-task':{getGovernanceTaskGeometry:async()=>({type:'FeatureCollection',features:[]})},'@/api/monitor':{monitorDetail:async()=>({monitorNodes:serverNodes,topicObjectId:rangeId}),monitorRange:async id=>({geometry:{type:'FeatureCollection',features:[{type:'Feature',geometry:{type:'Polygon',coordinates:[[[1,1],[2,1],[2,2],[1,1]]]},properties:{id}}]}}),updateMonitorNodes:async(_id,nodes)=>{saved=nodes}},'@/api/map-service':{listEnabledMapServices:async()=>[{id:'imagery-a',name:'监测正射1',dataType:'IMAGERY',regionCode:'320102',mapPeriod:'202611'},{id:'imagery-a2',name:'监测正射2',dataType:'IMAGERY',regionCode:'320102',mapPeriod:'202611'},{id:'imagery-b',name:'监测正射3',dataType:'IMAGERY',regionCode:'320103',mapPeriod:'202611'}]},'@/utils/geographic-topic':{topicRole:service=>service.dataType==='IMAGERY'?'imagery':'unconfigured'},'@/utils/topic-imagery':load(readFileSync('src/utils/topic-imagery.ts','utf8')),'@/utils/map-service-periods':{applyMapPeriodNames:items=>items,loadMapPeriodNames:async()=>new Map()},'@/utils/monitor-node-defaults':defaults,'@/utils/monitor-time':monitorTime,'@/utils/monitor-scene':load(readFileSync('src/utils/monitor-scene.ts','utf8')),'@/utils/geometry-location':{geometryLocation:()=>undefined},'@/utils/workspace-navigation':{},'@/utils/access-control':{}}
+const deps={vue:Vue,'vue-router':{useRoute:()=>({query:{}}),useRouter:()=>({push:async()=>{}})},'@/stores/user':{useUserStore:()=>({currentUser:{id:'1'},hasPermission:()=>true})},'@/api/governance-task':{getGovernanceTaskGeometry:async()=>({type:'FeatureCollection',features:[]})},'@/api/monitor':{monitorDetail:async()=>({taskNo:"ZRZY-001",name:"项目",monitorNodes:serverNodes,topicObjectId:rangeId}),monitorRange:async id=>({geometry:{type:'FeatureCollection',features:[{type:'Feature',geometry:{type:'Polygon',coordinates:[[[1,1],[2,1],[2,2],[1,1]]]},properties:{id}}]}}),updateMonitorNodes:async(_id,nodes)=>{saved=nodes}},'@/api/map-service':{listEnabledMapServices:async()=>[{id:'imagery-a',name:'监测正射1',dataType:'IMAGERY',regionCode:'320102',mapPeriod:'202611'},{id:'imagery-a2',name:'监测正射2',dataType:'IMAGERY',regionCode:'320102',mapPeriod:'202611'},{id:'imagery-b',name:'监测正射3',dataType:'IMAGERY',regionCode:'320103',mapPeriod:'202611'}]},'@/utils/geographic-topic':{topicRole:service=>service.dataType==='IMAGERY'?'imagery':'unconfigured'},'@/utils/topic-imagery':load(readFileSync('src/utils/topic-imagery.ts','utf8')),'@/utils/map-service-periods':{applyMapPeriodNames:items=>items,loadMapPeriodNames:async()=>new Map()},'@/utils/monitor-node-defaults':defaults,'@/utils/monitor-time':monitorTime,'@/utils/monitor-scene':load(readFileSync('src/utils/monitor-scene.ts','utf8')),'@/utils/geometry-location':{geometryLocation:()=>undefined},'@/utils/workspace-navigation':{},'@/utils/access-control':{}}
 deps['@/components/StatusConfirmDialog.vue']={default:{}}
+deps['@element-plus/icons-vue']={}
+deps['@/workspace-components/shared/WorkbenchRequiredMark.vue']={default:{}}
+deps['@/utils/location-coordinate']=load(readFileSync('src/utils/location-coordinate.ts','utf8'),{proj4:{default:(await import('proj4')).default}})
 for(const key of ['@/components/TaskRangeMap.vue','@/workspace-components/shared/WorkbenchHeader.vue','@/workspace-components/spot-identification/SpotLocationPanel.vue','@/workspace-components/spot-identification/SpotDateTimePicker.vue','./MonitorPhotos.vue'])deps[key]={default:{}}
-const source=readFileSync('src/workspace-components/land-supply/SupplyMonitoringWorkspace.vue','utf8').replace('</script>','defineExpose({nodes,original,geometry,load,save,error,imageryServices,imageryOptions,expandedImageryIds,imageryId,selectedImagery,chooseImagery,loadImagery,toggleImageryGroup,imageryLabel});\n</script>')
+const source=readFileSync('src/workspace-components/land-supply/SupplyMonitoringWorkspace.vue','utf8').replace('</script>','defineExpose({taskInfo,photoCount,addNode,nodes,original,geometry,load,save,error,imageryServices,imageryOptions,expandedImageryIds,imageryId,selectedImagery,chooseImagery,loadImagery,toggleImageryGroup,imageryLabel});\n</script>')
 assert.match(source, /叠加监管影像/, '监测工作台地图需要提供叠加监管影像入口')
 assert.doesNotMatch(source, /地块位置与边界/, '监测范围标题下不再显示辅助小字')
-assert.match(source, /grid-template-columns:minmax\(480px,1\.6fr\) minmax\(420px,1fr\)/, '监测地图在主布局中占据更宽的空间')
+assert.match(source.replace(/\s/g,''), /grid-template-columns:minmax\(480px,1\.6fr\)minmax\(420px,1fr\)/, '监测地图在主布局中占据更宽的空间')
 assert.match(source, /items\.filter\(item => topicRole\(item, \[\]\) === 'imagery'\)/, '影像选项只取影像地图服务')
 assert.match(source, /:imagery-service="selectedImagery"/, '选中的监管影像传给地图窗口叠加')
 assert.doesNotMatch(source, /位置信息|location-button/, '监测地图不再显示单独的位置信息按钮')
@@ -56,9 +59,14 @@ for(const [i,node] of vm.nodes.entries())node.time=`2026-0${i+1}-01T10:00${i%2?'
 await vm.save();assert.deepEqual(saved.map(n=>n.name),['立项前','施工中','验收','维护'])
 assert.deepEqual(saved.map(n=>n.nodeTime),['2026-01-01T10:00:00','2026-02-01T10:00:00','2026-03-01T10:00:00','2026-04-01T10:00:00'])
 assert.equal(monitorTime.monitorErrorMessage({response:{data:{msg:'时间格式错误'}}},'失败'),'时间格式错误')
-serverNodes=[{id:'9',nodeName:'已有节点',nodeTime:'2026-01-01T10:00:00',fetchStatus:'FETCHED'}]
+serverNodes=[{id:'9',nodeName:'已有节点',nodeTime:'2026-01-01T10:00:00',fetchStatus:'FETCHED',fetchCount:3}]
 await vm.load();assert.deepEqual(vm.nodes.map(n=>n.name),['已有节点'],'已有节点不能被默认节点覆盖')
 globalThis.window={confirm:()=>{throw new Error('相同时间不应提示照片重拉')}}
 vm.nodes[0].time='2026-01-01T10:00';await vm.save();assert.equal(saved[0].nodeTime,'2026-01-01T10:00:00')
 rangeId='monitor-range';await vm.load();assert.equal(vm.geometry.features[0].properties.id,'monitor-range','复垦工作台从关联监测范围获取边界')
+assert.equal(vm.taskInfo.taskNo,'ZRZY-001','摘要显示任务编号')
+assert.equal(vm.photoCount,3,'摘要显示已保存节点关联的照片总数')
+await vm.addNode()
+assert.equal(vm.nodes.length,2)
+assert.equal(vm.original.length,1,'新增草稿不得改变已保存的节点总数')
 app.unmount();console.log('PASS: reclamation defaults, editable dates, server persistence and existing-node preservation')

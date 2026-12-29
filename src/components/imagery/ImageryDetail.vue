@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { verifyServiceBoundary } from '@/utils/service-boundary'
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { imageryApi, type ImageRecord,type ImageSpot,type SpotResult } from '@/api/imagery'
 import { parseBoundary } from '@/utils/imagery-boundary'
 import PanelListPager from '@/components/PanelListPager.vue'
@@ -11,6 +12,12 @@ const boundary=computed(()=>{try{return parseBoundary(props.record.boundaryGeojs
 const loading=ref(false),result=shallowRef<SpotResult>(),spot=shallowRef<ImageSpot>(),page=ref(1)
 const kinds={ABNORMAL:'识别图斑',UPLOAD_FEATURE:'上传要素',TOPIC_OBJECT:'专题对象'}
 const controller=new AbortController()
+const syncStatus=ref('正在核对…')
+onMounted(async()=>{
+  if (!boundary.value) { syncStatus.value='影像边界缺失或格式异常'; return }
+  const issue=await verifyServiceBoundary(props.record.mapServiceId,boundary.value)
+  if (!controller.signal.aborted) syncStatus.value=issue || '与地图服务一致'
+})
 async function query(){
   loading.value=true
   try{
@@ -33,6 +40,7 @@ onBeforeUnmount(()=>controller.abort())
           <dt>覆盖面积</dt><dd>{{record.area==null?'—':Number(record.area).toLocaleString()+' ㎡'}}</dd>
           <dt>分辨率</dt><dd>{{record.gsd==null?'—':record.gsd+' 米/像素'}}</dd>
           <dt>地图服务</dt><dd>{{record.serviceType}} · {{record.mapServiceId??'未关联'}}</dd>
+          <dt>覆盖边界</dt><dd :class="{bad:syncStatus!=='与地图服务一致'}">{{ syncStatus }}</dd>
           <dt>服务地址</dt><dd>{{record.serviceUrl}}</dd>
           <dt>备注</dt><dd>{{record.remark||'—'}}</dd>
         </dl>
