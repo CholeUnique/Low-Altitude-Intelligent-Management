@@ -6,10 +6,16 @@ import proj4 from 'proj4'
 import {createRequire} from 'node:module'
 const require=createRequire(import.meta.url),module={exports:{}}
 new Function('require','module','exports',ts.transpileModule(fs.readFileSync('src/utils/georeferenced-model.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText)(id=>{assert.equal(id,'proj4');return proj4},module,module.exports)
-const {validateModelManifest,modelPoint,modelRings,modelCovers}=module.exports
+const {validateModelManifest,readModelManifest,validateModelGlb,modelPoint,modelRings,modelCovers}=module.exports
 const definition='+proj=tmerc +lat_0=0 +lon_0=120 +k=1 +x_0=500000 +y_0=0 +ellps=GRS80 +units=m +no_defs'
 const sample={version:1,kind:'textured-mesh',name:'test',sourceCrs:'EPSG:4549',sourceDefinition:definition,origin:[500000,0,0],bounds:[499900,-100,500100,100,0,30],models:[{url:'a.glb',vertices:3,triangles:1,bytes:100}],heightDatum:'unknown'}
 assert.equal(validateModelManifest(sample),sample);assert.deepEqual(modelPoint([120,0],sample),[0,31,0])
+assert.deepEqual(await readModelManifest(new Response(JSON.stringify(sample))),sample)
+await assert.rejects(()=>readModelManifest(new Response('<!doctype html><html>SPA fallback</html>',{headers:{'Content-Type':'text/html'}})),/资源未找到.*网页/)
+await assert.rejects(()=>readModelManifest(new Response('not found',{status:404})),/资源未找到.*404/)
+await assert.rejects(()=>readModelManifest(new Response('{broken json')),/清单格式无效/)
+assert.throws(()=>validateModelGlb(new TextEncoder().encode('<!doctype html><html></html>').buffer,28),/资源未找到.*网页/)
+assert.throws(()=>validateModelGlb(new ArrayBuffer(4),4),/文件格式无效/)
 assert(modelPoint([120,.001],sample)[2]<-110,'North maps to negative Three Z')
 assert(Math.abs(modelPoint([120.001,0],sample)[0]-111.31949)<.001,'Projected metres and false easting')
 assert.throws(()=>modelPoint([384000,3543000],sample),/经纬度/)
@@ -20,7 +26,8 @@ const shape={type:'MultiPolygon',coordinates:[[[[120,0],[120.0002,0],[120.0002,.
 assert.equal(rings.length,3);assert.equal(JSON.stringify(shape),before,'Stored geometry and polygon holes are immutable');assert(modelCovers(rings,sample))
 assert.equal(modelCovers(modelRings({type:'Polygon',coordinates:[[[119,32],[119.01,32],[119.01,32.01],[119,32]]]},sample),sample),false)
 const file='public/models/fuzimiao/manifest.json'
-if(fs.existsSync(file)){
+assert(fs.existsSync(file),'Bundled two-block demo manifest must be present after checkout/merge')
+{
  const m=JSON.parse(fs.readFileSync(file,'utf8'));validateModelManifest(m)
  assert.equal(m.sourceCrs,'EPSG:4549');assert.deepEqual(m.origin,[384000,3543000,0]);assert.equal(m.models.length,2)
  assert(m.center[0]>118.7&&m.center[0]<118.9&&m.center[1]>32&&m.center[1]<32.1,'Nanjing data, not previous Qinhu data')
@@ -30,7 +37,8 @@ if(fs.existsSync(file)){
  const parser=process.argv[2]?require('./osgb-parser-adapter.cjs').loadParser('release/osgb-tools/node_modules/osg-serializer-js'):null
  let totalVertices=0,totalTriangles=0,totalTextures=0
  for(const model of m.models){
-  const b=fs.readFileSync('public/models/fuzimiao/'+model.url);assert.equal(b.readUInt32LE(0),0x46546c67);assert.equal(b.readUInt32LE(4),2);assert.equal(b.readUInt32LE(8),b.length);assert.equal(b.length,model.bytes)
+  const b=fs.readFileSync('public/models/fuzimiao/'+model.url);validateModelGlb(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),model.bytes);assert.equal(b.readUInt32LE(0),0x46546c67);assert.equal(b.readUInt32LE(4),2);assert.equal(b.readUInt32LE(8),b.length);assert.equal(b.length,model.bytes)
+  assert.throws(()=>validateModelGlb(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),model.bytes+4),/清单不一致/)
   const jsonLength=b.readUInt32LE(12),gltf=JSON.parse(b.subarray(20,20+jsonLength).toString()),bin=b.subarray(28+jsonLength)
   assert.equal(gltf.buffers[0].byteLength,bin.length);assert.equal(gltf.images.length,model.textures);assert(gltf.images.every(i=>!i.uri&&i.mimeType==='image/jpeg'));assert(gltf.buffers.every(buf=>!buf.uri))
   const viewBytes=id=>{const v=gltf.bufferViews[id];assert(v.byteOffset+v.byteLength<=bin.length);return bin.subarray(v.byteOffset,v.byteOffset+v.byteLength)}

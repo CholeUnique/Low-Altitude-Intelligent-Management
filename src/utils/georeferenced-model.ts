@@ -14,6 +14,24 @@ export function validateModelManifest(value:unknown):TexturedModelManifest {
  proj4(m.sourceDefinition,'EPSG:4326',m.origin.slice(0,2))
  return m
 }
+const missingModelResource='三维模型资源未找到，请补齐模型文件后刷新。'
+/** SPA fallback may return index.html with HTTP 200 for an absent static file. */
+export async function readModelManifest(response:Response):Promise<TexturedModelManifest> {
+ if(!response.ok)throw Error(`${missingModelResource}（HTTP ${response.status}）`)
+ const text=await response.text()
+ if(/^\s*</.test(text))throw Error(`${missingModelResource}服务器返回了网页，而不是模型清单。`)
+ let value:unknown
+ try{value=JSON.parse(text)}catch{throw Error('三维模型清单格式无效，请重新同步模型文件。')}
+ return validateModelManifest(value)
+}
+export function validateModelGlb(data:ArrayBuffer,expectedBytes:number):void {
+ if(data.byteLength<12||new DataView(data).getUint32(0,true)!==0x46546c67){
+  if(/^\s*</.test(new TextDecoder().decode(data.slice(0,100))))throw Error(`${missingModelResource}服务器返回了网页，而不是模型文件。`)
+  throw Error('三维模型文件格式无效，请重新同步模型文件。')
+ }
+ const view=new DataView(data)
+ if(view.getUint32(4,true)!==2||view.getUint32(8,true)!==data.byteLength||data.byteLength!==expectedBytes)throw Error('模型块与清单不一致，请完整同步模型文件。')
+}
 /** OSG local XYZ → Three east/up/south. Geography is transformed only for display. */
 export function modelPoint(point:number[],m:TexturedModelManifest):[number,number,number] {
  if(!Number.isFinite(point[0])||!Number.isFinite(point[1])||Math.abs(point[0]!)>180||Math.abs(point[1]!)>90)throw Error('图斑坐标不是有效经纬度')

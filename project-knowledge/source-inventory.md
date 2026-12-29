@@ -4,18 +4,18 @@
 
 ## 扫描范围
 
-共 394 个 src 下 ts/vue/scss/css 文件，API 目录 34 个 TS 文件；辅助索引不表示全部逐行阅读。
+共 405 个 src 下 ts/vue/scss/css 文件，API 目录 35 个 TS 文件；辅助索引不表示全部逐行阅读。
 
 | 范围 | 扫描文件数 |
 | --- | --- |
 | `src/views/` | 24 |
-| `src/api/` | 34 |
+| `src/api/` | 35 |
 | `src/stores/` | 4 |
 | `src/composables/` | 6 |
 | `src/workspace/config/` | 15 |
-| `src/workspace-components/` | 76 |
-| `src/components/` | 80 |
-| `src/utils/` | 110 |
+| `src/workspace-components/` | 77 |
+| `src/components/` | 85 |
+| `src/utils/` | 114 |
 | `src/workers/` | 1 |
 
 ## 直接依赖：声明与解析版本
@@ -24,7 +24,7 @@ package.json 为声明范围，package-lock.json 为根安装位置解析版本�
 
 | 依赖 | 声明范围 | 根解析版本 | src 导入证据（最多四项） | 配置/声明命中 |
 | --- | --- | --- | --- | --- |
-| `@element-plus/icons-vue` | `^2.3.2` | `2.3.2` | [src/components/DashboardMap.vue](../src/components/DashboardMap.vue)<br>[src/components/FilterDateRange.vue](../src/components/FilterDateRange.vue)<br>[src/components/PanelCollapseToggle.vue](../src/components/PanelCollapseToggle.vue)<br>[src/components/RegionStepSelect.vue](../src/components/RegionStepSelect.vue)<br>另 23 处源码导入命中 | [package.json](../package.json) |
+| `@element-plus/icons-vue` | `^2.3.2` | `2.3.2` | [src/components/DashboardMap.vue](../src/components/DashboardMap.vue)<br>[src/components/FilterDateRange.vue](../src/components/FilterDateRange.vue)<br>[src/components/PanelCollapseToggle.vue](../src/components/PanelCollapseToggle.vue)<br>[src/components/RegionStepSelect.vue](../src/components/RegionStepSelect.vue)<br>另 25 处源码导入命中 | [package.json](../package.json) |
 | `@mapbox/shp-write` | `^0.4.3` | `0.4.3` | [src/utils/map-drawing.ts](../src/utils/map-drawing.ts)<br>[src/utils/review-geotiff.ts](../src/utils/review-geotiff.ts) | [package.json](../package.json) |
 | `@terraformer/arcgis` | `^2.2.2` | `2.2.2` | [src/utils/farmland-region-filter.ts](../src/utils/farmland-region-filter.ts)<br>[src/utils/map-service-layer.ts](../src/utils/map-service-layer.ts)<br>[src/utils/map-township-labels.ts](../src/utils/map-township-labels.ts)<br>[src/utils/region-clip-layer.ts](../src/utils/region-clip-layer.ts)<br>另 3 处源码导入命中 | [package.json](../package.json) |
 | `@types/qrcode` | `^1.5.6` | `1.5.6` | 未检出直接源码导入；类型/构建工具另见配置 | [package.json](../package.json) |
@@ -34,13 +34,14 @@ package.json 为声明范围，package-lock.json 为根安装位置解析版本�
 | `geotiff` | `^3.0.5` | `3.0.5` | [src/utils/image-georeference.ts](../src/utils/image-georeference.ts)<br>[src/utils/review-geotiff.ts](../src/utils/review-geotiff.ts) | [package.json](../package.json) |
 | `jsencrypt` | `^3.5.4` | `3.5.4` | [src/utils/authCrypto.ts](../src/utils/authCrypto.ts) | [package.json](../package.json) |
 | `jszip` | `^3.10.1` | `3.10.2` | [src/utils/map-drawing.ts](../src/utils/map-drawing.ts) | [package.json](../package.json) |
-| `leaflet` | `^1.9.4` | `1.9.4` | [src/components/DashboardMap.vue](../src/components/DashboardMap.vue)<br>[src/components/FacilityLedgerMap.vue](../src/components/FacilityLedgerMap.vue)<br>[src/components/OverviewMapScale.vue](../src/components/OverviewMapScale.vue)<br>[src/components/TaskRangeMap.vue](../src/components/TaskRangeMap.vue)<br>另 27 处源码导入命中 | [vite.config.ts](../vite.config.ts)、[package.json](../package.json) |
+| `leaflet` | `^1.9.4` | `1.9.4` | [src/components/DashboardMap.vue](../src/components/DashboardMap.vue)<br>[src/components/FacilityLedgerMap.vue](../src/components/FacilityLedgerMap.vue)<br>[src/components/OverviewMapScale.vue](../src/components/OverviewMapScale.vue)<br>[src/components/TaskRangeMap.vue](../src/components/TaskRangeMap.vue)<br>另 30 处源码导入命中 | [vite.config.ts](../vite.config.ts)、[package.json](../package.json) |
 | `pinia` | `^3.0.3` | `3.0.4` | [src/main.ts](../src/main.ts)<br>[src/stores/farmland-comparison.ts](../src/stores/farmland-comparison.ts)<br>[src/stores/geographic-topics.ts](../src/stores/geographic-topics.ts)<br>[src/stores/land-supervision.ts](../src/stores/land-supervision.ts)<br>另 2 处源码导入命中 | [package.json](../package.json) |
+| `polygon-clipping` | `^0.15.7` | `0.15.7` | [src/utils/area-evolution.ts](../src/utils/area-evolution.ts)<br>[src/utils/imagery-boundary.ts](../src/utils/imagery-boundary.ts) | [package.json](../package.json) |
 | `proj4` | `^2.22.0` | `2.22.0` | [src/utils/collection-photo-map.ts](../src/utils/collection-photo-map.ts)<br>[src/utils/georeferenced-model.ts](../src/utils/georeferenced-model.ts)<br>[src/utils/image-georeference.ts](../src/utils/image-georeference.ts)<br>[src/utils/land-shp-coordinate.ts](../src/utils/land-shp-coordinate.ts)<br>另 5 处源码导入命中 | [package.json](../package.json) |
 | `qrcode` | `^1.5.4` | `1.5.4` | 未检出直接源码导入；类型/构建工具另见配置 | [package.json](../package.json) |
 | `shpjs` | `^6.2.0` | `6.2.0` | [src/utils/topic-upload.ts](../src/utils/topic-upload.ts) | [package.json](../package.json) |
 | `three` | `^0.181.2` | `0.181.2` | [src/components/land-supervision/LandMeshModelView.vue](../src/components/land-supervision/LandMeshModelView.vue)<br>[src/components/land-supervision/LandPointCloudView.vue](../src/components/land-supervision/LandPointCloudView.vue)<br>[src/utils/drone-model-marker.ts](../src/utils/drone-model-marker.ts) | [package.json](../package.json) |
-| `vue` | `^3.5.21` | `3.5.42` | [src/App.vue](../src/App.vue)<br>[src/components/AdminResourceManagementPanel.vue](../src/components/AdminResourceManagementPanel.vue)<br>[src/components/BusinessTrendChart.vue](../src/components/BusinessTrendChart.vue)<br>[src/components/ContinuousScrollList.vue](../src/components/ContinuousScrollList.vue)<br>另 160 处源码导入命中 | [vite.config.ts](../vite.config.ts)、[tsconfig.app.json](../tsconfig.app.json)、[package.json](../package.json) |
+| `vue` | `^3.5.21` | `3.5.42` | [src/App.vue](../src/App.vue)<br>[src/components/AdminResourceManagementPanel.vue](../src/components/AdminResourceManagementPanel.vue)<br>[src/components/BusinessTrendChart.vue](../src/components/BusinessTrendChart.vue)<br>[src/components/ContinuousScrollList.vue](../src/components/ContinuousScrollList.vue)<br>另 165 处源码导入命中 | [vite.config.ts](../vite.config.ts)、[tsconfig.app.json](../tsconfig.app.json)、[package.json](../package.json) |
 | `vue-router` | `^4.5.1` | `4.6.4` | [src/App.vue](../src/App.vue)<br>[src/components/DashboardTopicOverview.vue](../src/components/DashboardTopicOverview.vue)<br>[src/components/OrganizationSwitcher.vue](../src/components/OrganizationSwitcher.vue)<br>[src/components/PrimaryHeader.vue](../src/components/PrimaryHeader.vue)<br>另 30 处源码导入命中 | [package.json](../package.json) |
 | `@types/leaflet` | `^1.9.20` | `1.9.22` | 未检出直接源码导入；类型/构建工具另见配置 | [package.json](../package.json) |
 | `@types/node` | `^24.3.0` | `24.13.3` | 未检出直接源码导入；类型/构建工具另见配置 | [package.json](../package.json) |
@@ -113,6 +114,7 @@ package.json 为声明范围，package-lock.json 为根安装位置解析版本�
 - [src/api/governance-result.ts](../src/api/governance-result.ts)
 - [src/api/governance-task.ts](../src/api/governance-task.ts)
 - [src/api/grid-dispatch-users.ts](../src/api/grid-dispatch-users.ts)
+- [src/api/imagery.ts](../src/api/imagery.ts)
 - [src/api/land-recognition.ts](../src/api/land-recognition.ts)
 - [src/api/land-shp-upload.ts](../src/api/land-shp-upload.ts)
 - [src/api/land-supervision.ts](../src/api/land-supervision.ts)

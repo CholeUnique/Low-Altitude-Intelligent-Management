@@ -185,6 +185,14 @@
 | `getGovernanceTaskGeometry` | `POST` `/v1/biz/task/geometry/geojson` | `taskId: string, resultId?: string, includeAbnormalPoints = true, deptId?: string` | `{ bizTaskId: taskId, deptId, resultId, includeAbnormalPoints, }` | `unknown` | [src/components/NewTaskDialog.vue](../src/components/NewTaskDialog.vue)<br>[src/views/DashboardView.vue](../src/views/DashboardView.vue)<br>[src/views/SceneTaskMapView.vue](../src/views/SceneTaskMapView.vue)<br>[src/views/TaskDetailView.vue](../src/views/TaskDetailView.vue)<br>[src/views/TaskListsView.vue](../src/views/TaskListsView.vue)<br>[src/workspace-components/farmland-facilities/FarmlandFacilitiesWorkspace.vue](../src/workspace-components/farmland-facilities/FarmlandFacilitiesWorkspace.vue)<br>[src/workspace-components/land-supply/SupplyMonitoringWorkspace.vue](../src/workspace-components/land-supply/SupplyMonitoringWorkspace.vue)<br>[src/workspace-components/shared/WorkspaceToolBall.vue](../src/workspace-components/shared/WorkspaceToolBall.vue)<br>[src/workspace-components/shared/use-backend-task.ts](../src/workspace-components/shared/use-backend-task.ts) |
 | `getTaskAbnormalPage` | `POST` `/v1/biz/task/abnormal/page` | `query: TaskAbnormalPageQuery` | `query` | `{ records?: BizAbnormalDto[] total?: number &#124; string pageNum?: number pageSize?: number }` | [src/components/NewTaskDialog.vue](../src/components/NewTaskDialog.vue)<br>[src/views/TaskDetailView.vue](../src/views/TaskDetailView.vue)<br>[src/workspace-components/shared/use-backend-task.ts](../src/workspace-components/shared/use-backend-task.ts)<br>[src/workspace-components/spot-identification/GeneralSpotReviewPanel.vue](../src/workspace-components/spot-identification/GeneralSpotReviewPanel.vue)<br>[src/workspace-components/spot-identification/SpotIdentificationPanel.vue](../src/workspace-components/spot-identification/SpotIdentificationPanel.vue) |
 
+## imagery
+
+源码：[src/api/imagery.ts](../src/api/imagery.ts)。仅为静态请求点；导入证据不是调用成功证据。
+
+| 请求函数/封装 | 方法与地址表达式 | 参数来源（函数签名） | 请求体/选项表达式 | 响应类型线索 | 直接导入方/状态 |
+| --- | --- | --- | --- | --- | --- |
+| `post`（内部） | `POST` `'/v1/imagery/'+path` | `path:string, body:object, signal?:AbortSignal, timeout=30000` | `body`<br>选项 `{signal,timeout}` | `T` | 内部函数；在同文件追踪上层导出 |
+
 ## land-recognition
 
 源码：[src/api/land-recognition.ts](../src/api/land-recognition.ts)。仅为静态请求点；导入证据不是调用成功证据。
@@ -243,7 +251,7 @@
 | 请求函数/封装 | 方法与地址表达式 | 参数来源（函数签名） | 请求体/选项表达式 | 响应类型线索 | 直接导入方/状态 |
 | --- | --- | --- | --- | --- | --- |
 | `getMapServiceRegionTree` | `POST` `/v1/map/service/region/tree` | `query: { deptId?: string &#124; number; dataType?: string; status?: 0 &#124; 1 } = {}` | `query` | `MapServiceRegionGroup[]` | [src/components/DashboardMap.vue](../src/components/DashboardMap.vue) |
-| `getMapServiceTypeOptions` | `POST` `/v1/map/service/type/options` | `无` | `{}` | `MapServiceTypeOptions` | [src/components/MapServiceManagementPanel.vue](../src/components/MapServiceManagementPanel.vue) |
+| `getMapServiceTypeOptions` | `POST` `/v1/map/service/type/options` | `无` | `{}` | `MapServiceTypeOptions` | [src/components/MapServiceManagementPanel.vue](../src/components/MapServiceManagementPanel.vue)<br>[src/components/imagery/ImageryEditor.vue](../src/components/imagery/ImageryEditor.vue) |
 | `listMapServices` | `POST` `/v1/map/service/list` | `query: MapServiceListQuery = {}` | `query` | `MapServiceItem[]` | [src/components/MapServiceManagementPanel.vue](../src/components/MapServiceManagementPanel.vue) |
 | `getMapServiceDetail` | `POST` `/v1/map/service/detail` | `id: string &#124; number` | `{ id }` | `MapServiceItem` | [src/components/MapServiceManagementPanel.vue](../src/components/MapServiceManagementPanel.vue) |
 | `addMapService` | `POST` `/v1/map/service/add` | `input: MapServiceCreateInput` | `input` | `MapServiceItem` | [src/components/MapServiceManagementPanel.vue](../src/components/MapServiceManagementPanel.vue) |
@@ -494,6 +502,14 @@
 | --- | --- | --- | --- | --- | --- |
 | `readModel`（内部） | `FETCH（选项见源码）` `droneModelUrl` | `无` | `无` | `未显式声明，见响应转换` | 内部函数；在同文件追踪上层导出 |
 
+## evolution-tile
+
+源码：[src/utils/evolution-tile.ts](../src/utils/evolution-tile.ts)。仅为静态请求点；导入证据不是调用成功证据。
+
+| 请求函数/封装 | 方法与地址表达式 | 参数来源（函数签名） | 请求体/选项表达式 | 响应类型线索 | 直接导入方/状态 |
+| --- | --- | --- | --- | --- | --- |
+| `sampleTile`（内部） | `FETCH（选项见源码）` `url` | `url:string, x:number, y:number, signal:AbortSignal, allowDirect:boolean` | `{signal}` | `未显式声明，见响应转换` | 内部函数；在同文件追踪上层导出 |
+
 ## map-service-layer
 
 源码：[src/utils/map-service-layer.ts](../src/utils/map-service-layer.ts)。仅为静态请求点；导入证据不是调用成功证据。
@@ -503,6 +519,7 @@
 | `loadArcGisJson`（内部） | `FETCH（选项见源码）` `serviceParameters(url, new URLSearchParams({ f: 'json' }), ['callback'])` | `url: string` | `{ signal: controller.signal }` | `Promise<T>` | 内部函数；在同文件追踪上层导出 |
 | `loadTileMapMetadata`（内部） | `FETCH（选项见源码）` `metadataUrl` | `template: string` | `{ signal: controller.signal }` | `Promise<ServiceRemarkConfig>` | 内部函数；在同文件追踪上层导出 |
 | `drainRenderQueue`（内部） | `FETCH（选项见源码）` `job.url` | `无` | `{method:'POST',body:job.parameters,signal:job.controller.signal}` | `未显式声明，见响应转换` | 内部函数；在同文件追踪上层导出 |
+| `fetchLocalTile`（内部） | `FETCH（选项见源码）` `url` | `url: string, signal: AbortSignal` | `{ signal, redirect: 'error', mode: 'same-origin', headers: token ? { Authorization: 'Bearer ' + token } : {} }` | `未显式声明，见响应转换` | 内部函数；在同文件追踪上层导出 |
 | `loadOgcCapabilities`（内部） | `FETCH（选项见源码）` `address` | `url: string, protocol: 'WMS' &#124; 'WMTS'` | `{ signal: controller.signal }` | `未显式声明，见响应转换` | 内部函数；在同文件追踪上层导出 |
 | `probeMapService` | `FETCH（选项见源码）` `sample` | `service: MapServiceItem` | `{ signal: controller.signal }` | `Promise<void>` | [src/components/DashboardMap.vue](../src/components/DashboardMap.vue) |
 | `queryArcGis`（内部） | `FETCH（选项见源码）` `url` | `url: string, parameters: URLSearchParams, signal?:AbortSignal` | `{ method: 'POST', body: parameters,signal }` | `Promise<ArcGisQueryResponse>` | 内部函数；在同文件追踪上层导出 |

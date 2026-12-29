@@ -3,7 +3,7 @@ import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {Scene,PerspectiveCamera,WebGLRenderer,Color,Group,Box3,Vector3,BufferGeometry,Line,LineSegments,LineBasicMaterial,SRGBColorSpace,type Mesh,type Material,type Texture} from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
-import {validateModelManifest,modelRings,modelCovers,type TexturedModelManifest} from '@/utils/georeferenced-model'
+import {readModelManifest,validateModelGlb,modelRings,modelCovers,type TexturedModelManifest} from '@/utils/georeferenced-model'
 import type {LandGeometry} from '@/types/land-supervision'
 const props=withDefaults(defineProps<{geometry?:LandGeometry;manifestUrl?:string}>(),{manifestUrl:'/models/fuzimiao/manifest.json'})
 const host=ref<HTMLElement>(),manifest=ref<TexturedModelManifest>(),error=ref(''),loading=ref(true),loaded=ref(0)
@@ -41,12 +41,12 @@ onMounted(async()=>{
   renderer=new WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.outputColorSpace=SRGBColorSpace;scene.background=new Color('#092331');scene.add(models,boundary);host.value!.appendChild(renderer.domElement)
   controls=new OrbitControls(camera,renderer.domElement);controls.minDistance=3;controls.maxDistance=10000;controls.maxPolarAngle=Math.PI*.49;controls.addEventListener('change',render)
   resize=new ResizeObserver(resizeView);resize.observe(host.value!);resizeView()
-  const response=await fetch(props.manifestUrl,{signal:controller.signal});if(!response.ok)throw Error('南京夫子庙模型未准备好，请先运行本地OSGB转换脚本')
-  const m=validateModelManifest(await response.json());if(disposed)return;manifest.value=m
+  const response=await fetch(props.manifestUrl,{signal:controller.signal})
+  const m=await readModelManifest(response);if(disposed)return;manifest.value=m
   const loader=new GLTFLoader()
   for(const part of m.models){
    const url=new URL(part.url,new URL(props.manifestUrl,location.href)),res=await fetch(url,{signal:controller.signal});if(!res.ok)throw Error(`模型块读取失败（${res.status}）`)
-   const data=await res.arrayBuffer();if(data.byteLength!==part.bytes)throw Error('模型块长度与清单不一致，请重新转换')
+   const data=await res.arrayBuffer();validateModelGlb(data,part.bytes)
    if(disposed)return
    const gltf=await loader.parseAsync(data,new URL('.',url).href)
    if(disposed){disposeGroup(gltf.scene);return}

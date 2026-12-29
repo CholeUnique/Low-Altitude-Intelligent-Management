@@ -40,7 +40,7 @@
 
 ## 从功能找实现
 
-三维当前入口为 `src/components/land-supervision/LandMeshModelView.vue`，配合 `src/utils/georeferenced-model.ts`、`scripts/prepare-local-osgb.mjs`、`scripts/osgb-parser-adapter.cjs` 及 `scripts/osgb-model.test.mjs`。南京两个模型包位于Git忽略的public/models/fuzimiao，详见[OSGB准备](../docs/osgb-model-preview.md)。旧 `LandPointCloudView.vue`、pointcloud-coordinates.ts及LAS脚本保留实验追溯，已退出默认入口。
+三维当前入口为 `src/components/land-supervision/LandMeshModelView.vue`，配合 `src/utils/georeferenced-model.ts`（坐标、清单及GLB校验）、`scripts/prepare-local-osgb.mjs`、`scripts/osgb-parser-adapter.cjs` 及 `scripts/osgb-model.test.mjs`。public/models/fuzimiao中的清单和两个小GLB随代码提交，详见[OSGB准备](../docs/osgb-model-preview.md)。旧 `LandPointCloudView.vue`、pointcloud-coordinates.ts及LAS脚本保留实验追溯，已退出默认入口。
 
 | 功能 | 优先定位的文件/符号 | 后续跟踪 |
 | --- | --- | --- |

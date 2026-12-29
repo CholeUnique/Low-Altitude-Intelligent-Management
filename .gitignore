@@ -12,7 +12,6 @@ dist
 dist-ssr
 release/
 public/pointcloud/qinhu/
-public/models/fuzimiao/
 *.local
 
 # Editor directories and files

@@ -43,7 +43,13 @@ node scripts/prepare-local-osgb.mjs 'D:/DATA/倾斜/夫子庙景区倾斜/夫子
 
 输出 `public/models/fuzimiao/manifest.json` 及两个GLB。清单version=1、kind=textured-mesh，包括name、sourceCrs、sourceDefinition、origin、bounds、models及heightDatum；bounds依次为minE/minN/maxE/maxN/minH/maxH，models描述文件名、字节数、顶点/三角形数。组件manifestUrl支持换清单，但本次最多两块，未开发全景区LOD调度。不同坐标系/模型版本先核实并扩展转换器，不能只改EPSG字符串。
 
-原始OSGB/metadata只读；生成目录Git忽略，换电脑或部署需另行生成/复制。Vite在将来明确要求打包时会将public资源带入产物。旧LAS测试资源还在本机，但已退出页面默认入口，说明见[上一轮点云测试](pointcloud-model-preview.md)。没有新建点云/模型后端接口。
+原始OSGB/metadata只读。南京这两个小测试块现在随仓库交付：public/models/fuzimiao中的manifest.json和两个GLB共约2.08MB，已移除该目录的Git忽略规则；提交时三个文件须与代码一起提交，换分支或换电脑无需重新转换。未来全量景区数据仍应独立发布，不把整个OSGB目录纳入源码。Vite在将来明确要求打包时会将public资源带入产物。旧LAS测试资源仍为本机实验，说明见[上一轮点云测试](pointcloud-model-preview.md)。没有新建模型后端接口。
+
+## 合并后清单缺失排查
+
+旧版本将上述目录加入.gitignore，合并只带代码而没有资源。缺少manifest.json时，SPA服务器可能以HTTP 200返回index.html；直接response.json便报Unexpected token '<'。这是静态模型文件缺失，不是业务接口或图斑坐标异常。
+
+当前readModelManifest检查HTTP状态、HTML回退和JSON有效性，缺资源时显示明确提示；validateModelGlb还检查GLB文件头、版本、声明长度和清单字节数。scripts/osgb-model.test.mjs已要求测试包必须存在，不再在缺文件时跳过实际资源校验。合并/部署需核对清单与它引用的两个GLB均能通过静态路径读取。
 
 ## 演示任务与实际验证
 
@@ -59,4 +65,4 @@ npm run type-check
 npm run test:land-supervision
 ```
 
-OSGB测试比较全部源顶点与GLB顶点的轴向、UV的V转换及内嵌JPEG逐字节一致，核对索引/分块字节数和纹理数；另覆盖经纬度有效性、24米边长数学往返、多面/洞保持、范围外检查与非法清单。省略数据目录参数时不读取原始OSGB；生成包不存在时只做纯坐标/清单检查。生产打包与部署未执行。
+OSGB测试比较全部源顶点与GLB顶点的轴向、UV的V转换及内嵌JPEG逐字节一致，核对索引/分块字节数和纹理数；另覆盖经纬度有效性、24米边长数学往返、多面/洞保持、范围外检查、非法清单，以及HTTP 200 HTML回退、404、损坏JSON/GLB和资源缺失。省略数据目录参数时不读取原始OSGB，但仍必须校验仓库内三个测试资源。生产打包与部署未执行。

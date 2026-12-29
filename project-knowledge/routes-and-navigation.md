@@ -31,7 +31,7 @@
 | `algorithms` | `/algorithms` | `AlgorithmRepositoryView.vue` | 独立算法目录，也可嵌入 | `algorithm-analysis` |
 | 后台默认 | `/account-management` | → name `account-management`, section `profile` | 保留 query | 登录 |
 | `account-scene-abnormal-types` | `/account-management/scenes/:sceneId/abnormal-types` | `AccountManagementView.vue` | 场景异常类型；隐藏主 header | 按 scenes 后台权限 |
-| `account-management` | `/account-management/:section(profile\|users\|departments\|scenes\|permissions\|tasks\|spots\|metadata\|map-services\|logs)` | 同上 | `section`，`returnTo`；隐藏主 header | profile 为登录用户，其余见角色规则 |
+| `account-management` | `/account-management/:section(profile\|users\|departments\|scenes\|permissions\|tasks\|spots\|metadata\|map-services\|imagery\|logs)` | 同上 | `section`，`returnTo`；隐藏主 header | profile 为登录用户，其余见角色规则 |
 | 未知路径 | `/:pathMatch(.*)*` | → `/dashboard` | 没有独立404 | 总览权限 |
 
 ## 菜单与组件分发
