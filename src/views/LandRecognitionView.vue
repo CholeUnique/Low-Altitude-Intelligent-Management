@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useMapFullscreen } from '@/composables/useMapFullscreen'
 import { useFillPage } from '@/composables/useFillPage'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getTaskWorkflow, type TaskWorkflow } from '@/api/task-workflow'
 import { myTaskWorkState } from '@/utils/task-workflow-state'
@@ -36,8 +36,11 @@ import { LAND_WARNING_SCENE, type LandSceneCode, type LandGeometry } from '@/typ
 import '@/styles/land-supervision.scss'
 import '@/styles/land-recognition.scss'
 
+const LandMeshModelView=defineAsyncComponent(()=>import('@/components/land-supervision/LandMeshModelView.vue'))
+const threeDimensional=ref(false)
 const props=defineProps<{sceneCode:LandSceneCode}>()
 const user=useUserStore(),store=useLandSupervisionStore(),router=useRouter()
+watch(()=>[props.sceneCode,user.activeDeptId],()=>{threeDimensional.value=false})
 const imageryRoot = ref<HTMLElement>()
 const imageryGroup = { root: imageryRoot, ...useMapFullscreen(imageryRoot) }
 const uploadOpen=ref(false),deleteOpen=ref(false)
@@ -182,6 +185,7 @@ function start(kind:'plot'|'region'){
   if(busy.value||!warning.value||kind!=='plot')return
   error.value='';message.value=''
   if(uncertain.value){error.value='上次保存结果尚未确认，请先刷新图斑列表核对已保存图斑。';return}
+  threeDimensional.value=false
   imageryDialog.value=true
 }
 function confirmImagery(before:string,after:string){
@@ -267,6 +271,7 @@ function editBoundary(){
   if(!canEditActive.value||!active.value||busy.value||drawing.value||creatingSpot.value||uncertain.value)return
   if(!Number.isInteger(active.value.version)){error.value='图斑缺少版本号，请刷新后重试。';return}
   const shape=landPolygons(active.value.boundaryGeoJson);if(!shape){error.value='当前图斑没有有效边界。';return}
+  threeDimensional.value=false
   editingId.value=active.value.id;editingSource.value={...active.value};draft.value=JSON.parse(JSON.stringify(shape));focus.value=shape
   title.value=active.value.title;description.value=active.value.description;abnormalType.value=active.value.abnormalType;foundTime.value=active.value.foundTime||''
   message.value='可拖动顶点或重绘边界，保存后更新图斑。'
@@ -310,8 +315,10 @@ onBeforeUnmount(()=>{alive=false;version++;detailVersion++})
           <button v-if="warning" class="primary" :disabled="busy||creatingSpot||drawing||Boolean(draft)||!canWrite||uncertain" @click="start('plot')"><Plus/>新增违法违规用地任务</button>
           <button :disabled="busy||creatingSpot||drawing||Boolean(draft)||!canWrite" @click="uploadOpen=true"><Upload/>上传{{ warning?'疑似':'已确认' }}图斑</button>
           <button :disabled="loading||busy||!!draft||drawing||creatingSpot" @click="loadPage()"><Refresh/>刷新</button>
+          <button v-if="warning" :aria-pressed="threeDimensional" :disabled="busy||creatingSpot||drawing||Boolean(draft)" @click="threeDimensional=!threeDimensional">{{ threeDimensional?'切换二维影像':'三维模型' }}</button>
         </nav>
-        <div ref="imageryRoot" class="land-recognition-maps" :class="{ 'imagery-fullscreen': imageryGroup.fullscreen.value }">
+        <LandMeshModelView v-if="threeDimensional" :geometry="geometry"/>
+        <div v-show="!threeDimensional" ref="imageryRoot" class="land-recognition-maps" :class="{ 'imagery-fullscreen': imageryGroup.fullscreen.value }">
           <RecognitionMapWindow v-for="side in ['before','after']" :key="side"
             :group="imageryGroup" :hide-fullscreen="side === 'before'"
             :label="side === 'before' ? '前期影像' : '后期影像'" :services="services"

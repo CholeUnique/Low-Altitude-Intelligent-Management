@@ -1,6 +1,8 @@
 # Low-Altitude-Intelligent-Management
 # 低空智慧服务 Web 端项目总览
 
+> 当前代码维护入口：[项目代码知识库](project-knowledge/README.md)。新任务按 [AGENTS.md](AGENTS.md) 阅读交接、知识库并执行项目Skills。下文保留产品说明及历史规划，其中Mock登录、部分路由/工作流和部署描述与当前实现存在差异；已核对结论见 [已知差异](project-knowledge/known-issues.md)，不把旧规划当作已完成能力。
+
 > 本文用于快速理解项目定位、页面关系、业务流程、权限边界和接口接入方式。  
 > 适合作为 README / 项目说明 / 新成员 onboarding 文档。
 
