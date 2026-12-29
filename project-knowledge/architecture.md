@@ -38,6 +38,8 @@ flowchart TD
 
 ## 边界与变更影响
 
+预警分析三维测试采用Leaflet二维与异步Three.js画布切换；当前OSGB本地转GLB，按metadata投影和原点将业务GeoJSON转到同一局部米坐标，原几何不变。无图斑高程时只作平面边界围栏。静态模型包与业务后端分离，不新增store或替换全局地图引擎。详见[南京OSGB专项](../docs/osgb-model-preview.md)；旧LAS实验不再是默认入口。
+
 | 边界 | 当前实现及维护要求 |
 | --- | --- |
 | 展示组织与后端部门 | `OrganizationId` 只有两个业务入口；真实部门 ID 来自接口，不能硬编码组织对应主键 |

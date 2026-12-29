@@ -1,5 +1,9 @@
 # 专题、地图服务与空间分析
 
+## 本地三维模型测试
+
+用地预警分析管理当前使用异步 `LandMeshModelView.vue` 显示南京夫子庙两个OSGB转换后的纹理GLB，原Leaflet二维影像保留。源EPSG:4549及SRSOrigin、离线转换/清单、边界与验证见[OSGB专项](../../docs/osgb-model-preview.md)。这不是全平台三维GIS或全景区LOD服务。上一轮LAS实验组件保留但不在默认页面入口；缺少图斑高程时只作平面边界标示。
+
 ## 入口与作用
 
 从 `/recognition/topics?topic=...` 进入，要求专题菜单权限及自然资源/农业部门。`RecognitionCenterView` 将普通专题交给 `GeographicTopicsView.vue`；用地、林业、监测与设施另走专属页面，不能在普通专题内寻找全部业务。用户选择服务图层、行政区、属性和显示方式，上传/绘制范围并提交空间分析，输出图层、属性、统计和导出数据；行政区、面积和业务口径以服务字段和后端结果为准。

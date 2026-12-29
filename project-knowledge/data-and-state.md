@@ -49,6 +49,8 @@
 
 ## 转换与一致性
 
+当前 `LandMeshModelView.vue` 仅保存南京模型清单和最多两个GLB的局部状态，不写业务几何或浏览器持久缓存；切回二维取消fetch，释放纹理、GPU几何、控制器和观察器。清单定义源投影和原点，详见[OSGB专项](../docs/osgb-model-preview.md)。旧 `LandPointCloudView.vue` 的概览/8分块逻辑保留实验追溯，不是当前页面默认状态。
+
 - API `normalize*` 与 adapter 负责字符串 ID、可选值及显示模型。兼容别名不是长期字段合同。
 - 用地前端 sceneId 与后端 sceneCode 通过 `registry/resolveWorkspaceSceneId` 和专题工具映射，多个外部码可能归一；监测场景要保留原始码分区。
 - GeoJSON 经纬度一般按 `[longitude, latitude]`，Leaflet LatLng 常用 `[latitude, longitude]`。工作台显示 CGCS2000/EPSG:4490 经 `location-coordinate`，导航使用原始经纬度；投影米坐标不能直接入 Leaflet。

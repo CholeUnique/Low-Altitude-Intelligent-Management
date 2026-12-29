@@ -55,6 +55,8 @@
 
 ## 守卫与权限顺序
 
+预警分析管理原路由内提供三维模型切换，当前默认南京夫子庙两个OSGB纹理块，没有新增路由；仍受当前部门/专题权限约束。查询参数及操作见[OSGB测试](../docs/osgb-model-preview.md)。
+
 1. 清除历史 `auth_mode=mock` 会话，改为 real。无 token 的非公开路由去 `/login?redirect=...`。
 2. 登录后 `ensureMenuPermissions`；ADMIN 菜单全开，普通/部门管理员按当前部门返回的菜单 code/name 别名匹配。
 3. 专题检查自然资源/农业部门和 topic 类型，部分后端 sceneCode 别名规范化。

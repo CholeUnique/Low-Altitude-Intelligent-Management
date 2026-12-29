@@ -13,7 +13,7 @@
 | Sass | 版本见索引 | SCSS 及全局系统样式 | `styles/index.scss`、`styles/system.scss`，非独立业务库 |
 | Leaflet / 天地图 | Leaflet `^1.9.4` → `1.9.4` | 总览、专题、范围、轨迹、照片地图；天地图底图/逆地理 | 多个 Map 组件；`VITE_TIANDITU_TOKEN` 名称见开发指南 |
 | ECharts | `^6.1.0` → `6.1.0` | `BusinessTrendChart`、`DomainProgressChart`、`TaskOverviewView` | Vite 图表独立 chunk，其他总览视觉也使用模板/CSS |
-| Three.js | `^0.181.2` → `0.181.2` | `utils/drone-model-marker.ts` 地图无人机模型 | 不能据此推定整个平台使用三维 GIS |
+| Three.js | `^0.181.2` → `0.181.2` | `utils/drone-model-marker.ts` 地图无人机模型；`LandMeshModelView.vue` OSGB转GLB纹理预览；旧LAS实验保留 | 不能据此推定整个平台使用三维 GIS |
 | proj4 / shpjs / @terraformer/arcgis | 见索引 | 坐标投影、Shapefile、ArcGIS/GeoJSON 互转 | `topic-upload.ts`、`map-service-layer.ts`、`location-coordinate.ts` 等 |
 | geotiff / @mapbox/shp-write / jszip | 见索引 | 地理影像处理、绘制范围/复核结果导出 | `review-geotiff.ts`、`image-georeference.ts`、`map-drawing.ts` |
 | jsencrypt | `^3.5.4` → `3.5.4` | 登录密码使用服务端公钥加密 | `utils/authCrypto.ts`；这里只记录现有功能，不评估密码学强度 |

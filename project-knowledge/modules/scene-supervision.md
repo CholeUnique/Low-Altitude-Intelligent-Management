@@ -8,6 +8,8 @@
 
 ## 核心链路：用地图斑生成任务
 
+预警分析的 `LandRecognitionView.vue` 提供三维模型切换，当前默认是南京夫子庙两个OSGB纹理模型块，绘制/编辑仍返回二维。保留原GeoJSON，范围外图斑不移动；南京演示任务及转换限制见[OSGB测试](../../docs/osgb-model-preview.md)。此前溱湖实验保留追溯，不是当前模型。没有改动整改场景工作流。
+
 `LandRecognitionView.vue/save` → `saveLandRecognition/updateLandRecognition` 保存专题对象及前后期影像 → 用户创建任务 → `createTask` → `land-recognition/createLandRecognitionTask` → `getLandRecognitionDetail` 核对场景/审核/几何 → `listTaskLinks/findTask` 从后端核验已有任务 → 已有有效范围则复用 → 否则 `land-supervision/createLandTask` 直接 POST `/v1/biz/task/create` → 同函数 POST `/v1/biz/task/geometry/upsert` 写真实范围及影像/来源属性 → `getLandTask` 读回 → 刷新图斑 taskId → 详情或工作台入口。这里没有调用治理API文件中同资源的 create/upsert 包装函数，修改时注意两处实现。
 
 创建会话缓存按 dept/scene/requestId，内容变化或结果不确定会阻止盲目重建；已创建但范围失败时保留ID供重试补范围。关联多条任务、分页不完整、错场景、无有效面、已驳回均应停止。`LandRecognitionView/createTask` 限制整改来源：预警转接或上传已确认图斑，不能任意手工图斑变整改任务。

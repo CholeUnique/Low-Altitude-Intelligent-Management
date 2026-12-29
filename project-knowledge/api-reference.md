@@ -470,6 +470,14 @@
 | `readImage`（内部） | `GET` `safePath(url, kind)` | `url: string, kind: 'thumb' &#124; 'file', signal: AbortSignal` | `{ responseType: 'blob', signal, timeout: 60000 }` | `Blob` | 内部函数；在同文件追踪上层导出 |
 | `search`（内部） | `POST` `/v1/uav/media/match` | `无` | `payload`<br>选项 `{ signal: controller.signal }` | `PhotoMatch` | 内部函数；在同文件追踪上层导出 |
 
+## LandPointCloudView.vue
+
+源码：[src/components/land-supervision/LandPointCloudView.vue](../src/components/land-supervision/LandPointCloudView.vue)。仅为静态请求点；导入证据不是调用成功证据。
+
+| 请求函数/封装 | 方法与地址表达式 | 参数来源（函数签名） | 请求体/选项表达式 | 响应类型线索 | 直接导入方/状态 |
+| --- | --- | --- | --- | --- | --- |
+| `readChunk`（内部） | `FETCH（选项见源码）` `new URL(chunk.url,new URL(props.manifestUrl,location.href))` | `chunk:CloudChunk` | `{signal:controller.signal}` | `未显式声明，见响应转换` | 内部函数；在同文件追踪上层导出 |
+
 ## collection-thumbnails
 
 源码：[src/utils/collection-thumbnails.ts](../src/utils/collection-thumbnails.ts)。仅为静态请求点；导入证据不是调用成功证据。

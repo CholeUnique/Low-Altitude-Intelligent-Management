@@ -61,6 +61,8 @@
 
 ## 部署边界
 
+预警分析当前三维测试使用南京OSGB转换包，工具安装在忽略的release目录，准备命令、限制及清单见[OSGB测试](../docs/osgb-model-preview.md)。源模型只读、不提交生成二进制；检查运行 `node scripts/osgb-model.test.mjs`，可传原Data目录比对源坐标和JPEG。旧LAS测试文档保留追溯；依旧仅明确要求时才打包。
+
 `deploy/nginx.conf` 展示 dist 静态目录、/api 转发、SPA fallback、512m上传上限及长超时。Vite preview仅用于本地已有产物；真实服务器路径、TLS、端口、后端版本和访问控制未在本次验证。README 的旧部署段落是历史信息，不能用来认定目标环境。部署或接口联调先核对用户指定环境，不进行未经请求的发布。
 
 ## 每轮知识维护
