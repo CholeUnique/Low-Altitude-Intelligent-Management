@@ -48,6 +48,8 @@
 
 **目录边界**　`node_modules/`、`.vite/`、`dist/` 分别是依赖、缓存和构建产物。仓库还保留了 `dist.zip`、`tmp/`、`output/` 及工具生成的历史文件，其中部分已受 Git 跟踪。定位线上逻辑从源代码入手，避免批量清理这些目录。
 
+当前源码知识入口为 [project-knowledge/README.md](../project-knowledge/README.md)，固定阅读与项目Skills由根规则规定。模块调用链、接口索引和覆盖限制在知识库维护；本文继续负责简短交接与专项导航，避免复制详细说明。
+
 ## 代码入口
 
 先看 [路由表](../src/router/index.ts)，再找视图中的条件渲染和实际挂载组件。下表的视图位于 `src/views/`，飞行、研判业务面板的子目录相对于 `src/workspace-components/`。
